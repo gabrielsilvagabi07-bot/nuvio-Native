@@ -31,6 +31,7 @@ enum AddonId {
     /// the pull-cloud action sits above the per-addon switches.
     Sync,
     Row(usize),
+    ExternalAudioLanguage,
     HomeLimit,
     HomeRow(usize),
 }
@@ -41,6 +42,7 @@ impl FormId for AddonId {
         RowKey(match self {
             AddonId::Sync => 0,
             AddonId::Row(i) => *i as u32 + 1,
+            AddonId::ExternalAudioLanguage => HOME_KEY_BASE - 1,
             AddonId::HomeLimit => HOME_KEY_BASE,
             AddonId::HomeRow(i) => HOME_KEY_BASE + 1 + *i as u32,
         })
@@ -53,6 +55,7 @@ enum AddonAction {
     Toggle(usize),
     HomeLimit,
     HomeToggle(usize),
+    ExternalAudioLanguage,
 }
 
 /// The pure builder over a supplied inventory, so a fit test can exercise the real form without
@@ -112,7 +115,20 @@ fn addons_form(
             Row::new(name).server_label().toggle(*visible),
         ).disabled(pending);
     }
-    form.section(rows)
+    let language = if home.external_audio_language.is_empty() {
+        plx_os::i18n::msg::settings_external_audio_all()
+    } else {
+        plx_plex::plex::languages::label(&home.external_audio_language)
+    };
+    let audio = FormSection::new(plx_os::i18n::msg::widgets_tracks_external_audio()).item(
+        AddonId::ExternalAudioLanguage,
+        RowKind::Button,
+        AddonAction::ExternalAudioLanguage,
+        Row::new(plx_os::i18n::msg::settings_external_audio_language())
+            .value(language)
+            .detail(plx_os::i18n::msg::settings_external_audio_hint()),
+    ).disabled(pending);
+    form.section(audio).section(rows)
 }
 
 struct AddonsState {
@@ -139,6 +155,7 @@ impl LogicalState for AddonsState {
         w.bool(self.home_failed);
         if let Some(home) = &self.home {
             w.bool(true);
+            w.str(&home.external_audio_language);
             w.u32(home.limit.map_or(u32::MAX, |limit| limit as u32));
             w.u32(home.rows.len() as u32);
             for (key, title, visible) in &home.rows {
@@ -245,6 +262,14 @@ impl AddonsPage {
                     fx.invalidate(Provenance::Input);
                 }
             }
+            Some(AddonAction::ExternalAudioLanguage) => {
+                if let Some(home) = &self.state.home {
+                    const LANGUAGES: &[&str] = &["", "pt", "en", "es", "fr", "it", "de", "ja", "ko", "zh", "hi", "ru", "ar"];
+                    let next = LANGUAGES.iter().position(|code| *code == home.external_audio_language)
+                        .map_or(0, |i| (i + 1) % LANGUAGES.len());
+                    self.request_home_rows(Some(HomeRowsEdit::ExternalAudioLanguage(LANGUAGES[next].into())), fx);
+                }
+            }
             Some(AddonAction::HomeLimit) => {
                 if let Some(home) = &self.state.home {
                     self.request_home_rows(Some(HomeRowsEdit::Limit(next_limit(home.limit))), fx);
@@ -349,6 +374,7 @@ mod tests {
             let _guard = language_on_this_thread_for_test(language);
             let mut form: FormTable<AddonId, AddonAction, SettingsPage> = FormTable::page(crate::registry::BAND);
             let home = HomeRowsView {
+                external_audio_language: String::new(),
                 limit: None,
                 rows: vec![("catalog".into(), "A catalog title".into(), true)],
             };

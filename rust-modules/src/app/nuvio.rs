@@ -72,6 +72,7 @@ pub(crate) fn home_rows_settings(
 
     let shim = &handle()?.shim;
     let saved = match edit {
+        Some(HomeRowsEdit::ExternalAudioLanguage(language)) => shim.account.set_external_audio_language(language),
         Some(HomeRowsEdit::Limit(limit)) => shim.set_home_row_limit(limit),
         Some(HomeRowsEdit::Visibility { key, visible }) => shim.set_home_row_visible(key, visible),
         None => true,
@@ -80,7 +81,7 @@ pub(crate) fn home_rows_settings(
         return None;
     }
     let (limit, rows) = shim.home_rows_settings();
-    Some(HomeRowsView { limit, rows })
+    Some(HomeRowsView { limit, rows, external_audio_language: shim.account.external_audio_language() })
 }
 
 /// the shim bumps this only when an account pull actually merged a resume point.

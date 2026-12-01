@@ -6988,6 +6988,7 @@ impl Shim {
                     }
                 }
             }
+            let external_language = shim_media::lang_key(&self.account.external_audio_language());
             for (n, (i, c)) in ranked.iter().enumerate() {
                 let mut m = shim_media::media_json(rk, *i, c, dur, &subs);
                 let probed = if probe_index == Some(n) {
@@ -7027,7 +7028,10 @@ impl Shim {
                             {
                                 let part = m["Part"][0]["key"].as_str().unwrap_or_default().to_owned();
                                 if let Some(tracks) = m["Part"][0]["Stream"].as_array_mut() {
-                                    for (ordinal, audio) in other.audio.iter().enumerate().filter(|(_, a)| a.decodable) {
+                                    for (ordinal, audio) in other.audio.iter().enumerate().filter(|(_, a)| {
+                                        a.decodable && (external_language.is_empty()
+                                            || shim_media::lang_key(&a.language) == external_language)
+                                    }) {
                                         let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
                                             part: part.clone(), url: source.url.clone(), track: ordinal as i32,
                                         }) else { continue };

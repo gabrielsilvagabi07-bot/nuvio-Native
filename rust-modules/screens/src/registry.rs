@@ -266,11 +266,13 @@ pub struct AccountPreferenceReply {
 
 // Fork Rofocale11: Home catalog choices are install-local shim preferences.
 pub struct HomeRowsView {
+    pub external_audio_language: String,
     pub limit: Option<usize>,
     pub rows: Vec<(String, String, bool)>,
 }
 
 pub enum HomeRowsEdit {
+    ExternalAudioLanguage(String),
     Limit(Option<usize>),
     Visibility { key: String, visible: bool },
 }

@@ -331,14 +331,11 @@ pub fn restore_selection(
     server: plx_plex::plex::ServerId, meta: plx_data::metadata::MetadataView<'_>, remembered: Option<i64>,
 ) -> Option<i64> {
     let item = meta.playing()?;
-    let (s, whose) = match plx_data::metadata::server_selected_sidecar(item) {
-        Some(s) => (s, "server-selected"),
-        None => {
-            let id = remembered?;
-            let s = item.subs.iter().find(|s| s.id == id && s.sidecar_renderable())?;
-            (s, "remembered")
-        }
-    };
+    let (s, whose) = remembered
+        .and_then(|id| item.subs.iter().find(|s| s.id == id && s.sidecar_renderable()))
+        .map(|s| (s, "resolved"))
+        .or_else(|| plx_data::metadata::server_selected_sidecar(item)
+            .map(|s| (s, "server-selected")))?;
     super::log(&format!("{whose} sidecar subtitle: sid={}", s.id));
     select(server, s.id, s.key.clone(), s.codec.clone());
     Some(s.id)

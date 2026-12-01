@@ -2176,7 +2176,28 @@ impl TrackMenuState {
         // ONE row — the track actually drawn — and puts its siblings behind Other languages. Pass
         // the live pick so that row follows a mid-play change instead of a fixed first track.
         let active_sub = (self.active_sub >= 0).then(|| self.active_sub as usize);
-        sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub)
+        let mut model = sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub);
+        if plx_base::local_server::get().is_some() {
+            let mut seen = std::collections::HashSet::new();
+            for section in &mut model.sections {
+                section.rows.retain(|row| !matches!(row, SubRow::OtherLanguages { .. }));
+                for row in &section.rows {
+                    if let RowTarget::Sub(i) = row.target() {
+                        seen.insert(i);
+                    }
+                }
+            }
+            let rows: Vec<_> = model.other.drain(..).flat_map(|language| language.tracks)
+                .filter(|track| seen.insert(track.i)).map(SubRow::Flat).collect();
+            if !rows.is_empty() {
+                let index = model.sections.iter().position(|section| section.rows.iter()
+                    .any(|row| matches!(row, SubRow::Timing | SubRow::Style)))
+                    .unwrap_or(model.sections.len());
+                model.sections.insert(index, sub_layout::SubSection { header: SubHeader::Bare, rows });
+            }
+            model.sections.retain(|section| !section.rows.is_empty());
+        }
+        model
     }
 
     /// The [`TrackRow::Boost`]/[`TrackRow::Loudness`] pair's three inputs, read fresh

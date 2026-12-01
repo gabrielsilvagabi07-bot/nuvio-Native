@@ -2568,7 +2568,10 @@ pub(super) fn build_stream(off: &plx_base::task::OffFrame, rk: &str, part: &str,
                 })
                 .flatten();
             // What the landing restores besides the server's own selection.
-            plan.memory_sidecar = memory_sidecar.filter(|&id| sidecar_id == Some(id));
+            plan.memory_sidecar = source_sub_stream
+                .filter(|sub| env.subtitle_override == Some(sub.id) && sub.sidecar_renderable())
+                .map(|sub| sub.id)
+                .or_else(|| memory_sidecar.filter(|&id| sidecar_id == Some(id)));
             let probe_drawn_sub_sid = if side_draws { sub_pick.map_or(0, |(id, _)| id) } else { sidecar_id.unwrap_or(0) };
             // Step 2: the server carries the intended track (no direct-play pick), but a remux carries NO
             // subtitle (M4/M7) and the client's renderer is silent while transcoding. When a subtitle is to
