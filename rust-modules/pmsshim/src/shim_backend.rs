@@ -56,6 +56,11 @@ pub trait Backend: Send + Sync {
     fn all_catalogs(&self) -> Vec<CatalogInfo> {
         self.catalogs()
     }
+    /// Catalogs that can be explicitly shown on Home without supplying an extra.
+    fn home_candidates(&self) -> Vec<CatalogInfo> {
+        self.all_catalogs()
+    }
+
     /// One page of a catalog. `Err` is a failure (shown as an empty page, not cached).
     fn catalog_page(&self, key: &str, skip: u32, genre: Option<&str>) -> Result<Vec<MetaPreview>, ()>;
     /// Search across every search-capable catalog.
@@ -184,6 +189,13 @@ impl Backend for AddonBackend {
     fn all_catalogs(&self) -> Vec<CatalogInfo> {
         let set = self.set.read().unwrap_or_else(|e| e.into_inner());
         set.browse_catalogs().iter().map(|c| info(&set, c)).collect()
+    }
+    fn home_candidates(&self) -> Vec<CatalogInfo> {
+        let set = self.set.read().unwrap_or_else(|e| e.into_inner());
+        set.browse_catalogs().iter()
+            .filter(|c| c.decl.required_extras().is_empty())
+            .map(|c| info(&set, c))
+            .collect()
     }
     fn catalog_page(&self, key: &str, skip: u32, genre: Option<&str>) -> Result<Vec<MetaPreview>, ()> {
         let set = self.snapshot();

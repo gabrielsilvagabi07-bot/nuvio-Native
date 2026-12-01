@@ -10,6 +10,7 @@ use crate::shim_store::{
     WatchState,
 };
 use crate::shim_profiles;
+mod shim_home_rows;
 // name the image-origin helper through the registered `addons_tmdb` module;
 // the layer gate classifies a bare `plx_stremio::` root item as [app], which [pmsshim] may not use.
 use plx_stremio::addons_tmdb::{
@@ -649,6 +650,7 @@ struct StoredPlayQueue {
 
 pub struct Shim {
     backend: Arc<dyn Backend>,
+    home_rows: Mutex<shim_home_rows::HomeRows>,
     cfg: Config,
     keys: Keys,
     /// Fork-owned: the watch sink switches this before pulling a profile's account progress.
@@ -2407,6 +2409,68 @@ mod tmdb_metadata_tests {
         }
     }
 
+    #[test]
+    fn home_row_policy_persists_and_keeps_catalog_indices_across_windows() {
+        let path = std::env::temp_dir().join(format!(
+            "nuvio-home-rows-{}.redb",
+            std::process::id(),
+        ));
+        let store = plx_nuvio_store::Store::open_at(&path).unwrap();
+        let shim = Arc::new(Shim::new(Arc::new(TwoCatalogBackend::new()), Config::default()));
+        let get = |path: &str, start: usize, size: usize| -> Value {
+            let response = shim.handle(&Request {
+                method: "GET".into(),
+                path: path.into(),
+                query: HashMap::from([
+                    ("X-Plex-Container-Start".into(), start.to_string()),
+                    ("X-Plex-Container-Size".into(), size.to_string()),
+                ]),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            });
+            serde_json::from_slice::<Value>(&response.body).unwrap()["MediaContainer"].clone()
+        };
+
+        let before = shim.content_generation();
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.limit = Some(1);
+            prefs.visibility.insert("a/movie/top".into(), false);
+            prefs.visibility.insert("b/movie/hidden".into(), true);
+        }));
+        assert_eq!(shim.content_generation(), before + 1);
+        drop(store);
+        let store = plx_nuvio_store::Store::open_at(&path).unwrap();
+        *shim.home_rows.lock().unwrap() = super::shim_home_rows::HomeRows::read(&store);
+        let (limit, rows) = shim.home_rows_settings();
+        assert_eq!(limit, Some(1));
+        assert_eq!(rows.iter().map(|row| row.2).collect::<Vec<_>>(), [false, true]);
+
+        let first = get("/hubs", 0, 1);
+        assert_eq!(first["totalSize"], 2);
+        assert_eq!(first["Hub"].as_array().unwrap().len(), 1);
+        let second = get("/hubs", 1, 1);
+        assert_eq!(second["totalSize"], 2);
+        assert_eq!(second["Hub"][0]["key"], "/hubs/nuvio/1");
+        assert_eq!(second["Hub"][0]["title"], "Hidden Movies");
+        assert_eq!(get("/hubs/sections/1", 0, 4)["totalSize"], 3);
+
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.visibility.remove("a/movie/top");
+        }));
+        let limited = get("/hubs", 0, 4);
+        assert_eq!(limited["totalSize"], 2);
+        assert_eq!(limited["Hub"][1]["key"], "/hubs/nuvio/0");
+        assert!(shim.save_home_rows_in(&store, |prefs| prefs.limit = Some(0)));
+        assert_eq!(get("/hubs", 0, 4)["totalSize"], 1);
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.visibility.clear();
+            prefs.limit = None;
+        }));
+        assert_eq!(get("/hubs", 0, 4)["Hub"][1]["key"], "/hubs/nuvio/0");
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// The hub list pages BY HUB: a window must fetch only that window and report the whole list's
     /// size. A shim that ignored the window re-ran every catalog on every window the client read,
     /// which is what made a Recommended page take a minute to fill in.
@@ -3031,6 +3095,7 @@ impl Shim {
         let initial_ns = catalog_namespace(backend.as_ref());
         Shim {
             backend,
+            home_rows: Mutex::new(shim_home_rows::HomeRows::load()),
             keys: Keys::open(dir.as_deref()),
             watch: WatchState::open(dir.as_deref()),
             watch_pushes: Mutex::new(HashMap::new()),
@@ -6896,6 +6961,33 @@ impl Shim {
                     }
                 }
             }
+            // Limit background reads globally so discovery does not compete with playback.
+            static AUDIO_PROBE_BUSY: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            use std::sync::atomic::Ordering;
+            if self.probes.has_prober() {
+                let primary = probe_index.and_then(|n| ranked.get(n)).or_else(|| ranked.first());
+                let donor = ranked.iter().find(|(_, source)| {
+                    source.url.starts_with("https://")
+                        && primary.is_some_and(|(_, current)| current.url != source.url)
+                });
+                if let Some((_, source)) = donor {
+                    let url = source.url.clone();
+                    if self.probes.cached_for(&url, None, &url).is_none() {
+                        if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
+                            if AUDIO_PROBE_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+                                && std::thread::Builder::new().name("external-audio-probe".into())
+                                    .spawn(move || {
+                                        let _ = me.probes.probe(&url);
+                                        AUDIO_PROBE_BUSY.store(false, Ordering::Release);
+                                    }).is_err()
+                            {
+                                AUDIO_PROBE_BUSY.store(false, Ordering::Release);
+                            }
+                        }
+                    }
+                }
+            }
             for (n, (i, c)) in ranked.iter().enumerate() {
                 let mut m = shim_media::media_json(rk, *i, c, dur, &subs);
                 let probed = if probe_index == Some(n) {
@@ -6925,6 +7017,30 @@ impl Shim {
                 };
                 if let Some(Ok(p)) = &probed {
                     crate::shim_probe::apply_with(&mut m, p, &self.account.audio_language());
+                    for (_, source) in ranked.iter().filter(|(_, source)| {
+                        source.url != c.url && source.url.starts_with("https://")
+                    }).take(3) {
+                        if let Some(Ok(other)) = self.probes.cached_for(&source.url, None, &source.url) {
+                            if p.duration_ms > 0 && other.duration_ms > 0
+                                && p.duration_ms.abs_diff(other.duration_ms) <= 2_000
+                                && other.container != "hls"
+                            {
+                                let part = m["Part"][0]["key"].as_str().unwrap_or_default().to_owned();
+                                if let Some(tracks) = m["Part"][0]["Stream"].as_array_mut() {
+                                    for (ordinal, audio) in other.audio.iter().enumerate().filter(|(_, a)| a.decodable) {
+                                        let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
+                                            part: part.clone(), url: source.url.clone(), track: ordinal as i32,
+                                        }) else { continue };
+                                        tracks.push(json!({"id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle), "index": handle,
+                                            "streamType": 2, "codec": audio.codec, "samplingRate": audio.sample_rate,
+                                            "channels": audio.channels, "language": audio.language, "languageCode": audio.language,
+                                            "title": format!("{} · {}", source.info.label, audio.title).trim_end_matches(" · "),
+                                            "default": false, "selected": false}));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // a Nuvio addon has no marker API, but the FILE may. Named
                     // intro and final-credits chapters are published as ordinary PMS Markers so
                     // the app's Skip Intro / Up Next / Skip Credits chain needs no fork-specific
@@ -7496,7 +7612,7 @@ impl Shim {
     fn catalog_hubs(
         self: &Arc<Self>,
         list: &[CatalogInfo],
-        filter: impl Fn(&CatalogInfo) -> bool,
+        filter: impl Fn(usize, &CatalogInfo) -> bool,
         count: usize,
         pageable: bool,
         budget: Duration,
@@ -7515,9 +7631,9 @@ impl Shim {
         }
         let all: Vec<(usize, CatalogInfo)> = list
             .iter()
-            .cloned()
             .enumerate()
-            .filter(|(_, c)| filter(c))
+            .filter(|(i, c)| filter(*i, c))
+            .map(|(i, c)| (i, c.clone()))
             .collect();
         let total = all.len();
         let cats: Vec<(usize, CatalogInfo)> = match window {
@@ -7575,8 +7691,9 @@ impl Shim {
                 // whenever they contend — this runs at boot and after every addon toggle.
                 plx_base::task::yield_to_frame_thread();
                 let _ = me.account.saved_library(false);
-                let list = me.catalog_list();
-                let _ = me.catalog_hubs(&list, |_| true, 12, true, Duration::from_secs(60), None);
+                let list = me.all_catalogs();
+                let selected = me.selected_home_indices(&list);
+                let _ = me.catalog_hubs(&list, |i, _| selected.contains(&i), 12, true, Duration::from_secs(60), None);
                 // `/hubs` gives each catalog 4 s and leaves the late ones out of that answer.
                 // A client that already asked may be holding one of those partial answers, so a
                 // finished warm is itself a content change worth re-reading.
@@ -8056,12 +8173,12 @@ impl Shim {
                 }
                 // Home rows come from the same numbered list `/hubs/nuvio/{i}` pages, filtered to
                 // the Home-eligible catalogs: a row's index must name the catalog it previewed.
-                let home = self.catalog_list();
                 let browse = self.all_catalogs();
+                let selected = self.selected_home_indices(&browse);
                 let lead = usize::from(!skip_cw);
                 let (rows, total) = self.catalog_hubs(
                     &browse,
-                    |c| home.iter().any(|h| h.key == c.key),
+                    |i, _| selected.contains(&i),
                     count,
                     true,
                     HUBS_BUDGET,
@@ -8118,7 +8235,7 @@ impl Shim {
                 let browse_list = self.all_catalogs();
                 let (rows, total) = self.catalog_hubs(
                     &browse_list,
-                    |c| (section == SECTION_SHOWS) == is_series(&c.type_),
+                    |_, c| (section == SECTION_SHOWS) == is_series(&c.type_),
                     count,
                     false,
                     HUBS_BUDGET,
@@ -8315,6 +8432,35 @@ impl Shim {
                     "subtitles": subs.iter().map(|s| json!({
                         "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected
                     })).collect::<Vec<_>>()}))
+            }
+            ("GET", ["nuvio", "audio-tracks"]) => {
+                let Some(rk) = req.q("ratingKey").and_then(|v| v.parse().ok()) else {
+                    return Response::not_found();
+                };
+                let Some(index) = req.q("index").and_then(|v| v.parse::<usize>().ok()) else {
+                    return Response::not_found();
+                };
+                let Some(ident) = self.keys.ident(rk).or_else(|| synthetic_ident(rk)) else {
+                    return Response::not_found();
+                };
+                let ranked = self.ranked(rk, &ident, None, Duration::ZERO, false);
+                let Some((_, source)) = ranked.streams.iter().find(|(i, _)| *i == index) else {
+                    return Response::not_found();
+                };
+                // Resolving a second swarm can replace the engine's active stream. Only
+                // inspect independent HTTP sources while another file is playing.
+                if !(source.url.starts_with("https://") || source.url.starts_with("http://")) {
+                    return Response::json_status(422, &json!({"error":"unsupported source"}));
+                }
+                let Some(Ok(info)) = self.probes.probe(&source.url) else {
+                    return Response::json_status(502, &json!({"error":"audio probe failed"}));
+                };
+                let tracks: Vec<_> = info.audio.iter().enumerate().map(|(ordinal, audio)| {
+                    json!({"ordinal": ordinal, "language": audio.language, "title": audio.title,
+                           "codec": audio.codec, "channels": audio.channels, "default": audio.default,
+                           "decodable": audio.decodable})
+                }).collect();
+                Response::json(&json!({"ratingKey":rk, "index":index, "tracks":tracks}))
             }
             (_, ["nuvio", "select"]) => {
                 let rk = req

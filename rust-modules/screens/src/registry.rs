@@ -264,7 +264,23 @@ pub struct AccountPreferenceReply {
     pub outcome: Result<plx_plex::plex::account::PreferenceSnapshot, plx_plex::plex::account::PreferenceError>,
 }
 
+// Fork Rofocale11: Home catalog choices are install-local shim preferences.
+pub struct HomeRowsView {
+    pub limit: Option<usize>,
+    pub rows: Vec<(String, String, bool)>,
+}
+
+pub enum HomeRowsEdit {
+    Limit(Option<usize>),
+    Visibility { key: String, visible: bool },
+}
+
 pub enum PreferenceCmd {
+    // Fork Rofocale11: the shared Settings runner reads and writes the Home catalog choices off-frame.
+    HomeRows {
+        edit: Option<HomeRowsEdit>,
+        reply: std::sync::mpsc::Sender<Option<HomeRowsView>>,
+    },
     AutoSignIn { on: bool, reply: std::sync::mpsc::Sender<bool> },
     /// Install lesson write, fenced by the requesting runtime/profile lifetime.
     HoldHint { taught: plx_plex::plex::session::HoldHintTaught,

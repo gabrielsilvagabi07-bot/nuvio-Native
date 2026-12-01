@@ -46,6 +46,11 @@
     ]
   ],
   "override": {
+    "widgets.tracks.off": {"pt": "Desativar legendas"},
+    "widgets.tracks.forced_only": {"pt": "Somente legendas forçadas"},
+    "widgets.tracks.search.open": {"pt": "Buscar mais legendas"},
+    "widgets.tracks.timing": {"pt": "Ajustar atraso"},
+    "widgets.tracks.style": {"pt": "Aparência da legenda"},
     "settings.about.body": {
       "en": "Version {version}\nBuild {build}\n\nNuvio Native — a fork of PlxNative (GPL-3.0-or-later)\nUpstream © Gleb Linnik and contributors\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters by BetterPosters (btttr.cc); Rotten Tomatoes scores come from that addon.\n\nNuvio Native is independent and is not affiliated with Plex or LG.",
       "es": "Versión {version}\nCompilación {build}\n\nNuvio Native — una bifurcación de PlxNative (GPL-3.0-or-later)\nCódigo original © Gleb Linnik y colaboradores\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nCarteles de BetterPosters (btttr.cc); las puntuaciones de Rotten Tomatoes provienen de ese addon.\n\nNuvio Native es independiente y no está afiliada a Plex ni a LG.",
@@ -232,6 +237,12 @@
     }
   },
   "add": {
+    "widgets.tracks.external_audio": {"description": "Playback audio from another source", "en": "Audio from other sources", "es": "Audio de otras fuentes", "be": "Гук з іншых крыніц", "ca": "Àudio d’altres fonts", "fr": "Audio d’autres sources", "it": "Audio da altre fonti", "pt": "Áudio de outras fontes", "de": "Audio aus anderen Quellen", "hu": "Hang más forrásokból", "ru": "Звук из других источников", "pl": "Dźwięk z innych źródeł", "nl": "Audio uit andere bronnen", "hr": "Zvuk iz drugih izvora"},
+    "settings.home_rows.section": {"description": "Settings Home catalog rows: section", "en": "Home rows", "es": "Filas de inicio", "be": "Радкі галоўнай", "ca": "Files de l’inici", "fr": "Rangées de l’accueil", "it": "Righe della Home", "pt": "Fileiras da tela inicial", "de": "Startseitenreihen", "hu": "Kezdőképernyő sorai", "ru": "Ряды на главной", "pl": "Rzędy na stronie głównej", "nl": "Rijen op startscherm", "hr": "Redovi početnog zaslona"},
+    "settings.home_rows.limit": {"description": "Settings Home catalog rows: limit", "en": "Catalog row limit", "es": "Límite de filas", "be": "Ліміт радкоў", "ca": "Límit de files", "fr": "Limite de rangées", "it": "Limite di righe", "pt": "Limite de fileiras", "de": "Reihenlimit", "hu": "Sorok korlátja", "ru": "Лимит рядов", "pl": "Limit rzędów", "nl": "Rijlimiet", "hr": "Ograničenje redova"},
+    "settings.home_rows.unlimited": {"description": "Settings Home catalog rows: unlimited", "en": "All", "es": "Todas", "be": "Усе", "ca": "Totes", "fr": "Toutes", "it": "Tutte", "pt": "Todas", "de": "Alle", "hu": "Összes", "ru": "Все", "pl": "Wszystkie", "nl": "Alle", "hr": "Svi"},
+    "settings.home_rows.hint": {"description": "Settings Home catalog rows: hint", "en": "Press OK to change the limit", "es": "Pulsa OK para cambiar el límite", "be": "Націсніце OK, каб змяніць ліміт", "ca": "Prem OK per canviar el límit", "fr": "Appuyez sur OK pour modifier la limite", "it": "Premi OK per cambiare il limite", "pt": "Pressione OK para alterar o limite", "de": "OK drücken, um das Limit zu ändern", "hu": "Az OK gombbal módosítható", "ru": "Нажмите OK, чтобы изменить лимит", "pl": "Naciśnij OK, aby zmienić limit", "nl": "Druk op OK om de limiet te wijzigen", "hr": "Pritisnite OK za promjenu ograničenja"},
+    "settings.home_rows.failed": {"description": "Settings Home catalog rows: failed", "en": "Could not save the change", "es": "No se pudo guardar el cambio", "be": "Не ўдалося захаваць змену", "ca": "No s’ha pogut desar el canvi", "fr": "Échec de l’enregistrement", "it": "Impossibile salvare la modifica", "pt": "Não foi possível salvar a alteração", "de": "Änderung konnte nicht gespeichert werden", "hu": "A módosítás nem menthető", "ru": "Не удалось сохранить изменение", "pl": "Nie udało się zapisać zmiany", "nl": "Wijziging kon niet worden opgeslagen", "hr": "Promjena nije spremljena"},
     "settings.addons.sync": {
       "description": "Settings > Addons action row: pull the Nuvio cloud addon list and refresh the catalogs.",
       "en": "Sync addons", "es": "Sincronizar addons", "be": "Сінхранізаваць дадаткі",

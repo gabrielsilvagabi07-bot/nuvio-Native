@@ -143,6 +143,11 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   slot 1 is never deletable and its Delete row is inert. The shim's `/api/v2/user` answers the
   seated profile's `id`/`uuid`, so upstream's account-preference identity check resolves and
   Settings > Audio & subtitles reads the profile's own values.
+- **Settings → Addons → Home rows** saves a device-local preference in `nuvio.redb`. It can
+  show or hide individual catalogs from enabled addons when they accept a request without
+  required extras. The Home limit applies to the first enabled catalogs in addon order and
+  excludes Continue Watching. Home still reads hubs in windows and keeps its existing in-memory
+  card budget. The catalog selector and Recommended retain their full browse lists.
 - Settings: Addons lists the installed addons and flips one through the boot-registered
   `nuvio::AddonControl` (the screens layer may not name `pmsshim`); a pull-only **Sync Addons** row
   re-reads the account's addon list. Account addon changes are fingerprinted in declaration order,

@@ -3100,6 +3100,10 @@ pub fn audio_ordinal(audio: &[Stream], i: usize) -> i32 {
     if i >= audio.len() {
         return i as i32;
     }
+    // Fork Rofocale11: an external audio choice carries the shim's Part-scoped handle.
+    if audio[i].id.checked_sub(plx_base::local_server::AUDIO_STREAM_ID_OFFSET) == Some(audio[i].index) && audio[i].index >= i64::from(plx_base::local_server::AUDIO_HANDLE_BASE) {
+        return i32::try_from(audio[i].index).unwrap_or(-1);
+    }
     let me = (audio[i].index, i);
     audio
         .iter()

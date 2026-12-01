@@ -7,6 +7,7 @@
 //! return and asks the app to flip a switch, so it keeps no store of its own.
 
 use std::borrow::Cow;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use plx_machine::machine::{
@@ -22,6 +23,7 @@ use plx_ui::table::Row;
 use plx_ui::table_screen::{Header, TableScreen};
 use plx_ui::Rect;
 
+use super::super::registry::{AppFx, HomeRowsEdit, HomeRowsView, PreferenceCmd};
 use super::super::family::{form_activate, form_focus, form_right_target, InnerHost, SettingsPage};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -29,13 +31,18 @@ enum AddonId {
     /// the pull-cloud action sits above the per-addon switches.
     Sync,
     Row(usize),
+    HomeLimit,
+    HomeRow(usize),
 }
 
 impl FormId for AddonId {
     fn key(&self) -> RowKey {
+        const HOME_KEY_BASE: u32 = 1 << 29;
         RowKey(match self {
             AddonId::Sync => 0,
             AddonId::Row(i) => *i as u32 + 1,
+            AddonId::HomeLimit => HOME_KEY_BASE,
+            AddonId::HomeRow(i) => HOME_KEY_BASE + 1 + *i as u32,
         })
     }
 }
@@ -44,6 +51,8 @@ impl FormId for AddonId {
 enum AddonAction {
     Sync,
     Toggle(usize),
+    HomeLimit,
+    HomeToggle(usize),
 }
 
 /// The pure builder over a supplied inventory, so a fit test can exercise the real form without
@@ -51,6 +60,9 @@ enum AddonAction {
 fn addons_form(
     addons: &[(String, String, bool)],
     syncing: bool,
+    home: Option<&HomeRowsView>,
+    pending: bool,
+    failed: bool,
 ) -> Form<AddonId, AddonAction, SettingsPage> {
     let mut section = FormSection::new("");
     // an action row, not a toggle — there is no persistent on/off state to store.
@@ -74,7 +86,33 @@ fn addons_form(
             Row::new(name).server_label().toggle(*enabled),
         );
     }
-    Form::new().section(section)
+    let form = Form::new().section(section);
+    let Some(home) = home else { return form };
+    let limit = home.limit.map_or_else(
+        || plx_os::i18n::msg::settings_home_rows_unlimited().into(),
+        |limit| limit.to_string(),
+    );
+    let mut rows = FormSection::new(plx_os::i18n::msg::settings_home_rows_section()).item(
+        AddonId::HomeLimit,
+        RowKind::Button,
+        AddonAction::HomeLimit,
+        Row::new(plx_os::i18n::msg::settings_home_rows_limit())
+            .value(limit)
+            .detail(if failed {
+                plx_os::i18n::msg::settings_home_rows_failed()
+            } else {
+                plx_os::i18n::msg::settings_home_rows_hint()
+            }),
+    ).disabled(pending);
+    for (i, (_, name, visible)) in home.rows.iter().enumerate() {
+        rows = rows.item(
+            AddonId::HomeRow(i),
+            RowKind::Toggle,
+            AddonAction::HomeToggle(i),
+            Row::new(name).server_label().toggle(*visible),
+        ).disabled(pending);
+    }
+    form.section(rows)
 }
 
 struct AddonsState {
@@ -82,6 +120,9 @@ struct AddonsState {
     addons: Vec<(String, String, bool)>,
     /// transient label state for the Sync action. Never persisted.
     syncing: bool,
+    home: Option<HomeRowsView>,
+    home_pending: bool,
+    home_failed: bool,
 }
 
 impl LogicalState for AddonsState {
@@ -94,6 +135,20 @@ impl LogicalState for AddonsState {
             w.bool(*e);
         }
         w.bool(self.syncing);
+        w.bool(self.home_pending);
+        w.bool(self.home_failed);
+        if let Some(home) = &self.home {
+            w.bool(true);
+            w.u32(home.limit.map_or(u32::MAX, |limit| limit as u32));
+            w.u32(home.rows.len() as u32);
+            for (key, title, visible) in &home.rows {
+                w.str(key);
+                w.str(title);
+                w.bool(*visible);
+            }
+        } else {
+            w.bool(false);
+        }
     }
     fn probe(&self, out: &mut String) {
         out.push_str(&format!("addons sel={} count={} syncing={}", self.sel.0, self.addons.len(), self.syncing));
@@ -107,6 +162,7 @@ pub struct AddonsPage {
     /// remaining frame time for the transient "Syncing…" label. No wall clock,
     /// no IO — the screen only counts the `dt` the frame pump already gives it.
     sync_left: Option<Duration>,
+    home_reply: Option<Receiver<Option<HomeRowsView>>>,
 }
 
 impl AddonsPage {
@@ -115,8 +171,11 @@ impl AddonsPage {
         let mut page = Self {
             entry,
             form: FormTable::page(super::super::registry::BAND),
-            state: AddonsState { sel: RowKey(0), addons, syncing: false },
+            state: AddonsState {
+                sel: RowKey(0), addons, syncing: false, home: None, home_pending: false, home_failed: false,
+            },
             sync_left: None,
+            home_reply: None,
         };
         page.rebuild(None);
         page
@@ -124,8 +183,37 @@ impl AddonsPage {
 
     fn rebuild(&mut self, keep: Option<AddonId>) {
         self.state.addons = plx_plex::plex::nuvio::installed_addons();
-        self.form.set(addons_form(&self.state.addons, self.state.syncing), keep.as_ref());
+        self.form.set(addons_form(
+            &self.state.addons, self.state.syncing, self.state.home.as_ref(),
+            self.state.home_pending, self.state.home_failed,
+        ), keep.as_ref());
         self.state.sel = self.form.key_at(self.form.table.sel.max(0) as usize).map_or(RowKey(0), |k| k);
+    }
+
+    fn request_home_rows(&mut self, edit: Option<HomeRowsEdit>, fx: &mut Effects<'_, InnerHost>) {
+        if self.home_reply.is_some() {
+            return;
+        }
+        let (reply, receipt) = mpsc::channel();
+        self.home_reply = Some(receipt);
+        self.state.home_pending = true;
+        self.state.home_failed = false;
+        self.rebuild(self.form.selected_id().cloned());
+        fx.push(Fx::App(AppFx::Preferences(PreferenceCmd::HomeRows { edit, reply })));
+        fx.invalidate(Provenance::Input);
+    }
+
+    fn poll_home_rows(&mut self, fx: &mut Effects<'_, InnerHost>) {
+        let Some(receipt) = &self.home_reply else { return };
+        match receipt.try_recv() {
+            Ok(Some(home)) => self.state.home = Some(home),
+            Ok(None) | Err(TryRecvError::Disconnected) => self.state.home_failed = true,
+            Err(TryRecvError::Empty) => return,
+        }
+        self.home_reply = None;
+        self.state.home_pending = false;
+        self.rebuild(self.form.selected_id().cloned());
+        fx.invalidate(Provenance::Landing(MachineId::Instance(InstanceId(0))));
     }
 
     fn view(&self) -> TableScreen<'_> {
@@ -157,8 +245,28 @@ impl AddonsPage {
                     fx.invalidate(Provenance::Input);
                 }
             }
+            Some(AddonAction::HomeLimit) => {
+                if let Some(home) = &self.state.home {
+                    self.request_home_rows(Some(HomeRowsEdit::Limit(next_limit(home.limit))), fx);
+                }
+            }
+            Some(AddonAction::HomeToggle(i)) => {
+                if let Some((key, _, visible)) = self.state.home.as_ref().and_then(|home| home.rows.get(i)) {
+                    self.request_home_rows(Some(HomeRowsEdit::Visibility {
+                        key: key.clone(), visible: !visible,
+                    }), fx);
+                }
+            }
             None => {}
         }
+    }
+}
+
+fn next_limit(limit: Option<usize>) -> Option<usize> {
+    const STEPS: [usize; 7] = [0, 4, 8, 12, 16, 24, 32];
+    match limit {
+        None => STEPS.first().copied(),
+        Some(limit) => STEPS.into_iter().find(|&step| step > limit),
     }
 }
 
@@ -167,6 +275,7 @@ impl Machine<InnerHost> for AddonsPage {
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, InnerHost>, fx: &mut Effects<'_, InnerHost>) -> Handled {
         match ev {
             ScreenEvent::Mount => {
+                self.request_home_rows(None, fx);
                 fx.push(Fx::Deliver(
                     MachineId::Instance(InstanceId(0)),
                     Delivery::Screen(ScreenEvent::Enter(Enter::Fresh {
@@ -176,12 +285,14 @@ impl Machine<InnerHost> for AddonsPage {
                 Handled::Yes
             }
             ScreenEvent::Tick(t) => {
+                self.poll_home_rows(fx);
                 if let Some(left) = self.sync_left {
                     let left = left.saturating_sub(Duration::from_secs_f32(t.dt().max(0.0)));
                     self.sync_left = (!left.is_zero()).then_some(left);
                     if self.sync_left.is_none() {
                         self.state.syncing = false;
-                        self.rebuild(Some(AddonId::Sync));
+                        self.rebuild(self.form.selected_id().cloned());
+                        self.request_home_rows(None, fx);
                     }
                 }
                 self.form.table.update(t.dt(), RouteLayout::screen().sectioned_table().h);
@@ -237,10 +348,25 @@ mod tests {
         for language in SHIPPED {
             let _guard = language_on_this_thread_for_test(language);
             let mut form: FormTable<AddonId, AddonAction, SettingsPage> = FormTable::page(crate::registry::BAND);
-            form.set(addons_form(&addons, false), None);
-            out.extend(form.table.app_fit_failures(RouteLayout::screen().sectioned_table().w, language.tag()));
+            let home = HomeRowsView {
+                limit: None,
+                rows: vec![("catalog".into(), "A catalog title".into(), true)],
+            };
+            for failed in [false, true] {
+                form.set(addons_form(&addons, false, Some(&home), false, failed), None);
+                out.extend(form.table.app_fit_failures(RouteLayout::screen().sectioned_table().w, language.tag()));
+            }
         }
         plx_ui::table::assert_no_fit_failures(&out);
+    }
+
+    #[test]
+    fn home_limit_cycles_through_presets_and_returns_to_all() {
+        let mut limit = None;
+        for expected in [Some(0), Some(4), Some(8), Some(12), Some(16), Some(24), Some(32), None] {
+            limit = next_limit(limit);
+            assert_eq!(limit, expected);
+        }
     }
 
     /// The builder assigns one keyed, toggleable row per installed addon, in inventory order.
@@ -250,7 +376,7 @@ mod tests {
             ("a".into(), "Alpha".into(), true),
             ("b".into(), "Beta".into(), false),
         ];
-        let form = addons_form(&addons, false);
+        let form = addons_form(&addons, false, None, false, false);
         let mut table: FormTable<AddonId, AddonAction, SettingsPage> = FormTable::page(crate::registry::BAND);
         table.set(form, None);
         // row 0 is the Sync action, the addon toggles follow it.

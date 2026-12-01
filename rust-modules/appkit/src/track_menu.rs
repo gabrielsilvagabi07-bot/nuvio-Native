@@ -1337,7 +1337,7 @@ impl TrackMenuState {
                             return TrackOk::Commit {
                                 commit: TrackCommit::Audio {
                                     carried: plx_media::route::CarriedAudio::from_stream(s, ord),
-                                    memo: tracks(meta).and_then(|t| plx_media::route::memo_of_audio(&t.audio, i)),
+                                    memo: (ord < plx_base::local_server::AUDIO_HANDLE_BASE).then(|| tracks(meta).and_then(|t| plx_media::route::memo_of_audio(&t.audio, i))).flatten(),
                                 },
                                 keep_open: false,
                             };
@@ -2008,6 +2008,8 @@ impl TrackMenuState {
             Some(t) => t,
             None => return Form::new().section(sec),
         };
+        let mut external = FormSection::new(plx_os::i18n::msg::widgets_tracks_external_audio());
+        let mut has_external = false;
         let names = plx_media::player::SHARED.track_names.lock().unwrap();
         for (i, s) in d.audio.iter().enumerate() {
             let lang = if s.lang.is_empty() {
@@ -2041,9 +2043,17 @@ impl TrackMenuState {
             if s.ad {
                 row = row.badge(Badge::Ad);
             }
-            sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            if metadata::audio_ordinal(&d.audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE {
+                external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+                has_external = true;
+            } else {
+                sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            }
         }
         let mut form = Form::new().section(sec);
+        if has_external {
+            form = form.section(external);
+        }
         if let Some(shown) = enhance_shown {
             let mut enh = FormSection::new("")
                 .item(
