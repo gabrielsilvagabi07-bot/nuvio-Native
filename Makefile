@@ -841,11 +841,9 @@ TELEMETRY_ENV += $(foreach v,$(NUVIO_ENV_VARS),$(if $($(v)),$(v)='$($(v))',))
 # baked in from whichever build happened to run first -- the same class of trap as
 # `make RELEASE=1 && make deploy`. The values are hashed rather than written, so the stamp file
 # (which is not gitignored) never contains a credential.
-# Fork Rofocale11: the TMDB key is folded into the build stamp exactly like the telemetry values —
-# hashed only, never written to a tracked file. The `$(if ...)` contributes NOTHING when the key is
-# unset, so an unconfigured build's stamp (and therefore its behavior) is byte-for-byte unchanged;
-# setting it changes the stamp so a configured binary is relinked rather than silently shared.
-TELEMETRY_CFG  = $(shell printf '%s|%s|%s|%s%s' '$(PLX_SENTRY_DSN)' '$(PLX_POSTHOG_KEY)' '$(PLX_SENTRY_DSN_DEV)' '$(PLX_POSTHOG_KEY_DEV)' '$(if $(TMDB_API_KEY),|$(TMDB_API_KEY),)' | shasum | cut -c1-12)
+# Include every optional Nuvio setting in the fingerprint so changing account
+# configuration also invalidates an already linked binary.
+TELEMETRY_CFG  = $(shell printf '%s|%s|%s|%s%s' '$(PLX_SENTRY_DSN)' '$(PLX_POSTHOG_KEY)' '$(PLX_SENTRY_DSN_DEV)' '$(PLX_POSTHOG_KEY_DEV)' '$(foreach v,$(NUVIO_ENV_VARS),$(if $($(v)),|$(v)=$($(v)),))' | shasum | cut -c1-12)
 # `+nightly:<date>` carries PLX_NIGHTLY_DATE into the stamp itself, the same reason SYMBOLS and the
 # telemetry pair are in it and RELEASE already was: a nightly binary's REPORTED version is dated by
 # this value (`build.rs`'s PLX_CHANNEL=nightly arm), so `ci/check-package.py` needs the exact date a
