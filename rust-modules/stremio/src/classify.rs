@@ -277,7 +277,7 @@ fn audio_from_text(t: &str) -> (Option<&'static str>, bool) {
     (codec.or(if atmos { Some("eac3") } else { None }), atmos)
 }
 
-const CONTAINERS: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "m3u8"];
+const CONTAINERS: &[&str] = &["mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "m3u8", "mpd"];
 
 fn container_of_name(name: &str) -> Option<&'static str> {
     let base = name.split(['?', '#']).next().unwrap_or(name);

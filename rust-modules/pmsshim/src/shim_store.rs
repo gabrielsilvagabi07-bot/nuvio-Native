@@ -414,6 +414,8 @@ const META_ROWS: usize = 400;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct MetaRow {
+    #[serde(default)]
+    configured_provider_first: bool,
     #[serde(rename = "type")]
     type_: String,
     id: String,
@@ -449,7 +451,7 @@ fn decode_cached<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
 }
 
 impl MetaCache {
-    pub fn open(dir: Option<&Path>) -> Arc<MetaCache> {
+    pub fn open(dir: Option<&Path>, configured_provider_first: bool) -> Arc<MetaCache> {
         let now = now_secs();
         let mut rows = HashMap::new();
         let mut skipped = 0;
@@ -485,7 +487,9 @@ impl MetaCache {
             .chain(legacy_keys)
             .collect();
         for (key, row) in parsed {
-            if now.saturating_sub(row.at) >= meta_ttl(&row.type_) {
+            if (configured_provider_first && !row.configured_provider_first)
+                || now.saturating_sub(row.at) >= meta_ttl(&row.type_)
+            {
                 // expired rows used to be skipped in memory but left in the store,
                 // so a title never reopened kept its (large) JSON row forever and the 50 MiB
                 // cleanup mistook it for a far-future row. Delete it here instead.
@@ -501,7 +505,7 @@ impl MetaCache {
                 if !needs_envelope.contains(&cache_key(type_, id)) {
                     continue;
                 }
-                let row = MetaRow { type_: type_.clone(), id: id.clone(), at: *at, meta: (**meta).clone() };
+                let row = MetaRow { configured_provider_first: false, type_: type_.clone(), id: id.clone(), at: *at, meta: (**meta).clone() };
                 if let Ok(bytes) = serde_json::to_vec(&row) {
                     // use the store's TTL envelope so purge/shed can see these
                     // heavy rows; the row's own `at` stays authoritative for in-memory freshness.
@@ -536,7 +540,7 @@ impl MetaCache {
             }
             rows.insert(key, (at, Arc::clone(&meta)));
         }
-        let row = MetaRow { type_: type_.to_string(), id: id.to_string(), at, meta: (*meta).clone() };
+        let row = MetaRow { configured_provider_first: true, type_: type_.to_string(), id: id.to_string(), at, meta: (*meta).clone() };
         if let (Some(store), Ok(bytes)) = (plx_nuvio_store::get(), serde_json::to_vec(&row)) {
             let _ = store.cache_put(
                 plx_nuvio_store::NuvioCache::Meta,
@@ -583,6 +587,10 @@ pub enum RelatedSource {
 pub struct Enrichment {
     /// The TMDB id this answer belongs to.
     pub tmdb_id: u64,
+    #[serde(default)]
+    pub tmdb_vote: Option<f64>,
+    #[serde(default)]
+    pub has_tmdb_vote: bool,
     /// The `Role` array.
     pub roles: Option<serde_json::Value>,
     /// The `Extras` object.
@@ -600,11 +608,23 @@ pub struct Enrichment {
     pub collection: Option<plx_stremio::addons_tmdb::TmdbCollection>,
 }
 
+pub(super) fn append_tmdb_rating(row: &mut serde_json::Value, vote: Option<f64>) {
+    let Some(vote) = vote.filter(|v| *v > 0.0 && *v <= 10.0) else { return };
+    let scores = &mut row["Rating"];
+    if scores.is_null() { *scores = serde_json::json!([]); }
+    if let Some(scores) = scores.as_array_mut() {
+        if !scores.iter().any(|score| score["image"] == "tmdb://image.rating") {
+            scores.push(serde_json::json!({"type": "audience", "value": vote, "image": "tmdb://image.rating"}));
+        }
+    }
+}
+
 impl Enrichment {
     pub fn apply(&self, row: &mut serde_json::Value) {
-        if let Some(roles) = &self.roles {
-            row["Role"] = roles.clone();
+        if row["Role"].as_array().is_none_or(Vec::is_empty) {
+            if let Some(roles) = &self.roles { row["Role"] = roles.clone(); }
         }
+        append_tmdb_rating(row, self.tmdb_vote);
         if let Some(extras) = &self.extras {
             row["Extras"] = extras.clone();
         }
@@ -792,11 +812,11 @@ mod tests {
         install_test_store();
         plx_nuvio_store::clear_table(plx_nuvio_store::Table::MetaCache);
         let dir = meta_scratch("restart");
-        let cache = MetaCache::open(Some(&dir));
+        let cache = MetaCache::open(Some(&dir), false);
         cache.insert("movie", "tt1", Arc::new(meta("tt1", "Kept")));
         cache.flush_for_test();
         drop(cache);
-        let reopened = MetaCache::open(Some(&dir));
+        let reopened = MetaCache::open(Some(&dir), false);
         let got = reopened.get("movie", "tt1").expect("the row survived the restart");
         assert_eq!(got.name, "Kept");
     }
@@ -808,12 +828,14 @@ mod tests {
         let store = plx_nuvio_store::get().unwrap();
         plx_nuvio_store::clear_table(plx_nuvio_store::Table::MetaCache);
         let expired = MetaRow {
+            configured_provider_first: false,
             type_: "movie".into(),
             id: "tt-expired".into(),
             at: now_secs() - META_TTL_MOVIE.as_secs() as i64 - 3600,
             meta: meta("tt-expired", "Expired"),
         };
         let live = MetaRow {
+            configured_provider_first: false,
             type_: "movie".into(),
             id: "tt-live".into(),
             at: now_secs(),
@@ -827,7 +849,7 @@ mod tests {
                 &serde_json::to_vec(row).unwrap(),
             ).unwrap();
         }
-        let cache = MetaCache::open(None);
+        let cache = MetaCache::open(None, false);
         assert!(cache.get("movie", "tt-expired").is_none());
         assert!(store.get(plx_nuvio_store::Table::MetaCache, &cache_key("movie", "tt-expired")).is_none(),
             "an expired row must be deleted, not merely ignored");
@@ -838,7 +860,7 @@ mod tests {
         assert!(now_ms < expiry && expiry <= now_ms + META_TTL_MOVIE.as_millis() as u64 + 60_000,
             "the live row must carry a real TTL envelope");
         drop(cache);
-        let reopened = MetaCache::open(None);
+        let reopened = MetaCache::open(None, false);
         assert_eq!(reopened.get("movie", "tt-live").unwrap().name, "Live", "the enveloped row reloads");
     }
 
@@ -851,6 +873,7 @@ mod tests {
         let hours_ago = META_TTL_SERIES.as_secs() as i64 + 3600;
         let months_ago = META_TTL_MOVIE.as_secs() as i64 + 3600;
         let row = |type_: &str, id: &str, name: &str, at: i64| MetaRow {
+            configured_provider_first: false,
             type_: type_.into(),
             id: id.into(),
             at,
@@ -869,7 +892,7 @@ mod tests {
         .collect::<Vec<_>>()
         .join("\n");
         std::fs::write(dir.join("meta-cache.jsonl"), text).unwrap();
-        let cache = MetaCache::open(Some(&dir));
+        let cache = MetaCache::open(Some(&dir), false);
         assert!(cache.get("series", "tt1").is_none(), "a series past its hours");
         assert_eq!(cache.get("movie", "tt2").unwrap().name, "Old Movie", "a movie keeps for a month");
         assert!(cache.get("movie", "tt3").is_none(), "a movie past its month");
@@ -882,7 +905,7 @@ mod tests {
         install_test_store();
         plx_nuvio_store::clear_table(plx_nuvio_store::Table::MetaCache);
         let dir = meta_scratch("clear");
-        let cache = MetaCache::open(Some(&dir));
+        let cache = MetaCache::open(Some(&dir), false);
         cache.insert("movie", "tt5", Arc::new(meta("tt5", "Gone")));
         cache.flush_for_test();
         cache.clear();

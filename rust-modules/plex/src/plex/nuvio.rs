@@ -21,6 +21,8 @@ pub struct StreamChoice {
     /// P2P seeders, read out of the addon's text (`👤 123`, `👤 1.2k`). The shim already sends
     /// it in `/nuvio/streams`; the picker needs it to rank a swarm by whether anybody seeds it.
     pub seeders: Option<u32>,
+    pub transport: String,
+    pub addon_ordered: bool,
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -50,7 +52,19 @@ pub struct StreamList {
     pub retry_after_ms: u32,
 }
 
+#[derive(serde::Deserialize)]
+pub struct AlternateAudio {
+    pub complete: bool,
+    pub tracks: Vec<super::Stream>,
+}
+
 impl Client {
+    pub fn nuvio_alternate_audio(&self, part: i64) -> Option<AlternateAudio> {
+        if !self.is_nuvio() { return None; }
+        let path = QueryBuilder::new("/nuvio/alternate-audio").int("part", part).build();
+        serde_json::from_slice(&self.get_bytes(&path)?).ok()
+    }
+
     pub fn is_nuvio(&self) -> bool {
         self.machine_id() == "nuvionative-pmsshim-0001"
             || plx_base::local_server::get().is_some_and(|s| s.origin == self.origin().base())

@@ -72,6 +72,7 @@ pub(crate) fn home_rows_settings(
 
     let shim = &handle()?.shim;
     let saved = match edit {
+        Some(HomeRowsEdit::PosterBadges { imdb, watched }) => shim.set_poster_badges(imdb, watched),
         Some(HomeRowsEdit::SourceFormatter { mode, template }) => shim.account.set_source_formatter(mode, template),
         Some(HomeRowsEdit::ExternalAudioLanguage(language)) => shim.account.set_external_audio_language(language),
         Some(HomeRowsEdit::Limit(limit)) => shim.set_home_row_limit(limit),
@@ -82,7 +83,8 @@ pub(crate) fn home_rows_settings(
         return None;
     }
     let (limit, rows) = shim.home_rows_settings();
-    Some(HomeRowsView { source_formatter: shim.account.source_formatter().0, source_template: shim.account.source_formatter().1, limit, rows, external_audio_language: shim.account.external_audio_language() })
+    let (imdb_poster, watched_poster) = shim.account.poster_badges();
+    Some(HomeRowsView { imdb_poster, watched_poster, source_formatter: shim.account.source_formatter().0, source_template: shim.account.source_formatter().1, limit, rows, external_audio_language: shim.account.external_audio_language() })
 }
 
 /// the shim bumps this only when an account pull actually merged a resume point.

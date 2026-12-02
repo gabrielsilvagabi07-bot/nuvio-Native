@@ -1082,7 +1082,16 @@ pub fn card_named_led(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>,
             // a re-watch is what the viewer is actually doing (`detail::ep_state` resolves the same
             // three states for a still, and its table is the authority for all of them).
             if let Some(m) = m {
-                if poster_mark(&m) == PosterMark::Watched {
+                if let Some(score) = m.imdb_poster_score {
+                    let score = crate::fmt::rating_score(crate::fmt::RatingScale::OutOfTen, f64::from(score));
+                    if let Ok(text) = std::ffi::CString::new(format!("IMDb {score}")) {
+                        let chip = Rect::new(r.x + 8.0, r.y + 8.0, 100.0, 32.0);
+                        p.rrect(chip, 6.0, 6.0, theme::CONTROL_IDLE_FILL);
+                        p.text(text.as_ptr(), chip.x + 8.0, chip.y + 5.0,
+                            theme::size::MICRO, theme::TEXT_HEADING, 0, 1);
+                    }
+                }
+                if !m.hide_watched_poster && poster_mark(&m) == PosterMark::Watched {
                     watched_mark(p, r, rad);
                 }
             }

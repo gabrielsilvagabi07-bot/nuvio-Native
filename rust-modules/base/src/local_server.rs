@@ -49,7 +49,11 @@ pub fn register_audio(source: AudioSource) -> Option<i32> {
     }
     let handle = state.0;
     state.0 = handle.checked_add(1)?;
-    if state.1.len() >= 512 { state.1.pop_front(); }
+    if state.1.len() >= 512 {
+        if let Some(old) = state.1.iter().position(|(_, saved, _)| saved.part != source.part) {
+            state.1.remove(old);
+        }
+    }
     state.1.push_back((handle, source, 0));
     Some(handle)
 }
@@ -105,4 +109,28 @@ mod tests {
         assert!(resolve_audio(handle, origin, "/library/parts/8/0/file.mkv").is_none());
         assert!(resolve_audio(handle, "https://example.com", &source.part).is_none());
     }
+}
+
+/// Addon request metadata scoped to the exact media URL and its initial request.
+#[derive(Clone, Default)]
+pub struct MediaHeaders {
+    pub referer: Option<std::ffi::CString>,
+    pub user_agent: Option<std::ffi::CString>,
+}
+
+static MEDIA_HEADERS: std::sync::Mutex<std::collections::VecDeque<(String, MediaHeaders)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub fn register_media_headers(url: &str, headers: MediaHeaders) {
+    if let Ok(mut entries) = MEDIA_HEADERS.lock() {
+        entries.retain(|(key, _)| key != url);
+        if headers.referer.is_none() && headers.user_agent.is_none() { return; }
+        if entries.len() >= 256 { entries.pop_front(); }
+        entries.push_back((url.to_owned(), headers));
+    }
+}
+
+pub fn media_headers(url: &str) -> Option<MediaHeaders> {
+    MEDIA_HEADERS.lock().ok()?.iter().rev()
+        .find_map(|(key, headers)| (key == url).then(|| headers.clone()))
 }

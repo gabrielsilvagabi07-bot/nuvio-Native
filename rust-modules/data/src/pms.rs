@@ -220,6 +220,10 @@ impl<'de> serde::Deserialize<'de> for PmsMovie {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SortInfo {
+    #[serde(skip_serializing_if = "is_false")]
+    pub imdb_poster: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub hide_watched_poster: bool,
     pub rating: Option<f64>,
     pub rating_image: String,
     pub audience_image: String,
@@ -237,6 +241,8 @@ impl SortInfo {
         let score = |n: f64| (n.is_finite() && n > 0.0 && n <= 10.0).then_some(n);
         let media = it.media_version(None).map(|(_, media)| media);
         Self {
+            imdb_poster: it.nuvio_imdb_poster,
+            hide_watched_poster: it.nuvio_hide_watched_poster,
             rating: score(it.rating), rating_image: it.rating_image.clone(),
             audience_image: it.audience_rating_image.clone(), user_rating: score(it.user_rating),
             view_count: (it.view_count >= 0).then_some(it.view_count),
@@ -656,6 +662,7 @@ pub fn parse_item(it: &plx_plex::plex::Metadata, sid: ServerId) -> PmsMovie {
     // …and DONE is its own question, not the negation of that one: for a container it takes ALL the
     // leaves, so a show three episodes in is neither (see the `watched` field's doc).
     m.watched = match m.kind {
+        1 | 2 if it.leaf_count == 0 && it.guid.starts_with("nuvio://") => it.view_count > 0,
         1 | 2 => it.leaf_count > 0 && it.viewed_leaf_count >= it.leaf_count,
         KIND_COLLECTION => false,
         _ => it.view_count > 0,

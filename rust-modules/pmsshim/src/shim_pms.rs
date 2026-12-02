@@ -619,6 +619,14 @@ struct Ranked {
     retry_after_ms: u32,
 }
 
+#[derive(Default)]
+struct AlternateAudioScan {
+    part: i64,
+    reference: Option<crate::shim_probe::ProbeInfo>,
+    // Retain answers for the current part even if the shared probe cache evicts them.
+    results: HashMap<String, Option<crate::shim_probe::ProbeInfo>>,
+}
+
 struct StreamSlot {
     started: Instant,
     state: Mutex<SlotState>,
@@ -696,6 +704,7 @@ pub struct Shim {
     /// but a bounded map keeps a long session from growing without limit.
     play_queues: Mutex<HashMap<i64, StoredPlayQueue>>,
     streams: Mutex<HashMap<i64, Arc<StreamSlot>>>,
+    alternate_audio_scan: Mutex<AlternateAudioScan>,
     sub_urls: Arc<Mutex<HashMap<i64, String>>>,
     /// The candidates the Search page has handed out, by the id their key names ([`SearchSub`]).
     search_subs: Mutex<HashMap<i64, SearchSub>>,
@@ -931,7 +940,7 @@ fn date_of(s: Option<&str>) -> Option<String> {
 }
 
 fn rating_of(s: Option<&str>) -> Option<f64> {
-    s?.trim().parse::<f64>().ok().filter(|r| *r > 0.0)
+    s?.trim().parse::<f64>().ok().filter(|r| *r > 0.0 && *r <= 10.0)
 }
 
 fn is_series(type_: &str) -> bool {
@@ -3102,6 +3111,7 @@ impl Shim {
         let cfg_synthetic = cfg.synthetic;
         let initial_fp = addons_fingerprint(backend.as_ref());
         let initial_ns = catalog_namespace(backend.as_ref());
+        let metas = MetaCache::open(dir.as_deref(), backend.has_configured_metadata());
         Shim {
             backend,
             home_rows: Mutex::new(shim_home_rows::HomeRows::load()),
@@ -3109,7 +3119,7 @@ impl Shim {
             watch: WatchState::open(dir.as_deref()),
             watch_pushes: Mutex::new(HashMap::new()),
             cfg,
-            metas: MetaCache::open(dir.as_deref()),
+            metas,
             enrich: EnrichCache::open(dir.as_deref()),
             subtitle_cache: crate::shim_subtitle_cache::SubtitleCache::open(),
             addons_fp: Mutex::new(Some(initial_fp)),
@@ -3122,6 +3132,7 @@ impl Shim {
             cards: Mutex::new(HashMap::new()),
             play_queues: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
+            alternate_audio_scan: Mutex::new(AlternateAudioScan::default()),
             sub_urls: Arc::new(Mutex::new(HashMap::new())),
             search_subs: Mutex::new(HashMap::new()),
             installed_subs: Mutex::new(HashMap::new()),
@@ -3614,6 +3625,10 @@ impl Shim {
         }
         self.metas.clear();
         self.enrich.clear();
+        self.cards.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.tmdb_fallbacks.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.collections.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.credit_rows.lock().unwrap_or_else(|e| e.into_inner()).clear();
         // a different addon set may offer different subtitles — and a provider
         // that was down under the old set must be asked at once under the new one.
         self.subtitle_cache.clear();
@@ -4165,6 +4180,27 @@ impl Shim {
         }
     }
 
+    fn catalog_genres(&self, declared: &[String], series: bool) -> Vec<String> {
+        let Some(language) = self.backend.metadata_locale() else {
+            return merged_genres(declared, series);
+        };
+        let mut genres = declared.to_vec();
+        if let Some(client) = TmdbClient::from_env() {
+            if let Ok(localized) = client.with_language(Some(language)).genres(series) {
+                for genre in localized {
+                    if !genres.iter().any(|name| genre_matches(name, &genre.name)) {
+                        genres.push(genre.name);
+                    }
+                }
+            }
+        }
+        genres
+    }
+
+    fn tmdb_client(&self) -> Option<TmdbClient> {
+        Some(TmdbClient::from_env()?.with_language(self.backend.metadata_locale()))
+    }
+
     fn meta(&self, type_: &str, id: &str) -> Option<Arc<Meta>> {
         let gate = format!("{type_}\u{0}{id}");
         loop {
@@ -4303,7 +4339,7 @@ impl Shim {
         {
             return hit;
         }
-        let imdb = TmdbClient::from_env()
+        let imdb = self.tmdb_client()
             .and_then(|client| {
                 if is_series(type_) {
                     client.tv_external_ids(tmdb_id).ok().flatten()
@@ -4720,6 +4756,31 @@ impl Shim {
         }
     }
 
+    pub fn set_poster_badges(&self, imdb: bool, watched: bool) -> bool {
+        if !self.account.set_poster_badges(imdb, watched) { return false; }
+        self.bump_content();
+        self.catalog_gen.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    fn refresh_card_watch(&self, row: &mut Value, rk: i64) {
+        let (imdb_badge, watched_badge) = self.account.poster_badges();
+        row["nuvioImdbPoster"] = json!(imdb_badge);
+        row["nuvioHideWatchedPoster"] = json!(!watched_badge);
+        for field in ["viewOffset", "viewCount", "lastViewedAt"] {
+            if let Some(obj) = row.as_object_mut() { obj.remove(field); }
+        }
+        self.watch_fields(row, rk);
+        if row["type"] != "show" { return; }
+        let Some(Ident::Title { type_, id }) = self.keys.ident(rk) else { return };
+        let Some(meta) = self.metas.get(&type_, &id) else { return };
+        let episodes = episodes_of(&meta);
+        row["leafCount"] = json!(episodes.len());
+        row["viewedLeafCount"] = json!(episodes.iter()
+            .filter(|(_, _, video)| self.watch.get(self.episode_key(&id, &video.id)).view_count > 0)
+            .count());
+    }
+
     fn preview_row(&self, p: &MetaPreview) -> Value {
         let rk = self.keys.key_of(&Ident::Title {
             type_: p.type_.clone(),
@@ -4754,9 +4815,13 @@ impl Shim {
         if let Some(y) = year_of(p.release_info.as_deref()) {
             row["year"] = json!(y);
         }
-        if let Some(r) = rating_of(p.imdb_rating.as_deref()) {
-            row["audienceRating"] = json!(r);
+        let mut ratings = Vec::new();
+        if let Some(score) = rating_of(p.imdb_rating.as_deref())
+            .or_else(|| provider_score(p, &["imdb"], 10.0))
+        {
+            row["audienceRating"] = json!(score);
             row["audienceRatingImage"] = json!("imdb://image.rating");
+            ratings.push(json!({"type": "audience", "value": score, "image": "imdb://image.rating"}));
         }
         if let Some(score) = tomato_score(p) {
             let image = if score >= 60.0 {
@@ -4766,18 +4831,19 @@ impl Shim {
             };
             row["rating"] = json!(score / 10.0);
             row["ratingImage"] = json!(image);
-            let mut ratings =
-                vec![json!({"type": "critic", "value": score / 10.0, "image": image})];
-            if let Some(imdb) = rating_of(p.imdb_rating.as_deref()) {
-                ratings.push(
-                    json!({"type": "audience", "value": imdb, "image": "imdb://image.rating"}),
-                );
-            }
-            row["Rating"] = json!(ratings);
+            ratings.push(json!({"type": "critic", "value": score / 10.0, "image": image}));
         }
-        if !series {
-            self.watch_fields(&mut row, rk);
+        if let Some(score) = provider_score(p, &["popcorn", "tomatoesaudience", "rottentomatoesaudience"], 100.0) {
+            let image = if score >= 60.0 {
+                "rottentomatoes://image.rating.upright"
+            } else {
+                "rottentomatoes://image.rating.spilled"
+            };
+            ratings.push(json!({"type": "audience", "value": score / 10.0, "image": image}));
         }
+        if !ratings.is_empty() { row["Rating"] = json!(ratings); }
+        crate::shim_store::append_tmdb_rating(&mut row, provider_score(p, &["tmdb"], 10.0));
+        self.refresh_card_watch(&mut row, rk);
         self.remember_card(rk, &row);
         row
     }
@@ -4796,6 +4862,7 @@ impl Shim {
     fn meta_row(&self, rk: i64, m: &Meta) -> Value {
         let p = preview_from_meta(m, &m.id);
         let mut row = self.preview_row(&p);
+        self.refresh_card_watch(&mut row, rk);
         row["ratingKey"] = json!(rk.to_string());
         row["key"] = json!(format!("/library/metadata/{rk}"));
         if let Some(d) = date_of(m.released.as_deref()) {
@@ -4849,14 +4916,16 @@ impl Shim {
             // refresh it once so the trailer shelf stops paying TMDB again on every later open.
             if cached.related.is_some() && cached.videos.is_some() {
                 cached.apply(row);
-                return;
+                if cached.has_tmdb_vote || self.tmdb_client().is_none() {
+                    return;
+                }
             }
         }
         let series = is_series(&type_);
         let Some(meta) = self.meta(&type_, &id) else {
             return;
         };
-        let Some(client) = TmdbClient::from_env() else {
+        let Some(client) = self.tmdb_client() else {
             let candidates = self.trailer_candidates(rk, false);
             if !candidates.is_empty() {
                 row["Extras"] = trailer_extras(rk, &candidates);
@@ -4885,6 +4954,7 @@ impl Shim {
 
         let mut learned = Enrichment {
             tmdb_id,
+            has_tmdb_vote: true,
             ..Default::default()
         };
         let mut complete = true;
@@ -4895,8 +4965,11 @@ impl Shim {
         let videos = if series {
             match client.tv_details(tmdb_id) {
                 Ok(details) => {
-                    set_roles(row, &details.credits.cast);
-                    learned.roles = row.get("Role").cloned();
+                    if row["Role"].as_array().is_none_or(Vec::is_empty) {
+                        set_roles(row, &details.credits.cast);
+                        learned.roles = row.get("Role").cloned();
+                    }
+                    learned.tmdb_vote = details.show.vote_average;
                     learned.related = Some(RelatedSource::Shows(details.recommendations.results));
                     details.videos
                 }
@@ -4908,8 +4981,11 @@ impl Shim {
         } else {
             match client.movie_details(tmdb_id) {
                 Ok(details) => {
-                    set_roles(row, &details.credits.cast);
-                    learned.roles = row.get("Role").cloned();
+                    if row["Role"].as_array().is_none_or(Vec::is_empty) {
+                        set_roles(row, &details.credits.cast);
+                        learned.roles = row.get("Role").cloned();
+                    }
+                    learned.tmdb_vote = details.movie.vote_average;
                     learned.related = Some(RelatedSource::Movies(details.recommendations.results));
                     learned.collection_ref = details.movie.belongs_to_collection;
                     details.videos
@@ -4929,6 +5005,7 @@ impl Shim {
             row["Extras"] = trailer_extras(rk, &candidates);
             learned.extras = row.get("Extras").cloned();
         }
+        crate::shim_store::append_tmdb_rating(row, learned.tmdb_vote);
         if complete {
             self.enrich.insert(&type_, &id, learned);
         }
@@ -4981,7 +5058,7 @@ impl Shim {
                 None
             } else {
                 let mut fetched = None;
-                if let Some(client) = TmdbClient::from_env() {
+                if let Some(client) = self.tmdb_client() {
                     let tmdb_id = self
                         .enrich
                         .get(&type_, &id)
@@ -5838,7 +5915,7 @@ impl Shim {
                 }
             }
         }
-        let Some(client) = TmdbClient::from_env() else {
+        let Some(client) = self.tmdb_client() else {
             return Response::json_status(
                 503,
                 &container(json!({
@@ -6008,7 +6085,7 @@ impl Shim {
         {
             return Some(collection.clone());
         }
-        let collection = TmdbClient::from_env()?.collection_details(id).ok()?;
+        let collection = self.tmdb_client()?.collection_details(id).ok()?;
         self.remember_collection(&collection);
         Some(collection)
     }
@@ -6138,6 +6215,7 @@ impl Shim {
             ..MetaPreview::default()
         };
         let mut row = self.preview_row(&preview);
+        self.refresh_card_watch(&mut row, fallback_key);
         row["ratingKey"] = json!(fallback_key.to_string());
         row["key"] = json!(format!("/library/metadata/{fallback_key}"));
         if let Some(poster) = poster {
@@ -6158,7 +6236,7 @@ impl Shim {
     /// restart, or a key reached from Continue Watching). One cached TMDB request, as the route
     /// itself makes; `None` when TMDB is unconfigured or the title is gone.
     fn tmdb_synthetic_row(&self, rk: i64) -> Option<Value> {
-        let client = TmdbClient::from_env()?;
+        let client = self.tmdb_client()?;
         if let Some(tmdb_id) = synthetic_show_tmdb_id(rk) {
             let details = client.tv_details(tmdb_id).ok()?;
             return Some(self.tmdb_show_details_row(&details, rk));
@@ -6214,6 +6292,7 @@ impl Shim {
             ..MetaPreview::default()
         };
         let mut row = self.preview_row(&preview);
+        self.refresh_card_watch(&mut row, fallback_key);
         row["ratingKey"] = json!(fallback_key.to_string());
         row["key"] = json!(format!("/library/metadata/{fallback_key}"));
         if let Some(poster) = preview.poster {
@@ -6236,6 +6315,8 @@ impl Shim {
             ..MetaPreview::default()
         };
         let mut row = self.preview_row(&preview);
+        crate::shim_store::append_tmdb_rating(&mut row, show.vote_average);
+        self.refresh_card_watch(&mut row, rk);
         row["ratingKey"] = json!(rk.to_string());
         row["key"] = json!(format!("/library/metadata/{rk}"));
         set_roles(&mut row, &details.credits.cast);
@@ -6283,6 +6364,8 @@ impl Shim {
             ..MetaPreview::default()
         };
         let mut row = self.preview_row(&preview);
+        crate::shim_store::append_tmdb_rating(&mut row, movie.vote_average);
+        self.refresh_card_watch(&mut row, rk);
         row["ratingKey"] = json!(rk.to_string());
         row["key"] = json!(format!("/library/metadata/{rk}"));
         row["Role"] = Value::Array(
@@ -6332,7 +6415,7 @@ impl Shim {
         let Some(person_id) = person_id_of_guid(guid) else {
             return Response::json(&container(json!({"Metadata": []})));
         };
-        let Some(client) = TmdbClient::from_env() else {
+        let Some(client) = self.tmdb_client() else {
             return Response::json_status(
                 503,
                 &container(json!({"Metadata": [], "error": "TMDB_API_KEY is not configured"})),
@@ -6366,7 +6449,7 @@ impl Shim {
         let Some(person_id) = person_id_of_guid(guid) else {
             return Response::json(&container(json!({"CreditGroup": []})));
         };
-        let Some(client) = TmdbClient::from_env() else {
+        let Some(client) = self.tmdb_client() else {
             return Response::json_status(
                 503,
                 &container(json!({"error": "TMDB_API_KEY is not configured"})),
@@ -6545,11 +6628,130 @@ impl Shim {
         cached.or_else(|| self.tmdb_synthetic_row(rk))
     }
 
+    /// Return discovered donor tracks and admit at most one new probe per poll.
+    fn alternate_audio(&self, req: &Request) -> Response {
+        static PROBE: AtomicBool = AtomicBool::new(false);
+        let Some(part) = req.q("part").and_then(|value| value.parse::<i64>().ok()).filter(|id| *id > 0) else {
+            return Response::not_found();
+        };
+        let (rk, index) = (part / PART_STRIDE, (part % PART_STRIDE) as usize);
+        let Some(ident) = self.keys.ident(rk).or_else(|| synthetic_ident(rk)) else {
+            return Response::not_found();
+        };
+        let ranked = self.ranked(rk, &ident, None, Duration::ZERO, false);
+        let primary = if index == BEST_PART {
+            ranked.streams.first()
+        } else {
+            ranked.streams.iter().find(|(i, _)| *i == index)
+        };
+        let Some((_, primary)) = primary else {
+            return Response::json(&json!({"complete": ranked.done, "tracks": []}));
+        };
+        let primary_url = self.cached_open_url(rk, &primary.url).unwrap_or_else(|| primary.url.clone());
+        let mut scan = self.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+        if scan.part != part {
+            *scan = AlternateAudioScan { part, ..Default::default() };
+        }
+        if scan.reference.is_none() {
+            scan.reference = self.probes.cached_for(&primary.url, primary.stream.file_idx, &primary_url)
+                .and_then(Result::ok);
+        }
+        let reference = scan.reference.clone();
+        let language = shim_media::lang_key(&self.account.external_audio_language());
+        let expected_codec = reference.as_ref().and_then(|probe| {
+            probe.audio.iter().find(|track| track.default && track.decodable)
+                .or_else(|| probe.audio.iter().find(|track| track.decodable))
+        }).map(|track| track.codec.as_str()).or(primary.info.audio_codec.as_deref());
+        let part_path = shim_media::part_path(part, primary);
+        let mut visited = HashSet::new();
+        let mut pending = None;
+        let mut tracks = Vec::new();
+        let slot = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(&rk).cloned();
+        let sources = slot.map(|slot| slot.state.lock().unwrap_or_else(|e| e.into_inner()).streams.clone())
+            .unwrap_or_default();
+        let torrent_server = self.torrent_server();
+        // The video picker presents a bounded ranking. Audio discovery walks the full addon slot.
+        for source in &sources {
+            let Some(marker) = shim_media::playable_url(source, torrent_server.as_deref()) else { continue };
+            let torrent = marker.starts_with(shim_media::TORRENT_SCHEME);
+            // A donor connection must leave the currently playing swarm alive.
+            let url = if torrent { self.cached_open_url(rk, &marker) } else { Some(marker.clone()) };
+            let Some(url) = url else { continue };
+            if url == primary_url || !visited.insert(url.clone()) { continue; }
+            if !torrent { shim_media::register_media_headers(source, &url); }
+            if !scan.results.contains_key(&url) {
+                let cached = if torrent {
+                    self.probes.cached_for(&marker, source.file_idx, &url)
+                } else {
+                    self.probes.cached_alternate_audio(&url)
+                };
+                match cached {
+                    Some(result) => { scan.results.insert(url.clone(), donor_probe(result)); }
+                    None if !torrent && self.probes.has_prober() => {
+                        pending.get_or_insert(url);
+                        continue;
+                    }
+                    None => continue,
+                }
+            }
+            let Some(probe) = scan.results.get(&url).and_then(Option::as_ref) else { continue };
+            let duration_delta = reference.as_ref().filter(|p| p.duration_ms > 0 && probe.duration_ms > 0)
+                .map_or(u64::MAX, |p| p.duration_ms.abs_diff(probe.duration_ms));
+            let fps_delta = reference.as_ref().and_then(|p| p.video.as_ref()).zip(probe.video.as_ref())
+                .filter(|(a, b)| a.fps > 0.0 && b.fps > 0.0)
+                .map(|(a, b)| (a.fps - b.fps).abs())
+                .filter(|d| d.is_finite());
+            let info = shim_media::classify(source, None);
+            for (ordinal, audio) in probe.audio.iter().enumerate() {
+                if !audio.decodable || (!language.is_empty() && shim_media::lang_key(&audio.language) != language) {
+                    continue;
+                }
+                let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
+                    part: part_path.clone(), url: url.clone(), track: ordinal as i32,
+                }) else { continue };
+                let compatibility = (duration_delta > 2_000, fps_delta.is_none_or(|d| d > 0.05),
+                    duration_delta, expected_codec != Some(audio.codec.as_str()), !audio.default);
+                tracks.push((compatibility, json!({
+                    "id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle),
+                    "index": handle, "streamType": 2, "codec": audio.codec,
+                    "samplingRate": audio.sample_rate, "channels": audio.channels,
+                    "language": audio.language, "languageCode": audio.language,
+                    "title": format!("{} · {}", info.label, audio.title).trim_end_matches(" · "),
+                })));
+            }
+        }
+        scan.results.retain(|url, _| visited.contains(url));
+        drop(scan);
+        let complete = ranked.done && pending.is_none();
+        if let Some(url) = pending {
+            if let Some(shim) = self.me.get().and_then(std::sync::Weak::upgrade) {
+                // Only the polling menu asks for another file. A busy probe has no waiters.
+                if PROBE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+                    && plx_base::task::spawn("alternate audio probe", move || {
+                        if let Some(result) = shim.probes.probe_alternate_audio(&url) {
+                            let mut scan = shim.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+                            if scan.part == part {
+                                scan.results.insert(url, donor_probe(result));
+                            }
+                        }
+                        PROBE.store(false, Ordering::Release);
+                    }).is_none()
+                {
+                    PROBE.store(false, Ordering::Release);
+                }
+            }
+        }
+        tracks.sort_by_key(|(compatibility, _)| *compatibility);
+        Response::json(&json!({"complete": complete,
+            "tracks": tracks.into_iter().map(|(_, track)| track).collect::<Vec<_>>()}))
+    }
+
     /// The URL to open for a ranked stream: itself, or — for a torrent marker — a URL the streaming
     /// engine serves (season/episode let it pick the file in a season pack). The in-process C engine
     /// (`libsbengine.so`) is the only streaming engine; there is no Node `server.js` fallback.
     fn open_url(&self, rk: i64, stream: &Stream, url: &str) -> Option<String> {
         if !url.starts_with(shim_media::TORRENT_SCHEME) {
+            shim_media::register_media_headers(stream, url);
             return Some(url.to_string());
         }
         if let Some(u) = self.cached_open_url(rk, url) {
@@ -6953,6 +7155,7 @@ impl Shim {
                     if !url.starts_with(shim_media::TORRENT_SCHEME)
                         && self.probes.cached_for(&c.url, c.stream.file_idx, &url).is_none()
                     {
+                        shim_media::register_media_headers(&c.stream, &url);
                         let marker = c.url.clone();
                         let idx = c.stream.file_idx;
                         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
@@ -6962,61 +7165,6 @@ impl Shim {
                                     let _ = me.probes.probe_for(&marker, idx, &url);
                                 });
                         }
-                    }
-                }
-            }
-            // Limit background reads globally so discovery does not compete with playback.
-            static AUDIO_PROBE_BUSY: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            use std::sync::atomic::Ordering;
-            let external_language = shim_media::lang_key(&self.account.external_audio_language());
-            let primary = probe_index.and_then(|n| ranked.get(n)).or_else(|| ranked.first());
-            let mut candidates = Vec::new();
-            if self.probes.has_prober() {
-                if let Some((_, current)) = primary {
-                    for (_, source) in &ranked {
-                        if candidates.len() == 3 { break; }
-                        if source.url.starts_with("https://") && current.url != source.url
-                            && !candidates.contains(&source.url)
-                        {
-                            candidates.push(source.url.clone());
-                        }
-                    }
-                }
-            }
-            let primary_duration = primary.and_then(|(_, source)| {
-                let url = self.cached_open_url(rk, &source.url).unwrap_or_else(|| source.url.clone());
-                self.probes.cached_for(&source.url, source.stream.file_idx, &url)?.ok()
-                    .map(|probe| probe.duration_ms).filter(|duration| *duration > 0)
-            });
-            let suitable = move |probe: &crate::shim_probe::ProbeInfo, language: &str| {
-                probe.container != "hls"
-                    && probe.duration_ms > 0
-                    && primary_duration.is_none_or(|duration| duration.abs_diff(probe.duration_ms) <= 2_000)
-                    && probe.audio.iter().any(|audio| audio.decodable
-                        && (language.is_empty() || shim_media::lang_key(&audio.language) == language))
-            };
-            let needs_probe = candidates.iter().find_map(|url| {
-                match self.probes.cached_for(url, None, url) {
-                    None => Some(true),
-                    Some(Ok(probe)) if suitable(&probe, &external_language) => Some(false),
-                    _ => None,
-                }
-            }).unwrap_or(false);
-            if needs_probe {
-                if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
-                    let language = external_language.clone();
-                    if AUDIO_PROBE_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
-                        && std::thread::Builder::new().name("external-audio-probe".into()).spawn(move || {
-                            for url in candidates {
-                                if me.probes.probe(&url).is_some_and(|result| result.is_ok_and(|probe| suitable(&probe, &language))) {
-                                    break;
-                                }
-                            }
-                            AUDIO_PROBE_BUSY.store(false, Ordering::Release);
-                        }).is_err()
-                    {
-                        AUDIO_PROBE_BUSY.store(false, Ordering::Release);
                     }
                 }
             }
@@ -7049,33 +7197,6 @@ impl Shim {
                 };
                 if let Some(Ok(p)) = &probed {
                     crate::shim_probe::apply_with(&mut m, p, &self.account.audio_language());
-                    for (_, source) in ranked.iter().filter(|(_, source)| {
-                        source.url != c.url && source.url.starts_with("https://")
-                    }).take(3) {
-                        if let Some(Ok(other)) = self.probes.cached_for(&source.url, None, &source.url) {
-                            if p.duration_ms > 0 && other.duration_ms > 0
-                                && p.duration_ms.abs_diff(other.duration_ms) <= 2_000
-                                && other.container != "hls"
-                            {
-                                let part = m["Part"][0]["key"].as_str().unwrap_or_default().to_owned();
-                                if let Some(tracks) = m["Part"][0]["Stream"].as_array_mut() {
-                                    for (ordinal, audio) in other.audio.iter().enumerate().filter(|(_, a)| {
-                                        a.decodable && (external_language.is_empty()
-                                            || shim_media::lang_key(&a.language) == external_language)
-                                    }) {
-                                        let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
-                                            part: part.clone(), url: source.url.clone(), track: ordinal as i32,
-                                        }) else { continue };
-                                        tracks.push(json!({"id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle), "index": handle,
-                                            "streamType": 2, "codec": audio.codec, "samplingRate": audio.sample_rate,
-                                            "channels": audio.channels, "language": audio.language, "languageCode": audio.language,
-                                            "title": format!("{} · {}", source.info.label, audio.title).trim_end_matches(" · "),
-                                            "default": false, "selected": false}));
-                                    }
-                                }
-                            }
-                        }
-                    }
                     // a Nuvio addon has no marker API, but the FILE may. Named
                     // intro and final-credits chapters are published as ordinary PMS Markers so
                     // the app's Skip Intro / Up Next / Skip Credits chain needs no fork-specific
@@ -7418,7 +7539,7 @@ impl Shim {
                 )
             })
             .unwrap_or_else(|| (type_.clone(), id.clone()));
-        let client = TmdbClient::from_env();
+        let client = self.tmdb_client();
         let tmdb_id = if saved_type == "series" {
             synthetic_show_tmdb_id(rk)
         } else {
@@ -7988,7 +8109,7 @@ impl Shim {
                         })));
                     }
                     if let Some(tmdb_id) = synthetic_show_tmdb_id(key) {
-                        let Some(client) = TmdbClient::from_env() else {
+                        let Some(client) = self.tmdb_client() else {
                             return Response::json_status(
                                 503,
                                 &container(json!({
@@ -8010,7 +8131,7 @@ impl Shim {
                         };
                     }
                     if let Some(tmdb_id) = synthetic_tmdb_id(key) {
-                        let Some(client) = TmdbClient::from_env() else {
+                        let Some(client) = self.tmdb_client() else {
                             return Response::json_status(
                                 503,
                                 &container(json!({
@@ -8053,13 +8174,14 @@ impl Shim {
                     .filter_map(|x| x.parse::<i64>().ok())
                     .filter_map(|k| {
                         if listing {
-                            if let Some(card) = self
+                            if let Some(mut card) = self
                                 .cards
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
                                 .get(&k)
                                 .cloned()
                             {
+                                self.refresh_card_watch(&mut card, k);
                                 return Some(card);
                             }
                         }
@@ -8167,7 +8289,7 @@ impl Shim {
                     .ok()
                     .and_then(synthetic_person_id)
                     .and_then(|person_id| {
-                        let credits = TmdbClient::from_env()?.person_credits(person_id).ok()?;
+                        let credits = self.tmdb_client()?.person_credits(person_id).ok()?;
                         Some(self.person_credit_rows(person_id, &credits))
                     })
                     .unwrap_or_default();
@@ -8488,6 +8610,7 @@ impl Shim {
                         "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected
                     })).collect::<Vec<_>>()}))
             }
+            ("GET", ["nuvio", "alternate-audio"]) => self.alternate_audio(req),
             ("GET", ["nuvio", "audio-tracks"]) => {
                 let Some(rk) = req.q("ratingKey").and_then(|v| v.parse().ok()) else {
                     return Response::not_found();
@@ -8623,9 +8746,9 @@ impl Shim {
         // The Filter menu offers the catalog's own genres plus TMDB's; a value the addon does not
         // declare is filtered in memory from the fetched rows, so a TMDB baseline genre works even
         // when the catalog has no `genre` extra at all.
-        let all = merged_genres(&cat.genres, is_series(&cat.type_));
-        let wanted = genre
-            .map(|g| resolve_genre(&all, g))
+        let all = genre.map(|_| self.catalog_genres(&cat.genres, is_series(&cat.type_)));
+        let wanted = genre.zip(all.as_deref())
+            .map(|(g, all)| resolve_genre(all, g))
             .filter(|g| !g.is_empty());
         // A declared genre is forwarded under the addon's OWN spelling; anything else (the TMDB
         // baseline included) is matched against the fetched rows here.
@@ -8783,7 +8906,7 @@ impl Shim {
                 let series = cat
                     .as_ref()
                     .map_or(k == SECTION_SHOWS, |c| is_series(&c.type_));
-                let genres = merged_genres(
+                let genres = self.catalog_genres(
                     cat.as_ref()
                         .map(|c| c.genres.as_slice())
                         .unwrap_or_default(),
@@ -8873,7 +8996,7 @@ impl Shim {
 
     fn children(&self, rk: i64) -> Vec<Value> {
         if let Some(tmdb_id) = synthetic_show_tmdb_id(rk) {
-            let client = TmdbClient::from_env();
+            let client = self.tmdb_client();
             let mut meta = client
                 .as_ref()
                 .and_then(|client| client.tv_external_ids(tmdb_id).ok().flatten())
@@ -8913,7 +9036,7 @@ impl Shim {
 
     fn leaves(&self, rk: i64) -> Vec<Value> {
         if let Some(tmdb_id) = synthetic_show_tmdb_id(rk) {
-            let client = TmdbClient::from_env();
+            let client = self.tmdb_client();
             let mut meta = client
                 .as_ref()
                 .and_then(|client| client.tv_external_ids(tmdb_id).ok().flatten())
@@ -9878,6 +10001,50 @@ mod enrich_cache_tests {
 mod playback_regressions {
     use super::*;
 
+    #[test]
+    fn alternate_audio_walks_past_the_video_picker_limit_and_prefers_matching_duration() {
+        let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
+        let ident = Ident::Title { type_: "movie".into(), id: "slow-movie".into() };
+        let rk = shim.keys.key_of(&ident);
+        let urls: Vec<_> = (0..205).map(|i| format!("https://audio-fixture.invalid/{i}.mkv")).collect();
+        shim.probes.set_prober(Arc::new(|url, _| {
+            let index: i64 = url.rsplit('/').next().unwrap().trim_end_matches(".mkv").parse().unwrap();
+            Ok(crate::shim_probe::ProbeInfo {
+                container: "mkv".into(),
+                duration_ms: 90_000 + if index == 204 { 0 } else { index * 3_000 },
+                audio: vec![crate::shim_probe::Audio {
+                    language: "por".into(), title: format!("Track {index}"),
+                    codec: "aac".into(), decodable: true, ..Default::default()
+                }],
+                ..Default::default()
+            })
+        }));
+        for url in &urls {
+            assert!(shim.probes.probe(url).unwrap().is_ok());
+        }
+        let slot = Arc::new(StreamSlot {
+            started: Instant::now(),
+            state: Mutex::new(SlotState {
+                streams: urls.into_iter().map(|url| Stream {
+                    url: Some(url), ..Default::default()
+                }).collect(),
+                done: true,
+                ..Default::default()
+            }),
+            cv: Condvar::new(),
+        });
+        shim.streams.lock().unwrap().insert(rk, slot);
+        let response = shim.handle(&Request {
+            method: "GET".into(), path: "/nuvio/alternate-audio".into(),
+            query: HashMap::from([("part".into(), (rk * PART_STRIDE).to_string())]),
+            headers: HashMap::new(), body: Vec::new(),
+        });
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let tracks = body["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 204);
+        assert!(tracks[0]["title"].as_str().unwrap().ends_with("Track 204"));
+    }
+
     /// A movie whose stream addon answers late: the detail read must not wait for it.
     struct SlowStreamBackend;
 
@@ -10486,6 +10653,31 @@ mod playback_regressions {
 }
 
 /// Preserve the source's percent scale, and reject missing/invalid scores.
+fn donor_probe(result: Result<crate::shim_probe::ProbeInfo, String>) -> Option<crate::shim_probe::ProbeInfo> {
+    let mut probe = result.ok().filter(|probe| probe.container != "hls")?;
+    probe.chapters = Vec::new();
+    probe.subtitles = Vec::new();
+    Some(probe)
+}
+
+fn provider_score(meta: &MetaPreview, names: &[&str], scale: f64) -> Option<f64> {
+    let parse = |value: &Value| {
+        let text = value.as_str().map(str::trim);
+        let mut score = value.as_f64().or_else(|| text?.trim_end_matches('%').parse().ok())?;
+        // MDBList can return IMDb and TMDB on a percentage scale.
+        if scale == 10.0 && (score > 10.0 || text.is_some_and(|s| s.ends_with('%'))) {
+            score /= 10.0;
+        }
+        (score > 0.0 && score <= scale).then_some(score)
+    };
+    names.iter().find_map(|name| parse(&meta.mdb_list_ratings[*name]))
+        .or_else(|| meta.ratings.as_array()?.iter().find_map(|rating| {
+            let source: String = rating["source"].as_str()?.chars()
+                .filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+            names.contains(&source.as_str()).then(|| parse(&rating["value"])).flatten()
+        }))
+}
+
 fn tomato_score(meta: &MetaPreview) -> Option<f64> {
     fn percent(v: &Value) -> Option<f64> {
         let score = v
@@ -10513,6 +10705,19 @@ fn tomato_score(meta: &MetaPreview) -> Option<f64> {
 #[cfg(test)]
 mod rating_tests {
     use super::*;
+    #[test]
+    fn details_keep_all_available_provider_scores() {
+        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
+        let preview: MetaPreview = serde_json::from_value(json!({
+            "id":"ratings", "type":"movie", "name":"Ratings",
+            "mdbListRatings": {"imdb":82, "tomatoes":91, "popcorn":85, "tmdb":7.4}
+        })).unwrap();
+        let row = shim.preview_row(&preview);
+        let values: Vec<_> = row["Rating"].as_array().unwrap().iter()
+            .map(|rating| rating["value"].as_f64().unwrap()).collect();
+        assert_eq!(values, [8.2, 9.1, 8.5, 7.4]);
+    }
+
     #[test]
     fn metadata_provider_tomato_scores_keep_percent_units() {
         let m: MetaPreview =

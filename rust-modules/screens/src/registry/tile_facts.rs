@@ -114,6 +114,8 @@ pub fn of(m: &PmsMovie) -> TileFacts<'_> {
         video_resolution: m.video_resolution.as_deref(),
         hdr: m.hdr,
         audience_rating: m.audience_rating,
+        imdb_poster_score: None,
+        hide_watched_poster: m.sort_info.as_ref().is_some_and(|info| info.hide_watched_poster),
         leaf_count: m.leaf_count,
         viewed_leaf_count: m.viewed_leaf_count,
         added_at: m.added_at,

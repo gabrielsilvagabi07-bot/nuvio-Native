@@ -3773,9 +3773,10 @@ impl Bridge<'_> {
         use plx_machine::machine::{Addr, MachineId, RequestId};
         use plx_screens::registry::{NuvioReply, NuvioReq, NuvioResult};
         let NuvioReply { to, request: correlation } = match &request {
-            NuvioReq::Streams { reply, .. } | NuvioReq::Select { reply, .. } | NuvioReq::MyList { reply, .. } => *reply,
+            NuvioReq::AlternateAudio { reply, .. } | NuvioReq::Streams { reply, .. } | NuvioReq::Select { reply, .. } | NuvioReq::MyList { reply, .. } => *reply,
         };
         let terminal = match &request {
+            NuvioReq::AlternateAudio { .. } => NuvioResult::AlternateAudio(None),
             NuvioReq::Streams { .. } => NuvioResult::Streams(None),
             NuvioReq::Select { .. } => NuvioResult::Selected(false),
             NuvioReq::MyList { .. } => NuvioResult::MyList(None),
@@ -3799,6 +3800,11 @@ impl Bridge<'_> {
             plx_machine::present::wake_from_worker();
         };
         let spawned = match request {
+            NuvioReq::AlternateAudio { sid, part, delay, .. } => plx_base::task::spawn("nuvio-alternate-audio", move || {
+                if delay { std::thread::sleep(std::time::Duration::from_secs(1)); }
+                let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_alternate_audio(part));
+                emit(NuvioResult::AlternateAudio(list));
+            }),
             // Fork Rofocale11: `retry` bypasses the shim's fault backoff for an explicit viewer
             // Retry; an ordinary poll leaves the cached slot alone.
             NuvioReq::Streams { sid, rk, delay_ms, retry, .. } => plx_base::task::spawn("nuvio-stream-list", move || {

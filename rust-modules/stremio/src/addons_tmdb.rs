@@ -61,6 +61,7 @@ pub struct TmdbClient {
     /// HTTP origin for every lookup. The default is TMDB; a hermetic harness can point this at
     /// a loopback fixture with `TMDB_API_BASE`. Fork-owned module, so no upstream merge surface.
     api_base: String,
+    language: Option<String>,
     cache: Arc<ResponseCache>,
     flights: Arc<Flights>,
 }
@@ -163,6 +164,7 @@ pub struct TmdbCollectionRef {
 #[serde(default)]
 pub struct TmdbMovie {
     pub id: u64,
+    pub vote_average: Option<f64>,
     pub title: String,
     /// a recommendation/filmography row's synopsis; the merge dropped it.
     pub overview: Option<String>,
@@ -191,6 +193,7 @@ pub struct TmdbCollection {
 #[serde(default)]
 pub struct TmdbShow {
     pub id: u64,
+    pub vote_average: Option<f64>,
     pub name: String,
     /// restoration of the old fork's show shape.
     pub overview: Option<String>,
@@ -377,9 +380,25 @@ impl TmdbClient {
         Self {
             api_key,
             api_base,
+            language: None,
             cache: shared_cache(),
             flights: shared_flights(),
         }
+    }
+
+    pub fn with_language(mut self, language: Option<String>) -> Self {
+        self.language = language.or_else(|| std::env::var("TMDB_LANGUAGE").ok())
+            .map(|value| value.replace('_', "-"))
+            .filter(|value| (2..=16).contains(&value.len())
+                && value.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-'));
+        self
+    }
+
+    pub fn genres(&self, series: bool) -> Result<Vec<TmdbGenre>> {
+        #[derive(Deserialize)]
+        struct Genres { genres: Vec<TmdbGenre> }
+        let kind = if series { "tv" } else { "movie" };
+        self.get::<Genres>(&format!("/genre/{kind}/list")).map(|result| result.genres)
     }
 
     pub fn configured(&self) -> bool {
@@ -401,8 +420,12 @@ impl TmdbClient {
         if !self.configured() {
             return Err(Error::NoAddon);
         }
-        let key = (self.api_key.clone(), path.to_string());
-        let url = self.url(path);
+        let path = self.language.as_ref().map_or_else(|| path.to_string(), |language| {
+            let separator = if path.contains('?') { '&' } else { '?' };
+            format!("{path}{separator}language={language}")
+        });
+        let url = self.url(&path);
+        let key = (self.api_key.clone(), path);
         cached_json(&self.cache, &self.flights, key, || {
             addon_http::get_json(&url, addon_http::ADDON)
         })
@@ -598,6 +621,7 @@ mod tests {
         TmdbClient {
             api_key: api_key.to_string(),
             api_base: API_BASE.to_string(),
+            language: None,
             cache: Arc::new(Mutex::new(HashMap::new())),
             flights: Arc::new(Mutex::new(HashMap::new())),
         }

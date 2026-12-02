@@ -1780,7 +1780,9 @@ impl Detail {
         self.ratings_for_source(plx_plex::plex::nuvio::rating_source())
     }
     fn ratings_for_source(&self, source: plx_plex::plex::session::RatingSource) -> &[Rating] {
+        if source == plx_plex::plex::session::RatingSource::All { return &self.ratings; }
         let accepts = |r: &Rating| match source {
+            plx_plex::plex::session::RatingSource::All => true,
             plx_plex::plex::session::RatingSource::Imdb => r.art == RatingArt::Imdb,
             plx_plex::plex::session::RatingSource::RottenTomatoes => matches!(r.art, RatingArt::TomatoFresh | RatingArt::TomatoCertified | RatingArt::TomatoRotten),
         };
@@ -4504,6 +4506,17 @@ pub fn run_with_keys(state: &mut MetadataState, adapter: &std::sync::Arc<Metadat
         MetadataCmd::InstallPlaying(p) => {
             install_playing(state, p);
             true
+        }
+        MetadataCmd::AppendPlayingAudio { sid, rk, tracks } => {
+            let Some(item) = state.playing.as_mut() else { return false; };
+            if !plx_plex::plex::same_item((item.sid, &item.rk), (sid, &rk)) { return false; }
+            let before = item.audio.len();
+            for track in convert_streams(&tracks).audio {
+                if !item.audio.iter().any(|known| known.id == track.id) {
+                    item.audio.push(track);
+                }
+            }
+            item.audio.len() != before
         }
         MetadataCmd::AppendPlayingSub { sid, rk, stream } => append_playing_sub(state, sid, &rk, stream),
         MetadataCmd::MarkSkipped(m) => {

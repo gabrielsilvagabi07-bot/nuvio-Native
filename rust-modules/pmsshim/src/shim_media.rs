@@ -54,6 +54,53 @@ pub struct Classified {
     pub url: String,
 }
 
+pub fn register_media_headers(stream: &Stream, url: &str) {
+    let request = stream.behavior_hints.proxy_headers.as_ref()
+        .and_then(|headers| headers["request"].as_object());
+    let get = |name: &str| {
+        request?.iter().find_map(|(key, value)| {
+            let value = value.as_str()?;
+            if !key.eq_ignore_ascii_case(name) || value.is_empty() || value.len() > 2048
+                || value.bytes().any(|byte| byte.is_ascii_control())
+            {
+                return None;
+            }
+            std::ffi::CString::new(value).ok()
+        })
+    };
+    let referer = get("Referer").filter(|value| {
+        let bytes = value.as_bytes();
+        bytes.starts_with(b"https://") || bytes.starts_with(b"http://")
+    });
+    plx_base::local_server::register_media_headers(url, plx_base::local_server::MediaHeaders {
+        referer, user_agent: get("User-Agent"),
+    });
+}
+
+/// AIOStreams can include the upstream name in its structured hints. Unknown names stay
+/// grouped under the addon that supplied the source.
+fn displayed_addon(stream: &Stream) -> &str {
+    if stream.addon_id.to_ascii_lowercase().contains("aiostreams") {
+        if let Some(name) = stream.behavior_hints.source_addon.as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.len() <= 80 && !name.chars().any(char::is_control))
+        {
+            return name;
+        }
+        // Some formatters expose the name only in their rendered source title.
+        if let Some(title) = stream.name.as_deref() {
+            for word in title.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if let Some(name) = ["Comet", "Torrentio", "MediaFusion", "Jackettio", "StremThru"]
+                    .into_iter().find(|name| word.eq_ignore_ascii_case(name))
+                {
+                    return name;
+                }
+            }
+        }
+    }
+    &stream.addon_name
+}
+
 fn hdr_rank(h: Hdr) -> u8 {
     match h {
         Hdr::DolbyVision { .. } => 3,
@@ -109,7 +156,7 @@ fn res_class(h: Option<u32>) -> &'static str {
 
 fn container_of(c: &Classified) -> String {
     if let Some(x) = &c.info.container {
-        return x.clone();
+        return if x == "m3u8" { "hls".into() } else { x.clone() };
     }
     let name = c.info.filename.clone().or_else(|| c.stream.behavior_hints.filename.clone()).unwrap_or_else(|| c.url.clone());
     let path = name.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
@@ -330,6 +377,12 @@ pub(crate) fn lang_key(lang: &str) -> String {
     folded.unwrap_or(code).to_string()
 }
 
+pub fn part_path(part_id: i64, source: &Classified) -> String {
+    let container = container_of(source);
+    let ext = if container == "hls" { "m3u8" } else { &container };
+    format!("/library/parts/{part_id}/0/file.{ext}")
+}
+
 /// The Media block for stream `idx` of item `rk`.
 pub fn media_json(rk: i64, idx: usize, c: &Classified, duration_ms: i64, subs: &[SubRef]) -> Value {
     let part_id = rk * PART_STRIDE + idx as i64;
@@ -391,7 +444,6 @@ pub fn media_json(rk: i64, idx: usize, c: &Classified, duration_ms: i64, subs: &
             "selected": s.selected, "default": s.selected,
         }));
     }
-    let ext = if container == "hls" { "m3u8".to_string() } else { container.clone() };
     json!({
         "id": part_id, "duration": duration_ms, "bitrate": kbps.unwrap_or(0),
         "width": width, "height": height, "videoResolution": res_class(c.info.height),
@@ -407,7 +459,7 @@ pub fn media_json(rk: i64, idx: usize, c: &Classified, duration_ms: i64, subs: &
         // stats; a real PMS never sends it, so it reads false there.
         "p2p": c.stream.url.is_none(),
         "Part": [{
-            "id": part_id, "key": format!("/library/parts/{part_id}/0/file.{ext}"),
+            "id": part_id, "key": part_path(part_id, c),
             "duration": duration_ms, "file": c.info.filename.clone().unwrap_or_default(),
             "size": c.info.size_bytes.unwrap_or(0), "container": container,
             "Stream": streams,
@@ -420,7 +472,12 @@ pub fn summary_json(idx: usize, c: &Classified) -> Value {
     json!({
         "index": idx,
         "label": c.info.label,
-        "addon": c.stream.addon_name,
+        "addon": displayed_addon(&c.stream),
+        "addonOrdered": c.stream.addon_id.to_ascii_lowercase().contains("aiostreams"),
+        "transport": if c.url.starts_with(TORRENT_SCHEME) { "P2P" }
+            else if matches!(container_of(c).as_str(), "hls" | "m3u8") { "HLS" }
+            else if c.info.container.as_deref() == Some("mpd") { "DASH" }
+            else { "HTTP" },
         "name": c.stream.name,
         "description": c.stream.description.clone().or_else(|| c.stream.title.clone()),
         "height": c.info.height,
@@ -440,6 +497,39 @@ pub fn summary_json(idx: usize, c: &Classified) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aio_source_summary_uses_the_inner_addon_and_adaptive_type() {
+        let stream = Stream {
+            addon_id: "aiostreams.example".into(),
+            addon_name: "AIOStreams".into(),
+            name: Some("[TB] Comet 2160p".into()),
+            url: Some("https://source.invalid/stream.mpd?signature=test".into()),
+            ..Default::default()
+        };
+        let ranked = rank(&[stream], None, None, &[]);
+        let row = summary_json(0, &ranked[0]);
+        assert_eq!(row["addon"], "Comet");
+        assert_eq!(row["transport"], "DASH");
+        assert_eq!(row["addonOrdered"], true);
+        assert!(part_path(42, &ranked[0]).ends_with(".mpd"));
+    }
+
+    #[test]
+    fn media_request_headers_ignore_unsafe_and_unsupported_values() {
+        let url = "https://headers.invalid/file.mkv";
+        let mut stream = Stream::default();
+        stream.behavior_hints.proxy_headers = Some(json!({"request": {
+            "referer": "https://origin.invalid/",
+            "User-Agent": "bad\r\nCookie: not allowed",
+            "Authorization": "secret"
+        }}));
+        register_media_headers(&stream, url);
+        let headers = plx_base::local_server::media_headers(url).unwrap();
+        assert_eq!(headers.referer.unwrap().to_str().unwrap(), "https://origin.invalid/");
+        assert!(headers.user_agent.is_none());
+        assert!(plx_base::local_server::media_headers("https://other.invalid/file.mkv").is_none());
+    }
 
     fn s(name: &str, url: Option<&str>, hash: Option<&str>) -> Stream {
         Stream { name: Some(name.into()), url: url.map(Into::into), info_hash: hash.map(Into::into), ..Default::default() }

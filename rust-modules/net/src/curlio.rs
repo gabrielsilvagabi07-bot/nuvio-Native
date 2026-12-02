@@ -222,6 +222,8 @@ use crate::net::keypin::TLS_VERIFY_FAILED;
 const CURLOPT_WRITEDATA: c_int = 10001;
 const CURLOPT_URL: c_int = 10002;
 const CURLOPT_RANGE: c_int = 10007;
+const CURLOPT_REFERER: c_int = 10016;
+const CURLOPT_USERAGENT: c_int = 10018;
 const CURLOPT_WRITEFUNCTION: c_int = 20011;
 const CURLOPT_LOW_SPEED_LIMIT: c_int = 19;
 const CURLOPT_LOW_SPEED_TIME: c_int = 20;
@@ -1405,6 +1407,16 @@ impl<A: UrlAuthorizer> CurlSource<A> {
             // The process's one name, installed at boot; none in a host test that never booted,
             // where libcurl then sends none either.
             crate::net::apply_user_agent(easy);
+            if hop.n == 0 {
+                if let Some(headers) = plx_base::local_server::media_headers(original) {
+                    if let Some(referer) = headers.referer {
+                        crate::net::curl_easy_setopt_ptr(easy, CURLOPT_REFERER, referer.as_ptr().cast());
+                    }
+                    if let Some(agent) = headers.user_agent {
+                        crate::net::curl_easy_setopt_ptr(easy, CURLOPT_USERAGENT, agent.as_ptr().cast());
+                    }
+                }
+            }
             if let Some(r) = &self.range {
                 crate::net::curl_easy_setopt_ptr(easy, CURLOPT_RANGE, r.as_ptr() as *const c_void);
             }
@@ -2964,6 +2976,48 @@ mod tests {
             drop(src);
         });
         crate::net::resolve::clear();
+    }
+
+    #[test]
+    fn addon_media_headers_are_sent_only_to_the_initial_url() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let Some(_gate) = curl_gate() else { return };
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let final_server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/start.mkv", first.local_addr().unwrap());
+        let target = format!("http://{}/video.mkv", final_server.local_addr().unwrap());
+        plx_base::local_server::register_media_headers(&url, plx_base::local_server::MediaHeaders {
+            referer: Some(CString::new("https://referer.invalid/").unwrap()),
+            user_agent: Some(CString::new("Nuvio-Addon-Test").unwrap()),
+        });
+        let serve = |listener: TcpListener, response: String| {
+            std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut request = String::new();
+                loop {
+                    let start = request.len();
+                    if reader.read_line(&mut request).unwrap() == 0 || &request[start..] == "\r\n" {
+                        break;
+                    }
+                }
+                socket.write_all(response.as_bytes()).unwrap();
+                request.to_ascii_lowercase()
+            })
+        };
+        let initial = serve(first, format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        let redirected = serve(final_server, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest".into());
+        let mut source = CurlSource::open(&url, 0).expect("redirected media");
+        assert_eq!(read_all(&mut source), b"test");
+        plx_base::local_server::register_media_headers(&url, Default::default());
+        let original_request = initial.join().unwrap();
+        assert!(original_request.contains("referer: https://referer.invalid/"));
+        assert!(original_request.contains("user-agent: nuvio-addon-test"));
+        let redirected_request = redirected.join().unwrap();
+        assert!(!redirected_request.contains("referer.invalid"));
+        assert!(!redirected_request.contains("nuvio-addon-test"));
     }
 
     fn with_server(mode: RangeMode, body: impl FnOnce(u16, &AtomicUsize, &AtomicUsize)) {

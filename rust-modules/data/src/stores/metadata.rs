@@ -236,6 +236,7 @@ pub enum MetadataCmd {
     /// nothing else — not `InstallPlaying`, which clears the skipped markers and replaces the whole
     /// leaf — and lands only on the same `(sid, rk)`. A stream that is the SAME subtitle as one
     /// already listed (`Stream::same_subtitle`, under a new id) replaces it rather than joining it.
+    AppendPlayingAudio { sid: ServerId, rk: String, tracks: Vec<plx_plex::plex::Stream> },
     AppendPlayingSub { sid: ServerId, rk: String, stream: crate::metadata::Stream },
     MarkSkipped(crate::metadata::Marker),
     RetirePlaying,

@@ -1308,6 +1308,7 @@ impl DeckPress {
 #[serde(rename_all = "snake_case")]
 pub enum RatingSource {
     #[default]
+    All,
     Imdb,
     RottenTomatoes,
 }
@@ -1315,7 +1316,7 @@ fn de_soft_rating_source<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Ratin
     let value = Value::deserialize(d)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
-fn is_default_rating_source(source: &RatingSource) -> bool { *source == RatingSource::Imdb }
+fn is_default_rating_source(source: &RatingSource) -> bool { *source == RatingSource::All }
 
 /// **The retired single-choice ladder** the Details setting was before it became a set of parts
 /// (Under posters v3): kept only to READ an older profile's record and to WRITE the nearest rung
@@ -6943,7 +6944,7 @@ mod rating_source_tests {
         assert_eq!(public_session(&public).rating_source(), RatingSource::RottenTomatoes);
         assert!(!serde_json::to_string(&Session::default()).unwrap().contains("rating_source"));
         let unknown: Session = serde_json::from_value(serde_json::json!({"rating_source":"future"})).unwrap();
-        assert_eq!(unknown.rating_source(), RatingSource::Imdb);
+        assert_eq!(unknown.rating_source(), RatingSource::All);
     }
 }
 

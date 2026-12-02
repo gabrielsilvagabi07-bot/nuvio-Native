@@ -380,6 +380,10 @@ pub struct MetadataImage {
 /// The movie/show/season/episode item. Missing fields default (Plex omits optionals).
 #[derive(Deserialize, Default)]
 pub struct Metadata {
+    #[serde(rename = "nuvioImdbPoster", default)]
+    pub nuvio_imdb_poster: bool,
+    #[serde(rename = "nuvioHideWatchedPoster", default)]
+    pub nuvio_hide_watched_poster: bool,
     /// Only on a read that asked `includePreferences=1` — see [`Preferences`].
     #[serde(rename = "Preferences", default)]
     pub preferences: Preferences,
@@ -874,7 +878,7 @@ impl MediaPart {
 
 /// D-2: channels/title/hearingImpaired/audioDescription/forced are real PMS fields the spec
 /// omits — kept here. Plex 0/1 booleans stay i64; the app tests `!= 0`.
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 pub struct Stream {
     #[serde(default, deserialize_with = "de_i64")]
     pub id: i64,

@@ -697,6 +697,7 @@ fn field_options(field: PickerKind, _quality: Quality, _direct_play: DirectPlayM
         // Fork Rofocale11: the rating-source picker offers IMDb and Rotten Tomatoes, the Nuvio
         // detail-score providers; upstream's marker fields keep their own options.
         PickerKind::RatingSource => vec![
+            (plx_os::i18n::msg::settings_ratings_all().into(), Value::RatingSource(plx_plex::plex::session::RatingSource::All)),
             (plx_os::i18n::msg::settings_ratings_imdb().into(), Value::RatingSource(plx_plex::plex::session::RatingSource::Imdb)),
             (plx_os::i18n::msg::settings_ratings_tomatoes().into(), Value::RatingSource(plx_plex::plex::session::RatingSource::RottenTomatoes)),
         ],

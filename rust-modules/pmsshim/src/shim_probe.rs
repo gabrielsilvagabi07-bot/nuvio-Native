@@ -396,6 +396,18 @@ impl ProbeCache {
     /// [`probe`](Self::probe) under an explicit key. The prober still opens the caller's `url`
     /// byte-identical; only the entry it fills is named by `key`.
     pub fn probe_keyed(&self, key: &str, url: &str) -> Option<Result<ProbeInfo, String>> {
+        self.probe_with_deadline(key, url, PROBE_DEADLINE)
+    }
+
+    pub fn cached_alternate_audio(&self, url: &str) -> Option<Result<ProbeInfo, String>> {
+        self.cached(url).or_else(|| self.cached_keyed(&format!("alternate-audio:{}", cache_key(url))))
+    }
+
+    pub fn probe_alternate_audio(&self, url: &str) -> Option<Result<ProbeInfo, String>> {
+        self.probe_with_deadline(&format!("alternate-audio:{}", cache_key(url)), url, Duration::from_secs(8))
+    }
+
+    fn probe_with_deadline(&self, key: &str, url: &str, deadline: Duration) -> Option<Result<ProbeInfo, String>> {
         if let Some(r) = self.cached_keyed(key) {
             return Some(r);
         }
@@ -405,13 +417,13 @@ impl ProbeCache {
         if let Some(r) = self.cached_keyed(key) {
             return Some(r);
         }
-        let r = prober(url, PROBE_DEADLINE);
+        let r = prober(url, deadline);
         let content = content_key_of(key).is_some();
         // YouTube 403s are transient (IP throttling / edge variance): caching a googlevideo failure
         // would freeze the shelf as empty. A content key never caches a failure either: the same
         // file becomes readable the moment the swarm delivers its header, and freezing that refusal
         // would turn a slow start into a permanent one.
-        let cacheable = r.is_ok() || (!content && !url.contains("googlevideo.com"));
+        let cacheable = r.is_ok() || (!content && (!url.contains("googlevideo.com") || key.starts_with("alternate-audio:")));
         if cacheable {
             let mut g = self.done.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();

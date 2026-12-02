@@ -556,6 +556,9 @@ impl SubSig {
 /// the appear fraction as a parameter instead of stepping its own [`Popover`].
 pub struct TrackMenuState {
     tab: c_int, // 0=Audio, 1=Subtitles
+    external_order: Vec<i64>,
+    audio_rows: usize,
+    searching_external_audio: bool,
     active_audio: c_int, // index into the playing item's audio list
     active_sub: c_int, // -1 = Off, else index into the playing item's subs list
     /// Forced only is the mode ([`plx_media::route::cur_sub_mode`]). `active_sub` is then the
@@ -822,6 +825,9 @@ impl TrackMenuState {
     ) -> Self {
         let mut s = TrackMenuState {
             tab,
+            external_order: Vec::new(),
+            audio_rows: 0,
+            searching_external_audio: false,
             active_audio: 0,
             active_sub: -1,
             forced_only: false,
@@ -954,6 +960,16 @@ impl TrackMenuState {
     }
 
     /// index into the playing item's audio list of the chosen audio track
+    pub fn on_audio_tab(&self) -> bool { self.tab == 0 }
+
+    pub fn order_external_audio(&mut self, tracks: Vec<i64>, searching: bool) {
+        if self.external_order != tracks || self.searching_external_audio != searching {
+            self.external_order = tracks;
+            self.searching_external_audio = searching;
+            self.audio_rows = usize::MAX;
+        }
+    }
+
     pub fn active_audio(&self) -> c_int {
         self.active_audio
     }
@@ -2054,7 +2070,9 @@ impl TrackMenuState {
             None => return Form::new().section(sec),
         };
         let mut external = FormSection::new(plx_os::i18n::msg::widgets_tracks_external_audio());
-        let mut has_external = false;
+        let mut external_rows = Vec::new();
+        let ranks: std::collections::HashMap<_, _> = self.external_order.iter().copied()
+            .enumerate().map(|(rank, id)| (id, rank)).collect();
         let names = plx_media::player::SHARED.track_names.lock().unwrap();
         for (i, s) in d.audio.iter().enumerate() {
             let lang = if s.lang.is_empty() {
@@ -2089,15 +2107,25 @@ impl TrackMenuState {
                 row = row.badge(Badge::Ad);
             }
             if metadata::audio_ordinal(&d.audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE {
-                external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
-                has_external = true;
+                let rank = ranks.get(&s.id).copied().unwrap_or(usize::MAX);
+                external_rows.push((rank, i, row));
             } else {
                 sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
             }
         }
         let mut form = Form::new().section(sec);
-        if has_external {
+        if self.searching_external_audio {
+            external = external.note(plx_os::i18n::msg::widgets_tracks_external_audio_searching());
+        }
+        let has_external = !external_rows.is_empty();
+        if has_external || self.searching_external_audio {
+            external_rows.sort_by_key(|(rank, _, _)| *rank);
+            for (_, i, row) in external_rows {
+                external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            }
             form = form.section(external);
+        }
+        if has_external {
             if let Ok(i) = usize::try_from(self.active_audio()) {
                 let handle = metadata::audio_ordinal(&d.audio, i);
                 if handle >= plx_base::local_server::AUDIO_HANDLE_BASE {
@@ -2371,6 +2399,7 @@ impl TrackMenuState {
         self.enhance_route = enhance_route;
         self.enhance_disabled = enhance_disabled;
         self.enhance_subtitle_effect = enhance_subtitle_effect;
+        self.audio_rows = tracks(meta).map_or(0, |item| item.audio.len());
         let form = self.audio_form(ps, meta);
         // The offer is back: prefer the banked identity over `prev_target` (which names whatever
         // row the cursor happened to sit on while the rows were gone) whenever it still exists.
@@ -2428,7 +2457,8 @@ impl TrackMenuState {
     ) {
         if self.tab == 0 {
             let (shown, route, disabled, subtitle_effect) = Self::enh_state(ps);
-            if shown != self.enhance_shown
+            if self.audio_rows != tracks(meta).map_or(0, |item| item.audio.len())
+                || shown != self.enhance_shown
                 || route != self.enhance_route
                 || disabled != self.enhance_disabled
                 || subtitle_effect != self.enhance_subtitle_effect
@@ -5788,6 +5818,9 @@ mod focus_tests {
     fn menu_of(form: TrackTable) -> TrackMenuState {
         TrackMenuState {
             tab: 0,
+            external_order: Vec::new(),
+            audio_rows: 0,
+            searching_external_audio: false,
             active_audio: 0,
             active_sub: -1,
             forced_only: false,

@@ -221,9 +221,11 @@ pub enum Panel {
 }
 
 // The More panel counts its own request IDs from zero.
+const TRACK_AUDIO_POLL: u32 = u32::MAX - 1;
 const TRACK_SUBTITLE_POLL: u32 = u32::MAX;
 
 pub struct PlayerOverlayScreen {
+    audio_poll: Option<(plx_plex::plex::ServerId, String, i64)>,
     subtitle_poll: Option<(plx_plex::plex::ServerId, String, u32)>,
     entry: EntryId,
     kind: OverlayKind,
@@ -349,6 +351,7 @@ impl PlayerOverlayScreen {
             kind,
             panel,
             repeat: RepeatGate::IDLE,
+            audio_poll: None,
             subtitle_poll: None,
             suppressed: false,
         }
@@ -812,6 +815,45 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 self.retarget(ps, H::metadata(cx), *kind);
                 Handled::Yes
             }
+            ScreenEvent::Async(RequestId(TRACK_AUDIO_POLL), crate::registry::AppMsg::Nuvio(NuvioResult::AlternateAudio(list))) => {
+                let Some((sid, rk, part)) = &self.audio_poll else { return Handled::Yes; };
+                if *part != plx_media::route::cur_part_id(ps)
+                    || !plx_plex::plex::same_item((*sid, rk), (plx_media::route::cur_sid(ps), &plx_media::route::cur_rk(ps)))
+                {
+                    self.audio_poll = None;
+                    return Handled::Yes;
+                }
+                if let Panel::Tracks(panel) = &mut self.panel {
+                    let Some(list) = list else {
+                        panel.order_external_audio(Vec::new(), false);
+                        return Handled::Yes;
+                    };
+                    panel.order_external_audio(list.tracks.iter().map(|track| track.id).collect(), !list.complete);
+                    if let Some(item) = H::metadata(cx).playing() {
+                        let known: std::collections::HashSet<_> = item.audio.iter().map(|track| track.id).collect();
+                        let tracks: Vec<_> = list.tracks.iter().filter(|track| !known.contains(&track.id)).cloned().collect();
+                        if !tracks.is_empty() {
+                            fx.push(Fx::App(AppFx::Store(
+                                plx_data::stores::StoreId::Metadata,
+                                plx_data::stores::StoreCmd::Metadata(
+                                    plx_data::stores::metadata::MetadataCmd::AppendPlayingAudio {
+                                        sid: *sid, rk: rk.clone(), tracks,
+                                    },
+                                ),
+                            )));
+                        }
+                    }
+                    if !list.complete && !panel.on_audio_tab() {
+                        self.audio_poll = None;
+                    } else if !list.complete {
+                        fx.push(Fx::App(AppFx::Nuvio(NuvioReq::AlternateAudio {
+                            sid: *sid, part: *part, delay: true,
+                            reply: NuvioReply { to: fx.from(), request: TRACK_AUDIO_POLL },
+                        })));
+                    }
+                }
+                Handled::Yes
+            }
             ScreenEvent::Async(RequestId(TRACK_SUBTITLE_POLL), crate::registry::AppMsg::Nuvio(NuvioResult::Streams(list)))
                 if matches!(&self.panel, Panel::Tracks(_)) =>
             {
@@ -962,6 +1004,17 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 let mut installed = false;
                 match &mut self.panel {
                     Panel::Tracks(p) => {
+                        if p.on_audio_tab() && self.audio_poll.is_none() && H::metadata(cx).playing().is_some() {
+                            let (sid, rk, part) = (plx_media::route::cur_sid(ps), plx_media::route::cur_rk(ps),
+                                plx_media::route::cur_part_id(ps));
+                            if part > 0 && !rk.is_empty() {
+                                self.audio_poll = Some((sid, rk, part));
+                                fx.push(Fx::App(AppFx::Nuvio(NuvioReq::AlternateAudio {
+                                    sid, part, delay: false,
+                                    reply: NuvioReply { to: fx.from(), request: TRACK_AUDIO_POLL },
+                                })));
+                            }
+                        }
                         if self.subtitle_poll.is_none() && H::metadata(cx).playing().is_some() {
                             let sid = plx_media::route::cur_sid(ps);
                             let rk = plx_media::route::cur_rk(ps);

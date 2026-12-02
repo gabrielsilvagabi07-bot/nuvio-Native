@@ -290,6 +290,8 @@ pub struct StreamBehaviorHints {
     pub video_hash: Option<String>,
     /// `{ "request": {hdr: val}, "response": {...} }`
     pub proxy_headers: Option<serde_json::Value>,
+    #[serde(alias = "addonName", skip_serializing_if = "Option::is_none")]
+    pub source_addon: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

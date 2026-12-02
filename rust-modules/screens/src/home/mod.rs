@@ -4863,7 +4863,15 @@ impl<'a> HomeCards<'a> {
             .and_then(|r| r.deck.get(i));
         Some(match keys {
             Some(keys) => tile_facts::for_deck(item, keys),
-            None => tile_facts::of(item),
+            None => {
+                let mut tile = tile_facts::of(item);
+                if !self.deck() && item.sort_info.as_ref().is_some_and(|info| {
+                    info.imdb_poster && info.audience_image.starts_with("imdb://")
+                }) {
+                    tile.imdb_poster_score = item.audience_rating;
+                }
+                tile
+            },
         })
     }
 }

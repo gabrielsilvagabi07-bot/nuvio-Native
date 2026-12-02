@@ -306,6 +306,23 @@ impl Account {
             .map(str::to_string)
     }
 
+    pub fn poster_badges(&self) -> (bool, bool) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.get("imdbPosterBadge").and_then(Value::as_bool).unwrap_or(true),
+            prefs.get("watchedPosterBadge").and_then(Value::as_bool).unwrap_or(true))
+    }
+
+    pub fn set_poster_badges(&self, imdb: bool, watched: bool) -> bool {
+        let mut prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = prefs.clone();
+        prefs.insert("imdbPosterBadge".into(), json!(imdb));
+        prefs.insert("watchedPosterBadge".into(), json!(watched));
+        drop(prefs);
+        if self.write_prefs().is_ok() { return true; }
+        *self.prefs.lock().unwrap_or_else(|e| e.into_inner()) = previous;
+        false
+    }
+
     pub fn source_formatter(&self) -> (String, String) {
         let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
         (prefs.get("sourceFormatter").and_then(Value::as_str).unwrap_or("native").into(),

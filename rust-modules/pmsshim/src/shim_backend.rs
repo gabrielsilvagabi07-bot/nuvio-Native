@@ -66,6 +66,8 @@ pub trait Backend: Send + Sync {
     /// Search across every search-capable catalog.
     fn search(&self, query: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)>;
     fn meta(&self, type_: &str, id: &str) -> Option<Meta>;
+    fn metadata_locale(&self) -> Option<String> { None }
+    fn has_configured_metadata(&self) -> bool { false }
     /// Poster provider; fake/other backends retain their supplied artwork.
     fn poster(&self, _id: &str, original: Option<&str>) -> Option<String> { original.map(str::to_string) }
     /// Streams for a movie (`id`) or an episode (the video id), progressively through `on_batch`.
@@ -163,19 +165,22 @@ fn info(set: &plx_stremio::addons::AddonSet, c: &plx_stremio::addons::CatalogRef
     CatalogInfo { key: c.key(set), title, type_: c.decl.type_.clone(), genres }
 }
 
+fn configured_metadata(addon: &plx_stremio::model::Addon) -> bool {
+    !addon.disabled && addon.manifest.id != "com.linvo.cinemeta"
+        && addon.manifest.resources().iter().any(|resource| resource.name.eq_ignore_ascii_case("meta"))
+}
+
 impl Backend for AddonBackend {
     /// the exact set the account sink re-applies at boot and Settings replaces at
     /// run time. A disabled addon, a removed addon or a transport swap all change this fingerprint,
     /// so the shim clears its caches on a real change and keeps the warm start on a no-op re-apply.
     fn addons_fingerprint(&self) -> Vec<(String, bool)> {
         let set = self.snapshot();
-        let mut fp: Vec<(String, bool)> = set
+        set
             .addons
             .iter()
             .map(|a| (a.transport_url.clone(), !a.disabled))
-            .collect();
-        fp.sort();
-        fp
+            .collect()
     }
 
     fn apply_enabled_overrides(&self, overrides: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -209,7 +214,51 @@ impl Backend for AddonBackend {
         set.search(query).into_iter().map(|(c, v)| (info(&set, &c), v)).collect()
     }
     fn meta(&self, type_: &str, id: &str) -> Option<Meta> {
-        self.snapshot().meta(type_, id).ok()
+        let set = self.snapshot();
+        let candidates = set.meta_candidates(type_, id);
+        let mut ordered = candidates.iter().filter(|(i, _)| {
+            set.addons[*i].manifest.id != "com.linvo.cinemeta"
+        }).chain(candidates.iter().filter(|(i, _)| {
+            set.addons[*i].manifest.id == "com.linvo.cinemeta"
+        }));
+        let (source, mut meta) = ordered.find_map(|(i, request_type)| {
+            set.meta_from(*i, request_type, id).ok().map(|meta| (*i, meta))
+        })?;
+        // Supplement IMDb without replacing localized text from the selected addon.
+        let has_imdb = meta.imdb_rating.as_ref().is_some_and(|score| !score.trim().is_empty())
+            || !meta.mdb_list_ratings["imdb"].is_null()
+            || meta.ratings.as_array().is_some_and(|ratings| ratings.iter().any(|rating| {
+                rating["source"].as_str().is_some_and(|source| source.eq_ignore_ascii_case("imdb"))
+            }));
+        if !has_imdb && set.addons[source].manifest.id != "com.linvo.cinemeta" {
+            let imdb = meta.imdb_id.as_deref().unwrap_or(id);
+            if imdb.starts_with("tt") {
+                if let Some((i, _)) = set.addons.iter().enumerate().find(|(_, addon)| {
+                    !addon.disabled && addon.manifest.id == "com.linvo.cinemeta"
+                }) {
+                    if let Ok(fallback) = set.meta_from(i, type_, imdb) {
+                        meta.imdb_rating = fallback.imdb_rating;
+                    }
+                }
+            }
+        }
+        Some(meta)
+    }
+    fn has_configured_metadata(&self) -> bool {
+        let set = self.set.read().unwrap_or_else(|e| e.into_inner());
+        set.addons.iter().any(configured_metadata)
+    }
+
+    fn metadata_locale(&self) -> Option<String> {
+        let set = self.set.read().unwrap_or_else(|e| e.into_inner());
+        let metadata = set.addons.iter().find(|addon| configured_metadata(addon))?;
+        metadata.manifest.behavior_hints["language"].as_str().map(str::to_string).or_else(|| {
+            let query = metadata.transport_url.split_once('?')?.1;
+            query.split('&').find_map(|param| {
+                let (name, value) = param.split_once('=')?;
+                matches!(name, "language" | "lang" | "locale").then(|| crate::shim_http::pct_decode(value))
+            })
+        })
     }
     fn poster(&self, id: &str, original: Option<&str>) -> Option<String> {
         if id.strip_prefix("tt").is_some_and(|digits| digits.len() >= 7 && digits.bytes().all(|b| b.is_ascii_digit())) {

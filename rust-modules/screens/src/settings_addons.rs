@@ -36,6 +36,8 @@ enum AddonId {
     SourceTemplate,
     SourceSave,
     HomeLimit,
+    ImdbPoster,
+    WatchedPoster,
     HomeRow(usize),
 }
 
@@ -49,6 +51,8 @@ impl FormId for AddonId {
             AddonId::SourceFormat(index) => HOME_KEY_BASE - 10 - *index as u32,
             AddonId::SourceTemplate => HOME_KEY_BASE - 20,
             AddonId::SourceSave => HOME_KEY_BASE - 21,
+            AddonId::ImdbPoster => HOME_KEY_BASE - 2,
+            AddonId::WatchedPoster => HOME_KEY_BASE - 3,
             AddonId::HomeLimit => HOME_KEY_BASE,
             AddonId::HomeRow(i) => HOME_KEY_BASE + 1 + *i as u32,
         })
@@ -63,6 +67,8 @@ enum AddonAction {
     SourceTemplate,
     SourceSave,
     HomeLimit,
+    ImdbPoster,
+    WatchedPoster,
     HomeToggle(usize),
     ExternalAudioLanguage,
 }
@@ -116,6 +122,13 @@ fn addons_form(
             } else {
                 plx_os::i18n::msg::settings_home_rows_hint()
             }),
+    ).disabled(pending);
+    rows = rows.item(
+        AddonId::ImdbPoster, RowKind::Toggle, AddonAction::ImdbPoster,
+        Row::new(plx_os::i18n::msg::settings_home_imdb_poster()).toggle(home.imdb_poster),
+    ).disabled(pending).item(
+        AddonId::WatchedPoster, RowKind::Toggle, AddonAction::WatchedPoster,
+        Row::new(plx_os::i18n::msg::settings_home_watched_poster()).toggle(home.watched_poster),
     ).disabled(pending);
     for (i, (_, name, visible)) in home.rows.iter().enumerate() {
         rows = rows.item(
@@ -335,6 +348,14 @@ impl AddonsPage {
                     self.request_home_rows(Some(HomeRowsEdit::ExternalAudioLanguage(LANGUAGES[next].into())), fx);
                 }
             }
+            Some(action @ (AddonAction::ImdbPoster | AddonAction::WatchedPoster)) => {
+                if let Some(home) = &self.state.home {
+                    self.request_home_rows(Some(HomeRowsEdit::PosterBadges {
+                        imdb: home.imdb_poster ^ (action == AddonAction::ImdbPoster),
+                        watched: home.watched_poster ^ (action == AddonAction::WatchedPoster),
+                    }), fx);
+                }
+            }
             Some(AddonAction::HomeLimit) => {
                 if let Some(home) = &self.state.home {
                     self.request_home_rows(Some(HomeRowsEdit::Limit(next_limit(home.limit))), fx);
@@ -470,6 +491,8 @@ mod tests {
             let _guard = language_on_this_thread_for_test(language);
             let mut form: FormTable<AddonId, AddonAction, SettingsPage> = FormTable::page(crate::registry::BAND);
             let home = HomeRowsView {
+                imdb_poster: true,
+                watched_poster: true,
                 source_formatter: "native".into(),
                 source_template: String::new(),
                 external_audio_language: String::new(),
