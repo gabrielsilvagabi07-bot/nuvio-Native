@@ -88,6 +88,17 @@ impl PcmDecoder {
                 ));
             }
         }
+        Self::open_decoder(par, out, entry.lossy, &name)
+    }
+
+    // Fork Rofocale11: a separate decoder for speech detection uses the
+    // stereo converter even for codecs the playback decoder handles natively.
+    pub(super) unsafe fn open_analysis(par: *const AVCodecParameters) -> Result<Self, String> {
+        let name = std::ffi::CStr::from_ptr(plx_media_codecs::ffi::avcodec_get_name((*par).codec_id)).to_string_lossy();
+        Self::open_decoder(par, STEREO_48K, true, &name)
+    }
+
+    unsafe fn open_decoder(par: *const AVCodecParameters, out: PcmOut, lossy: bool, name: &str) -> Result<Self, String> {
         let codec = plx_media_codecs::ffi::avcodec_find_decoder((*par).codec_id);
         if codec.is_null() {
             return Err(format!("this FFmpeg has no {name} decoder (ci/build-ffmpeg.sh)"));
@@ -98,7 +109,7 @@ impl PcmDecoder {
         }
         let r = plx_media_codecs::ffi::avcodec_parameters_to_context(ctx, par);
         let mut core_only = false;
-        if r >= 0 && entry.lossy {
+        if r >= 0 && lossy {
             // DTS: the 5.1 core only. The extensions (XLL, XBR, X96) are costly and the output is
             // stereo anyway; best-effort, so an FFmpeg without the option still decodes the core.
             // MP3, Vorbis and TrueHD have no such option: `av_opt_set` fails, `core_only` stays false.
@@ -116,13 +127,13 @@ impl PcmDecoder {
             plx_media_codecs::ffi::avcodec_free_context(&mut ctx);
             return Err("av_frame_alloc failed".into());
         }
-        let conv = if entry.lossy {
+        let conv = if lossy {
             Some(PcmConverter::lossy())
         } else {
             out.resamples().then(|| PcmConverter::resampled(out))
         };
         Ok(PcmDecoder {
-            ctx, frame, out, buf: Vec::new(), conv, lossy: entry.lossy, core_only, errors: ErrorBudget::default(),
+            ctx, frame, out, buf: Vec::new(), conv, lossy, core_only, errors: ErrorBudget::default(),
             packet_pts: None, stamp: None,
         })
     }

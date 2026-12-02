@@ -185,6 +185,7 @@ pub struct MetadataAdapter {
     detail_done: std::sync::atomic::AtomicU32,
     detail_landing: plx_machine::landing::Landing<DetailKey, Option<Detail>>,
     detail_want: std::sync::Mutex<Option<DetailKey>>,
+    detail_summary: std::sync::Mutex<Option<(u32, Detail)>>,
     alt_gen: std::sync::atomic::AtomicU32,
     /// The alt-sources generation that has been SETTLED: answered and taken, or superseded with no
     /// replacement request (a roster change, a one-server install, a refused spawn). `alt_gen !=
@@ -210,6 +211,7 @@ impl Default for MetadataAdapter {
             detail_done: std::sync::atomic::AtomicU32::new(0),
             detail_landing: plx_machine::landing::Landing::with_inflight(2, 4),
             detail_want: std::sync::Mutex::new(None),
+            detail_summary: std::sync::Mutex::new(None),
             alt_gen: std::sync::atomic::AtomicU32::new(0),
             alt_done: std::sync::atomic::AtomicU32::new(0),
             alt_roster_gen: std::sync::atomic::AtomicU32::new(0),
@@ -2350,7 +2352,11 @@ pub fn trailer_now_playing(
 
 
 fn fetch_detail(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::ServerId, rk: &str) -> Option<(Detail, String)> {
-    let it = client.metadata(rk)?;
+    Some(parse_detail(sid, rk, client.metadata(rk)?))
+}
+
+fn parse_detail(sid: plx_plex::plex::ServerId, rk: &str,
+    it: plx_plex::plex::Metadata) -> (Detail, String) {
     let media0 = it.media_version(None).map(|(_, m)| m);
     // one read, both fields (see `Detail::blur`)
     let blur = it.ultra_blur_colors.and_then(|u| u.corners());
@@ -2449,7 +2455,7 @@ fn fetch_detail(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::Se
     // audio/subtitle streams (movies carry Media/Part/Stream; a show does not — its
     // episodes do, so load_detail backfills a show's streams from its hero episode).
     parse_streams(&it, &mut d);
-    Some((d, it.primary_extra_key.clone()))
+    (d, it.primary_extra_key.clone())
 }
 
 /// The crew jobs we surface, in the order they appear on the shelf. PMS names the job by the
@@ -3099,6 +3105,10 @@ fn install_playing(state: &mut MetadataState, pt: Option<PlayingItem>) {
 pub fn audio_ordinal(audio: &[Stream], i: usize) -> i32 {
     if i >= audio.len() {
         return i as i32;
+    }
+    // Fork Rofocale11: an external audio choice carries the shim's Part-scoped handle.
+    if audio[i].id.checked_sub(plx_base::local_server::AUDIO_STREAM_ID_OFFSET) == Some(audio[i].index) && audio[i].index >= i64::from(plx_base::local_server::AUDIO_HANDLE_BASE) {
+        return i32::try_from(audio[i].index).unwrap_or(-1);
     }
     let me = (audio[i].index, i);
     audio
@@ -4296,6 +4306,18 @@ impl DetailPort {
     pub(crate) fn of(adapter: &std::sync::Arc<MetadataAdapter>) -> Self {
         Self(std::sync::Arc::clone(adapter))
     }
+
+    pub fn fetch_movie_summary(&self, client: &'static plx_plex::plex::Client,
+        addr: plx_machine::machine::Addr, sid: plx_plex::plex::ServerId, rk: &str) {
+        use std::sync::atomic::Ordering;
+        let Some(item) = client.nuvio_movie_summary(rk).filter(|item| item.kind == "movie") else { return };
+        let (detail, _) = parse_detail(sid, rk, item);
+        let mut summary = self.0.detail_summary.lock().unwrap_or_else(|e| e.into_inner());
+        if addr.req.0 == self.0.detail_gen.load(Ordering::SeqCst) {
+            *summary = Some((addr.req.0, detail));
+            plx_machine::present::wake_from_worker();
+        }
+    }
 }
 
 impl PartialEq for DetailPort {
@@ -4547,6 +4569,24 @@ pub fn pump_detail_with_gate(state: &mut MetadataState, adapter: &std::sync::Arc
         })
     };
     let mut fresh = restamp_detail_source(state, keys);
+    if !controlled {
+        let summary = adapter.detail_summary.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((gen, mut detail)) = summary {
+            if out.is_empty()
+                && gen == adapter.detail_gen.load(Ordering::SeqCst)
+                && gen != adapter.detail_done.load(Ordering::SeqCst)
+                && state.current.as_ref().is_none_or(|current| {
+                    !plx_plex::plex::same_item((current.sid, &current.rk), (detail.sid, &detail.rk))
+                })
+            {
+                detail.source_credit = keys.facts(detail.sid).and_then(|facts| facts.described)
+                    .map(|facts| facts.handle.clone()).unwrap_or_default();
+                state.current = Some(detail);
+                replay_views(state, state.detail_stamp);
+                fresh = true;
+            }
+        }
+    }
     for rec in out {
         let gen = rec.addr.req.0;
         if gen != adapter.detail_gen.load(Ordering::SeqCst) {

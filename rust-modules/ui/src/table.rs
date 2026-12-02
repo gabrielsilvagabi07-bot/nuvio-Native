@@ -265,9 +265,14 @@ impl Row {
         } else if self.detail.is_empty() {
             ROW_H // a plain row with no detail line
         } else {
-            tall
+            tall + row_detail_extra(self)
         }
     }
+}
+
+fn row_detail_extra(row: &Row) -> f32 {
+    row.detail.lines().take(5).count().saturating_sub(1) as f32
+        * (theme::size::CAPTION as f32 + ROW_SUB_GAP)
 }
 
 pub struct Section {
@@ -1090,7 +1095,7 @@ impl TableView {
             }
             for row in section.rows.iter().filter(|row| !row.sep) {
                 let (label, value) = self.row_runs(row, measure);
-                let detail = measure.width_str(&row.detail, theme::size::CAPTION, false);
+                let detail = row.detail.lines().take(5).map(|line| measure.width_str(line, theme::size::CAPTION, false)).fold(0.0_f32, f32::max);
                 let primary = (label / h).max(detail / h);
                 let text = match value {
                     Some(value) => primary + ROW_VALUE_GAP + value / h,
@@ -1207,7 +1212,7 @@ impl TableView {
                 if lw > label_budget {
                     out.push(FitIssue { role: FitRole::Label, origin: row.label_origin, text: row.label.clone(), natural: lw, budget: label_budget });
                 }
-                let dw = measure.width_str(&row.detail, theme::size::CAPTION, false);
+                let dw = row.detail.lines().take(5).map(|line| measure.width_str(line, theme::size::CAPTION, false)).fold(0.0_f32, f32::max);
                 if dw > label_budget {
                     out.push(FitIssue { role: FitRole::Detail, origin: row.detail_origin, text: row.detail.clone(), natural: dw, budget: label_budget });
                 }
@@ -1956,7 +1961,7 @@ impl TableView {
                 let (d_top, d_base) = plx_gfx::text::text_cap_band(theme::size::CAPTION, 0);
                 // The pair's cap bands, one stack: title cap-top, then the detail cap-top one
                 // ROW_SUB_GAP below the title's baseline, the pair centred in the row.
-                let items = [Item::new(t_base - t_top), Item::new(d_base - d_top)];
+                let items = [Item::new(t_base - t_top), Item::new(d_base - d_top + row_detail_extra(row))];
                 let pair = VStack::new(&items, ROW_SUB_GAP, Anchor::Centre(sy + h * 0.5));
                 let (Some((title_cap, _)), Some((detail_cap, _))) = (pair.span(0), pair.span(1)) else {
                     unreachable!("the title and the detail line are always present")
@@ -2027,19 +2032,15 @@ impl TableView {
             // occupies the sub-line's band too, and an unbounded sub-line would run under it.
             if !row.detail.is_empty() {
                 let sub = if row.disabled { theme::DISABLED.label } else { on_pill(dimc, theme::scrim_black(0.6)) };
-                let detail = plx_gfx::text::elide_by(&row.detail, text_w, false, |t| {
-                    measure.width_str(t, theme::size::CAPTION, false)
-                });
-                if let Ok(cd) = CString::new(detail) {
-                    p.text(
-                        cd.as_ptr(),
-                        label_x,
-                        detail_y,
-                        theme::size::CAPTION,
-                        sub,
-                        0,
-                        0,
-                    );
+                for (index, line) in row.detail.lines().take(5).enumerate() {
+                    let detail = plx_gfx::text::elide_by(line, text_w, false, |t| {
+                        measure.width_str(t, theme::size::CAPTION, false)
+                    });
+                    if let Ok(cd) = CString::new(detail) {
+                        p.text(cd.as_ptr(), label_x,
+                            detail_y + index as f32 * (theme::size::CAPTION as f32 + ROW_SUB_GAP),
+                            theme::size::CAPTION, sub, 0, 0);
+                    }
                 }
             }
         });
@@ -3224,5 +3225,30 @@ mod tests {
         assert!((readout_edge(true) - (text_right - ACCESSORY_ICON_W - theme::space::SM)).abs() < 0.5);
         let (l, r) = crate::icons::ink_x(crate::icons::Icon::Chevron);
         assert!((readout_edge(false) - (text_right - (r - l) * ACCESSORY_ICON_W - ACCESSORY_GAP)).abs() < 0.5);
+    }
+}
+
+#[cfg(test)]
+mod multiline_source_tests {
+    use super::*;
+
+    #[test]
+    fn multiline_detail_grows_rows_and_caps_visible_lines() {
+        let single = Row::new("Source").detail("One");
+        let three = Row::new("Source").detail("One
+Two
+Three");
+        let many = Row::new("Source").detail("1
+2
+3
+4
+5
+6
+7");
+        assert_eq!(single.height_in(ROW_H_TALL), ROW_H_TALL);
+        assert_eq!(three.height_in(ROW_H_TALL),
+            ROW_H_TALL + 2.0 * (theme::size::CAPTION as f32 + ROW_SUB_GAP));
+        assert_eq!(many.height_in(ROW_H_TALL),
+            ROW_H_TALL + 4.0 * (theme::size::CAPTION as f32 + ROW_SUB_GAP));
     }
 }

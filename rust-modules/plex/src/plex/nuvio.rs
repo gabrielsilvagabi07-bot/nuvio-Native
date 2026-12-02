@@ -7,6 +7,8 @@ use super::client::QueryBuilder;
 pub struct StreamChoice {
     pub index: usize,
     pub label: String,
+    pub formatted_title: Option<String>,
+    pub formatted_detail: Option<String>,
     pub addon: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
@@ -21,12 +23,23 @@ pub struct StreamChoice {
     pub seeders: Option<u32>,
 }
 
+#[derive(Clone, serde::Deserialize)]
+pub struct SubtitleChoice {
+    pub id: i64,
+    pub lang: String,
+    pub title: String,
+}
+
 #[derive(Clone, Default, serde::Deserialize)]
 pub struct StreamList {
     #[serde(default)]
     pub complete: bool,
     #[serde(default)]
     pub streams: Vec<StreamChoice>,
+    #[serde(default, rename = "subtitlesComplete")]
+    pub subtitles_complete: bool,
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleChoice>,
     // a stream-addon fault is not an empty answer. The picker shows a Retry row
     // instead of an empty menu when `failed`, and a partial hint when some addons answered.
     #[serde(default)]

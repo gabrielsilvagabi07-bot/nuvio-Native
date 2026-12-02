@@ -306,6 +306,37 @@ impl Account {
             .map(str::to_string)
     }
 
+    pub fn source_formatter(&self) -> (String, String) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.get("sourceFormatter").and_then(Value::as_str).unwrap_or("native").into(),
+            prefs.get("sourceTemplate").and_then(Value::as_str)
+                .unwrap_or(crate::shim_source_format::DEFAULT_TEMPLATE).into())
+    }
+
+    pub fn set_source_formatter(&self, mode: String, template: String) -> bool {
+        if !["native", "addon", "custom"].contains(&mode.as_str())
+            || crate::shim_source_format::parse(&template).is_err() { return false; }
+        let mut prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = prefs.clone();
+        prefs.insert("sourceFormatter".into(), Value::String(mode));
+        prefs.insert("sourceTemplate".into(), Value::String(template));
+        drop(prefs);
+        if self.write_prefs().is_ok() { return true; }
+        *self.prefs.lock().unwrap_or_else(|e| e.into_inner()) = previous;
+        false
+    }
+
+    pub fn external_audio_language(&self) -> String {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+            .get("externalAudioLanguage").and_then(Value::as_str).unwrap_or("").to_owned()
+    }
+
+    pub fn set_external_audio_language(&self, language: String) -> bool {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+            .insert("externalAudioLanguage".into(), Value::String(language));
+        self.write_prefs().is_ok()
+    }
+
     /// The viewer's Audio > Language choice, in the shape the probe needs. "Original" arrives as
     /// An empty `defaultAudioLanguage` is the default, whether the viewer explicitly chose
     /// Original (`autoSelectAudio=true`) or never touched the setting at all: both keep the
@@ -461,7 +492,15 @@ impl Account {
                 return Ok(durable.rows);
             }
         }
-        let rows = plx_stremio::nuvio::saved_library(&session, &pid)?;
+        let rows = match plx_stremio::nuvio::saved_library(&session, &pid) {
+            Ok(rows) => rows,
+            Err(error) => {
+                if let Some((_, rows)) = &context.cached {
+                    return Ok(rows.clone());
+                }
+                return load_durable_library_row(&pid).map(|row| row.rows).ok_or(error);
+            }
+        };
         // mirror the successful pull under the profile's key so a later switch can
         // paint this list during the hold, without seeding the in-memory cache with another viewer.
         store_durable_library(&pid, &rows);
@@ -1180,7 +1219,7 @@ mod tests {
     #[test]
     fn home_users_answers_the_wrapper_object_the_client_parses() {
         let dir = temp_dir();
-        let account = super::Account::new(Some(&dir), "tok");
+        let account = super::Account::new_synthetic(Some(&dir), "tok");
         let req = crate::shim_http::Request {
             method: "GET".into(),
             path: "/api/v2/home/users".into(),

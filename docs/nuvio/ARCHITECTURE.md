@@ -143,6 +143,11 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   slot 1 is never deletable and its Delete row is inert. The shim's `/api/v2/user` answers the
   seated profile's `id`/`uuid`, so upstream's account-preference identity check resolves and
   Settings > Audio & subtitles reads the profile's own values.
+- **Settings → Addons → Home rows** saves a device-local preference in `nuvio.redb`. It can
+  show or hide individual catalogs from enabled addons when they accept a request without
+  required extras. The Home limit applies to the first enabled catalogs in addon order and
+  excludes Continue Watching. Home still reads hubs in windows and keeps its existing in-memory
+  card budget. The catalog selector and Recommended retain their full browse lists.
 - Settings: Addons lists the installed addons and flips one through the boot-registered
   `nuvio::AddonControl` (the screens layer may not name `pmsshim`); a pull-only **Sync Addons** row
   re-reads the account's addon list. Account addon changes are fingerprinted in declaration order,
@@ -231,6 +236,26 @@ and drops the body. No Detail is installed, `current()` and the loading/generati
 untouched, and no store notice is raised (a notice would relayout a mounted Detail page). The
 runner dedups by `(sid, rk)` for 60 s and releases the key if the worker is refused. A scroll step
 (300-500 ms per card) never reaches the dwell.
+
+### Automatic subtitle timing
+
+On Feed direct play, the Subtitles panel aligns the selected external text subtitle against
+a retained embedded dialogue track when available. If its comparison fails, the Feed hands an
+optional worker references to audio packets it already read. A separate FFmpeg decoder estimates
+speech activity in 50 ms windows. The packet queue is nonblocking and capped at 1 MiB. Only
+timing and energy measurements leave the decoder. A sample ends at 56 seconds of media time
+or earlier if input stalls, the attempt changes, or the worker cannot keep up. Dubbing, music,
+and sparse dialogue can make the sample inconclusive.
+
+The alignment compares a window near the playhead with the sidecar and can apply a fixed offset,
+a gradual shift, or a single edition cut located in a gap in the cue times. A gradual shift
+stays within the verified time range and holds its last known offset beyond it. A cut that adds
+a scene can suppress subtitles for that interval. Scores and agreement across several regions
+gate each correction. A short sample cannot establish where later cuts occur.
+
+The result belongs to the active subtitle and playback attempt. A seek invalidates a pending
+analysis and keeps a correction already applied on the same attempt. Undo and manual timing
+retire the automatic correction. The profile's manual timing memory holds its own value.
 
 ## App identity
 

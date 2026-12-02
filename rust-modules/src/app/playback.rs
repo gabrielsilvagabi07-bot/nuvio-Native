@@ -729,6 +729,17 @@ pub(crate) fn commit_track(
             }
             return pa.commit_audio_track(ps, carried, memo);
         }
+        TrackCommit::AudioOffset { carried, step_ms } => {
+            if plx_media::route::cur_audio_sid(ps) != carried.sid { return false; }
+            let handle = carried.ordinal;
+            let current = plx_base::local_server::audio_offset_ms(handle);
+            let limit = plx_base::local_server::AUDIO_OFFSET_LIMIT_MS;
+            let next = if step_ms == 0 { 0 } else { (current + i64::from(step_ms)).clamp(-limit, limit) };
+            if next == current { return true; }
+            if !pa.commit_audio_track(ps, carried, None) { return false; }
+            plx_base::local_server::set_audio_offset_ms(handle, next);
+            return true;
+        }
         TrackCommit::AudioEnhancement(a) => {
             if ps.attempt_view().backend() == Some(plx_media::player::attempt_view::Backend::Uri) {
                 if plx_media::route::audio_enhancements_offered_live(ps) {
@@ -776,7 +787,18 @@ pub(crate) fn commit_track(
         // live first, persisted after, nothing republished on completion (`route::select_subtitle_size`)
         TrackCommit::SubtitleSize(size) => plx_media::route::select_subtitle_size(size, None),
         TrackCommit::SubtitlePosition(position) => plx_media::route::select_subtitle_position(position, None),
+        // Fork Rofocale11: dispatch alignment after the menu commits, outside the screen step.
+        TrackCommit::SubtitleSync { stream_id, undo } => {
+            if undo {
+                plx_media::player::sidecar::undo_sync(ps, stream_id);
+            } else if let Some(item) = meta.view().playing() {
+                plx_media::player::sidecar::request_sync(ps, item, stream_id);
+            }
+            plx_media::player::sidecar::deliver_sync(ps);
+        }
         TrackCommit::SubtitleOffset(offset) => {
+            plx_media::player::sidecar::clear_sync();
+            plx_media::player::sidecar::deliver_sync(ps);
             plx_media::player::set_subtitle_offset(offset);
             plx_media::route::persist_subtitle_offset(ps, offset);
         }

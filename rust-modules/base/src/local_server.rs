@@ -26,3 +26,83 @@ pub fn set(origin: String, token: String, machine_id: String) -> bool {
 pub fn get() -> Option<&'static LocalServer> {
     SLOT.get()
 }
+
+// A secondary track is scoped to one primary Part. Handles are process-local and never reused,
+// so an old menu cannot resolve to a newer title after eviction.
+pub const AUDIO_STREAM_ID_OFFSET: i64 = 1 << 50;
+pub const AUDIO_HANDLE_BASE: i32 = 1 << 28;
+
+#[derive(Clone, PartialEq)]
+pub struct AudioSource {
+    pub part: String,
+    pub url: String,
+    pub track: i32,
+}
+
+static AUDIO_SOURCES: std::sync::Mutex<(i32, std::collections::VecDeque<(i32, AudioSource, i64)>)> =
+    std::sync::Mutex::new((AUDIO_HANDLE_BASE, std::collections::VecDeque::new()));
+
+pub fn register_audio(source: AudioSource) -> Option<i32> {
+    let mut state = AUDIO_SOURCES.lock().ok()?;
+    if let Some((handle, _, _)) = state.1.iter().find(|(_, saved, _)| saved == &source) {
+        return Some(*handle);
+    }
+    let handle = state.0;
+    state.0 = handle.checked_add(1)?;
+    if state.1.len() >= 512 { state.1.pop_front(); }
+    state.1.push_back((handle, source, 0));
+    Some(handle)
+}
+
+pub fn resolve_audio(handle: i32, origin: &str, path: &str) -> Option<AudioSource> {
+    if get()?.origin != origin { return None; }
+    let part = path.split('?').next()?;
+    AUDIO_SOURCES.lock().ok()?.1.iter()
+        .find(|(id, source, _)| *id == handle && source.part == part)
+        .map(|(_, source, _)| source.clone())
+}
+
+pub const AUDIO_OFFSET_LIMIT_MS: i64 = 5_000;
+
+pub fn audio_offset_ms(handle: i32) -> i64 {
+    AUDIO_SOURCES.lock().ok().and_then(|state| {
+        state.1.iter().find(|(id, _, _)| *id == handle).map(|(_, _, offset)| *offset)
+    }).unwrap_or_default()
+}
+
+pub fn set_audio_offset_ms(handle: i32, offset_ms: i64) {
+    if let Ok(mut state) = AUDIO_SOURCES.lock() {
+        if let Some((_, _, offset)) = state.1.iter_mut().find(|(id, _, _)| *id == handle) {
+            *offset = offset_ms.clamp(-AUDIO_OFFSET_LIMIT_MS, AUDIO_OFFSET_LIMIT_MS);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_audio_handles_are_scoped_to_the_primary_part() {
+        let origin = "http://127.0.0.1:12345";
+        assert!(set(origin.into(), String::new(), String::new()));
+        let source = AudioSource {
+            part: "/library/parts/7/0/file.mkv".into(),
+            url: "https://example.com/donor.mkv".into(),
+            track: 1,
+        };
+        let handle = register_audio(source.clone()).unwrap();
+        assert_eq!(register_audio(source.clone()), Some(handle));
+        assert_eq!(audio_offset_ms(handle), 0);
+        set_audio_offset_ms(handle, 250);
+        assert_eq!(audio_offset_ms(handle), 250);
+        assert_eq!(register_audio(source.clone()), Some(handle));
+        assert_eq!(audio_offset_ms(handle), 250);
+        set_audio_offset_ms(handle, -10_000);
+        assert_eq!(audio_offset_ms(handle), -AUDIO_OFFSET_LIMIT_MS);
+        assert!(resolve_audio(handle, origin, &source.part) == Some(source.clone()));
+        assert!(resolve_audio(handle, origin, &format!("{}?token=example", source.part)).is_some());
+        assert!(resolve_audio(handle, origin, "/library/parts/8/0/file.mkv").is_none());
+        assert!(resolve_audio(handle, "https://example.com", &source.part).is_none());
+    }
+}

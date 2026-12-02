@@ -10,6 +10,7 @@ use crate::shim_store::{
     WatchState,
 };
 use crate::shim_profiles;
+mod shim_home_rows;
 // name the image-origin helper through the registered `addons_tmdb` module;
 // the layer gate classifies a bare `plx_stremio::` root item as [app], which [pmsshim] may not use.
 use plx_stremio::addons_tmdb::{
@@ -649,6 +650,7 @@ struct StoredPlayQueue {
 
 pub struct Shim {
     backend: Arc<dyn Backend>,
+    home_rows: Mutex<shim_home_rows::HomeRows>,
     cfg: Config,
     keys: Keys,
     /// Fork-owned: the watch sink switches this before pulling a profile's account progress.
@@ -694,7 +696,7 @@ pub struct Shim {
     /// but a bounded map keeps a long session from growing without limit.
     play_queues: Mutex<HashMap<i64, StoredPlayQueue>>,
     streams: Mutex<HashMap<i64, Arc<StreamSlot>>>,
-    sub_urls: Mutex<HashMap<i64, String>>,
+    sub_urls: Arc<Mutex<HashMap<i64, String>>>,
     /// The candidates the Search page has handed out, by the id their key names ([`SearchSub`]).
     search_subs: Mutex<HashMap<i64, SearchSub>>,
     /// Subtitles the viewer installed from the Search page, by rating key. They are sidecars of
@@ -714,7 +716,7 @@ pub struct Shim {
     /// slot) — 48 of each for a prolific actor. One list because one person page is open at a
     /// time, which also keeps the caption right: the same film has a different part per person.
     credit_rows: Mutex<Vec<Value>>,
-    next_sub: AtomicI64,
+    next_sub: Arc<AtomicI64>,
     permits: (Mutex<usize>, Condvar),
     /// Real stream metadata from the app's FFmpeg (installed at boot; absent on the host bin).
     pub probes: crate::shim_probe::ProbeCache,
@@ -2407,6 +2409,68 @@ mod tmdb_metadata_tests {
         }
     }
 
+    #[test]
+    fn home_row_policy_persists_and_keeps_catalog_indices_across_windows() {
+        let path = std::env::temp_dir().join(format!(
+            "nuvio-home-rows-{}.redb",
+            std::process::id(),
+        ));
+        let store = plx_nuvio_store::Store::open_at(&path).unwrap();
+        let shim = Arc::new(Shim::new(Arc::new(TwoCatalogBackend::new()), Config::default()));
+        let get = |path: &str, start: usize, size: usize| -> Value {
+            let response = shim.handle(&Request {
+                method: "GET".into(),
+                path: path.into(),
+                query: HashMap::from([
+                    ("X-Plex-Container-Start".into(), start.to_string()),
+                    ("X-Plex-Container-Size".into(), size.to_string()),
+                ]),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            });
+            serde_json::from_slice::<Value>(&response.body).unwrap()["MediaContainer"].clone()
+        };
+
+        let before = shim.content_generation();
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.limit = Some(1);
+            prefs.visibility.insert("a/movie/top".into(), false);
+            prefs.visibility.insert("b/movie/hidden".into(), true);
+        }));
+        assert_eq!(shim.content_generation(), before + 1);
+        drop(store);
+        let store = plx_nuvio_store::Store::open_at(&path).unwrap();
+        *shim.home_rows.lock().unwrap() = super::shim_home_rows::HomeRows::read(&store);
+        let (limit, rows) = shim.home_rows_settings();
+        assert_eq!(limit, Some(1));
+        assert_eq!(rows.iter().map(|row| row.2).collect::<Vec<_>>(), [false, true]);
+
+        let first = get("/hubs", 0, 1);
+        assert_eq!(first["totalSize"], 2);
+        assert_eq!(first["Hub"].as_array().unwrap().len(), 1);
+        let second = get("/hubs", 1, 1);
+        assert_eq!(second["totalSize"], 2);
+        assert_eq!(second["Hub"][0]["key"], "/hubs/nuvio/1");
+        assert_eq!(second["Hub"][0]["title"], "Hidden Movies");
+        assert_eq!(get("/hubs/sections/1", 0, 4)["totalSize"], 3);
+
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.visibility.remove("a/movie/top");
+        }));
+        let limited = get("/hubs", 0, 4);
+        assert_eq!(limited["totalSize"], 2);
+        assert_eq!(limited["Hub"][1]["key"], "/hubs/nuvio/0");
+        assert!(shim.save_home_rows_in(&store, |prefs| prefs.limit = Some(0)));
+        assert_eq!(get("/hubs", 0, 4)["totalSize"], 1);
+        assert!(shim.save_home_rows_in(&store, |prefs| {
+            prefs.visibility.clear();
+            prefs.limit = None;
+        }));
+        assert_eq!(get("/hubs", 0, 4)["Hub"][1]["key"], "/hubs/nuvio/0");
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// The hub list pages BY HUB: a window must fetch only that window and report the whole list's
     /// size. A shim that ignored the window re-ran every catalog on every window the client read,
     /// which is what made a Recommended page take a minute to fill in.
@@ -2789,12 +2853,21 @@ mod tmdb_metadata_tests {
                 // The real ordering: the sub addons answer after the last stream. The play must
                 // not wait for them, and the poll must not stop when the streams do.
                 std::thread::sleep(Duration::from_millis(30));
-                vec![plx_stremio::model::Subtitle {
+                let valid = plx_stremio::model::Subtitle {
                     url: "https://example.invalid/sub-en.srt".into(),
                     lang: "en".into(),
                     movie_release_name: Some("A Release".into()),
                     ..Default::default()
-                }]
+                };
+                vec![
+                    valid.clone(),
+                    valid.clone(),
+                    plx_stremio::model::Subtitle {
+                        id: Some("error.offline".into()),
+                        url: "https://example.invalid/error".into(),
+                        ..valid
+                    },
+                ]
             }
         }
         let shim = Arc::new(Shim::new(Arc::new(OneSidecarBackend), Config::default()));
@@ -3031,6 +3104,7 @@ impl Shim {
         let initial_ns = catalog_namespace(backend.as_ref());
         Shim {
             backend,
+            home_rows: Mutex::new(shim_home_rows::HomeRows::load()),
             keys: Keys::open(dir.as_deref()),
             watch: WatchState::open(dir.as_deref()),
             watch_pushes: Mutex::new(HashMap::new()),
@@ -3048,14 +3122,14 @@ impl Shim {
             cards: Mutex::new(HashMap::new()),
             play_queues: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
-            sub_urls: Mutex::new(HashMap::new()),
+            sub_urls: Arc::new(Mutex::new(HashMap::new())),
             search_subs: Mutex::new(HashMap::new()),
             installed_subs: Mutex::new(HashMap::new()),
             poster_fallbacks: Mutex::new(HashMap::new()),
             tmdb_fallbacks: Mutex::new(HashMap::new()),
             collections: Mutex::new(HashMap::new()),
             credit_rows: Mutex::new(Vec::new()),
-            next_sub: AtomicI64::new(900_000_000),
+            next_sub: Arc::new(AtomicI64::new(900_000_000)),
             permits: (Mutex::new(CATALOG_PARALLEL), Condvar::new()),
             probes: crate::shim_probe::ProbeCache::default(),
             trailer_reach: Mutex::new(None),
@@ -4403,6 +4477,8 @@ impl Shim {
             st.retry_at = Some(Instant::now() + STREAM_RETRY);
             slot.cv.notify_all();
         }
+        let sub_urls = Arc::clone(&self.sub_urls);
+        let next_sub = Arc::clone(&self.next_sub);
         let subs_spawned = std::thread::Builder::new()
             .name("pmsshim-subs".into())
             .spawn(move || {
@@ -4412,20 +4488,25 @@ impl Shim {
                 );
                 let subs_faulted = subs.faulted;
                 let mut g = slot_subs.state.lock().unwrap_or_else(|e| e.into_inner());
-                // Ids are assigned by the shim on first read (see `ranked`), so only stash here.
-                g.subs = subs.rows
-                    .into_iter()
-                    .take(40)
-                    .map(|s| {
-                        let title = s.release_title();
-                        SubRef {
-                            id: 0,
-                            lang: format!("{}\u{0}{}", s.lang, s.url),
-                            title,
-                            selected: false,
-                        }
-                    })
+                // Append so an installed or selected subtitle keeps its id and position.
+                let mut urls = sub_urls.lock().unwrap_or_else(|e| e.into_inner());
+                let mut seen: HashSet<String> = g.subs.iter()
+                    .filter_map(|sub| urls.get(&sub.id).cloned())
                     .collect();
+                for sub in subs.rows {
+                    if g.subs.len() >= 40 { break; }
+                    if sub.id.as_deref().is_some_and(|id| id.starts_with("error.") || id.starts_with("notice-"))
+                        || !(sub.url.starts_with("https://") || sub.url.starts_with("http://"))
+                        || !seen.insert(sub.url.clone())
+                    {
+                        continue;
+                    }
+                    let id = next_sub.fetch_add(1, Ordering::Relaxed);
+                    let title = sub.release_title();
+                    urls.insert(id, sub.url);
+                    g.subs.push(SubRef { id, lang: sub.lang, title, selected: false });
+                }
+                drop(urls);
                 g.subs_faulted = subs_faulted;
                 g.subs_done = true;
                 drop(g);
@@ -4524,18 +4605,6 @@ impl Shim {
                 .wait_timeout(st, wait.min(Duration::from_millis(250)))
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
-        }
-        // Assign subtitle ids once, registering their URLs for `/library/streams/{id}`.
-        for s in st.subs.iter_mut().filter(|s| s.id == 0) {
-            let id = self.next_sub.fetch_add(1, Ordering::Relaxed);
-            if let Some((lang, url)) = s.lang.split_once('\u{0}') {
-                self.sub_urls
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(id, url.to_string());
-                s.lang = lang.to_string();
-            }
-            s.id = id;
         }
         // Subtitles the viewer installed from the Search page ride beside the addons' own. They
         // outlive the slot, so they come from the shim, not from the addon threads that filled
@@ -6896,6 +6965,61 @@ impl Shim {
                     }
                 }
             }
+            // Limit background reads globally so discovery does not compete with playback.
+            static AUDIO_PROBE_BUSY: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            use std::sync::atomic::Ordering;
+            let external_language = shim_media::lang_key(&self.account.external_audio_language());
+            let primary = probe_index.and_then(|n| ranked.get(n)).or_else(|| ranked.first());
+            let mut candidates = Vec::new();
+            if self.probes.has_prober() {
+                if let Some((_, current)) = primary {
+                    for (_, source) in &ranked {
+                        if candidates.len() == 3 { break; }
+                        if source.url.starts_with("https://") && current.url != source.url
+                            && !candidates.contains(&source.url)
+                        {
+                            candidates.push(source.url.clone());
+                        }
+                    }
+                }
+            }
+            let primary_duration = primary.and_then(|(_, source)| {
+                let url = self.cached_open_url(rk, &source.url).unwrap_or_else(|| source.url.clone());
+                self.probes.cached_for(&source.url, source.stream.file_idx, &url)?.ok()
+                    .map(|probe| probe.duration_ms).filter(|duration| *duration > 0)
+            });
+            let suitable = move |probe: &crate::shim_probe::ProbeInfo, language: &str| {
+                probe.container != "hls"
+                    && probe.duration_ms > 0
+                    && primary_duration.is_none_or(|duration| duration.abs_diff(probe.duration_ms) <= 2_000)
+                    && probe.audio.iter().any(|audio| audio.decodable
+                        && (language.is_empty() || shim_media::lang_key(&audio.language) == language))
+            };
+            let needs_probe = candidates.iter().find_map(|url| {
+                match self.probes.cached_for(url, None, url) {
+                    None => Some(true),
+                    Some(Ok(probe)) if suitable(&probe, &external_language) => Some(false),
+                    _ => None,
+                }
+            }).unwrap_or(false);
+            if needs_probe {
+                if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
+                    let language = external_language.clone();
+                    if AUDIO_PROBE_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+                        && std::thread::Builder::new().name("external-audio-probe".into()).spawn(move || {
+                            for url in candidates {
+                                if me.probes.probe(&url).is_some_and(|result| result.is_ok_and(|probe| suitable(&probe, &language))) {
+                                    break;
+                                }
+                            }
+                            AUDIO_PROBE_BUSY.store(false, Ordering::Release);
+                        }).is_err()
+                    {
+                        AUDIO_PROBE_BUSY.store(false, Ordering::Release);
+                    }
+                }
+            }
             for (n, (i, c)) in ranked.iter().enumerate() {
                 let mut m = shim_media::media_json(rk, *i, c, dur, &subs);
                 let probed = if probe_index == Some(n) {
@@ -6925,6 +7049,33 @@ impl Shim {
                 };
                 if let Some(Ok(p)) = &probed {
                     crate::shim_probe::apply_with(&mut m, p, &self.account.audio_language());
+                    for (_, source) in ranked.iter().filter(|(_, source)| {
+                        source.url != c.url && source.url.starts_with("https://")
+                    }).take(3) {
+                        if let Some(Ok(other)) = self.probes.cached_for(&source.url, None, &source.url) {
+                            if p.duration_ms > 0 && other.duration_ms > 0
+                                && p.duration_ms.abs_diff(other.duration_ms) <= 2_000
+                                && other.container != "hls"
+                            {
+                                let part = m["Part"][0]["key"].as_str().unwrap_or_default().to_owned();
+                                if let Some(tracks) = m["Part"][0]["Stream"].as_array_mut() {
+                                    for (ordinal, audio) in other.audio.iter().enumerate().filter(|(_, a)| {
+                                        a.decodable && (external_language.is_empty()
+                                            || shim_media::lang_key(&a.language) == external_language)
+                                    }) {
+                                        let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
+                                            part: part.clone(), url: source.url.clone(), track: ordinal as i32,
+                                        }) else { continue };
+                                        tracks.push(json!({"id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle), "index": handle,
+                                            "streamType": 2, "codec": audio.codec, "samplingRate": audio.sample_rate,
+                                            "channels": audio.channels, "language": audio.language, "languageCode": audio.language,
+                                            "title": format!("{} · {}", source.info.label, audio.title).trim_end_matches(" · "),
+                                            "default": false, "selected": false}));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // a Nuvio addon has no marker API, but the FILE may. Named
                     // intro and final-credits chapters are published as ordinary PMS Markers so
                     // the app's Skip Intro / Up Next / Skip Credits chain needs no fork-specific
@@ -7496,7 +7647,7 @@ impl Shim {
     fn catalog_hubs(
         self: &Arc<Self>,
         list: &[CatalogInfo],
-        filter: impl Fn(&CatalogInfo) -> bool,
+        filter: impl Fn(usize, &CatalogInfo) -> bool,
         count: usize,
         pageable: bool,
         budget: Duration,
@@ -7515,9 +7666,9 @@ impl Shim {
         }
         let all: Vec<(usize, CatalogInfo)> = list
             .iter()
-            .cloned()
             .enumerate()
-            .filter(|(_, c)| filter(c))
+            .filter(|(i, c)| filter(*i, c))
+            .map(|(i, c)| (i, c.clone()))
             .collect();
         let total = all.len();
         let cats: Vec<(usize, CatalogInfo)> = match window {
@@ -7575,8 +7726,9 @@ impl Shim {
                 // whenever they contend — this runs at boot and after every addon toggle.
                 plx_base::task::yield_to_frame_thread();
                 let _ = me.account.saved_library(false);
-                let list = me.catalog_list();
-                let _ = me.catalog_hubs(&list, |_| true, 12, true, Duration::from_secs(60), None);
+                let list = me.all_catalogs();
+                let selected = me.selected_home_indices(&list);
+                let _ = me.catalog_hubs(&list, |i, _| selected.contains(&i), 12, true, Duration::from_secs(60), None);
                 // `/hubs` gives each catalog 4 s and leaves the late ones out of that answer.
                 // A client that already asked may be holding one of those partial answers, so a
                 // finished warm is itself a content change worth re-reading.
@@ -7803,6 +7955,19 @@ impl Shim {
                 self.section(req, k.parse().unwrap_or(0), rest)
             }
             (_, ["library", "metadata", rk]) => {
+                if req.q("nuvioMovieSummary") == Some("1") {
+                    let row = rk.parse::<i64>().ok().and_then(|key| {
+                        let ident = self.keys.ident(key)?;
+                        if !matches!(ident, Ident::Title { ref type_, .. } if type_ == "movie") {
+                            return None;
+                        }
+                        self.item_probed(key, None).map(|(row, _, _)| row)
+                    });
+                    return match row {
+                        Some(row) => Response::json(&container(json!({"Metadata": [row]}))),
+                        None => Response::not_found(),
+                    };
+                }
                 if let Some(key) = tmdb_rating_key(rk) {
                     if let Some(row) = self.item(key) {
                         return Response::json(&container(json!({"Metadata": [row]})));
@@ -8056,12 +8221,12 @@ impl Shim {
                 }
                 // Home rows come from the same numbered list `/hubs/nuvio/{i}` pages, filtered to
                 // the Home-eligible catalogs: a row's index must name the catalog it previewed.
-                let home = self.catalog_list();
                 let browse = self.all_catalogs();
+                let selected = self.selected_home_indices(&browse);
                 let lead = usize::from(!skip_cw);
                 let (rows, total) = self.catalog_hubs(
                     &browse,
-                    |c| home.iter().any(|h| h.key == c.key),
+                    |i, _| selected.contains(&i),
                     count,
                     true,
                     HUBS_BUDGET,
@@ -8118,7 +8283,7 @@ impl Shim {
                 let browse_list = self.all_catalogs();
                 let (rows, total) = self.catalog_hubs(
                     &browse_list,
-                    |c| (section == SECTION_SHOWS) == is_series(&c.type_),
+                    |_, c| (section == SECTION_SHOWS) == is_series(&c.type_),
                     count,
                     false,
                     HUBS_BUDGET,
@@ -8308,13 +8473,49 @@ impl Shim {
                 // the streams — the play-start poll stops on BOTH flags, because subtitle addons
                 // routinely answer seconds after the last stream. A fault is reported separately:
                 // an empty list from a dead addon is NOT the same as a title with no streams.
+                let (format, template) = self.account.source_formatter();
+                let template = crate::shim_source_format::parse(&template).ok();
+                let summaries: Vec<_> = ranked.iter().map(|(i, source)| {
+                    let mut row = shim_media::summary_json(*i, source);
+                    crate::shim_source_format::apply(&mut row, source, &format, template.as_ref());
+                    row
+                }).collect();
                 Response::json(&json!({"ratingKey": rk, "complete": done,
                     "subtitlesComplete": subs_done, "subtitlesFaulted": subs_faulted,
                     "faulted": faulted, "failed": failed, "retryAfterMs": retry_after_ms,
-                    "streams": ranked.iter().map(|(i, c)| shim_media::summary_json(*i, c)).collect::<Vec<_>>(),
+                    "streams": summaries,
                     "subtitles": subs.iter().map(|s| json!({
                         "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected
                     })).collect::<Vec<_>>()}))
+            }
+            ("GET", ["nuvio", "audio-tracks"]) => {
+                let Some(rk) = req.q("ratingKey").and_then(|v| v.parse().ok()) else {
+                    return Response::not_found();
+                };
+                let Some(index) = req.q("index").and_then(|v| v.parse::<usize>().ok()) else {
+                    return Response::not_found();
+                };
+                let Some(ident) = self.keys.ident(rk).or_else(|| synthetic_ident(rk)) else {
+                    return Response::not_found();
+                };
+                let ranked = self.ranked(rk, &ident, None, Duration::ZERO, false);
+                let Some((_, source)) = ranked.streams.iter().find(|(i, _)| *i == index) else {
+                    return Response::not_found();
+                };
+                // Resolving a second swarm can replace the engine's active stream. Only
+                // inspect independent HTTP sources while another file is playing.
+                if !(source.url.starts_with("https://") || source.url.starts_with("http://")) {
+                    return Response::json_status(422, &json!({"error":"unsupported source"}));
+                }
+                let Some(Ok(info)) = self.probes.probe(&source.url) else {
+                    return Response::json_status(502, &json!({"error":"audio probe failed"}));
+                };
+                let tracks: Vec<_> = info.audio.iter().enumerate().map(|(ordinal, audio)| {
+                    json!({"ordinal": ordinal, "language": audio.language, "title": audio.title,
+                           "codec": audio.codec, "channels": audio.channels, "default": audio.default,
+                           "decodable": audio.decodable})
+                }).collect();
+                Response::json(&json!({"ratingKey":rk, "index":index, "tracks":tracks}))
             }
             (_, ["nuvio", "select"]) => {
                 let rk = req

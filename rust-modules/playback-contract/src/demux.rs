@@ -204,10 +204,22 @@ pub trait DemuxMedia {
     fn record(&self, line: &str);
 }
 
+// Fork Rofocale11: pass bounded speech evidence to the subtitle sync worker.
+// Only scalar measurements cross the port. Decoders stay in the feed.
+#[derive(Clone, Copy)]
+pub struct AudioActivity {
+    pub start_ms: i64,
+    pub band_power: f32,
+    pub full_power: f32,
+}
+
+pub type AudioAnalysis = std::sync::mpsc::SyncSender<AudioActivity>;
+
 /// Subtitle presentation belongs to the player session. The feed supplies only
 /// file-order inventory and owned packet observations; no FFmpeg handle, charset
 /// state or render-store cue crosses this boundary.
 pub trait DemuxSubtitle {
+    fn take_audio_analysis(&self) -> Option<AudioAnalysis> { None }
     fn plan(&mut self, tracks: &[TrackInfo]) -> Vec<DecodeKind>;
     fn max_header_bytes(&self) -> usize;
     fn begin_sources(&mut self, media_key: &str, manifest: Manifest) -> Option<u64>;

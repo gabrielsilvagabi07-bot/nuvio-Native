@@ -126,6 +126,8 @@ pub struct PlayerReadout {
     /// (or no ASS/SSA track is selected). Not a feed fact and not reset by a session reset: the
     /// registries it was read from outlive an engine, and the next tick delivers it afresh.
     subtitle_takes_colour: Option<bool>,
+    // Fork Rofocale11: hand the menu sync status as a session fact, without registry IO.
+    subtitle_sync: super::subtitle_sync::Status,
 }
 
 /// A one-shot fact the feed counts and the player takes: the feed keeps a monotonic count of the
@@ -276,6 +278,7 @@ pub enum ReadoutEvent {
     /// The media side's reading of whether the colour pick reaches the selected ASS/SSA subtitle
     /// ([`PlayerReadout::subtitle_takes_colour`]); `None`: not known.
     SubtitleInk(Option<bool>),
+    SubtitleSync(super::subtitle_sync::Status),
 }
 
 impl PlayerReadout {
@@ -307,7 +310,11 @@ impl PlayerReadout {
         abr_seed: None,
         original_failure: None,
         subtitle_takes_colour: None,
+        subtitle_sync: super::subtitle_sync::Status::Idle,
     };
+
+    /// The result of automatic alignment for the selected external subtitle.
+    pub fn subtitle_sync(&self) -> super::subtitle_sync::Status { self.subtitle_sync }
 
     /// Does the colour pick reach the selected ASS/SSA subtitle (`None`: the header is not known yet)?
     pub fn subtitle_takes_colour(&self) -> Option<bool> { self.subtitle_takes_colour }
@@ -429,6 +436,7 @@ impl PlayerReadout {
             ReadoutEvent::ReloadSeek { target_ns } => self.reload_seek_ns = Some(target_ns),
             ReadoutEvent::SessionReset => {
                 self.state = PlaybackState::Idle;
+                self.subtitle_sync = super::subtitle_sync::Status::Idle;
                 self.ended = false;
                 self.raw = FeedRaw::IDLE;
                 self.seek_settled = self.seek_epoch;
@@ -453,6 +461,7 @@ impl PlayerReadout {
             }
             ReadoutEvent::Abr(abr) => self.abr = abr,
             ReadoutEvent::AbrSeed(seed) => self.abr_seed = seed,
+            ReadoutEvent::SubtitleSync(status) => self.subtitle_sync = status,
             ReadoutEvent::SubtitleInk(known) => self.subtitle_takes_colour = known,
             ReadoutEvent::OriginalFailure(FailureEdit::Noted { kind, status }) => {
                 self.original_failure = Some((kind, status.max(0)));

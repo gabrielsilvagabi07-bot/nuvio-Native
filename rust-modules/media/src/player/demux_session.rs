@@ -49,6 +49,12 @@ impl PlayerDemuxSubtitle {
 }
 
 impl DemuxSubtitle for PlayerDemuxSubtitle {
+    // Fork Rofocale11: take one audio analysis request for this exact Feed attempt.
+    fn take_audio_analysis(&self) -> Option<plx_playback_contract::demux::AudioAnalysis> {
+        super::sidecar::take_audio_analysis(self.observer.attempt())
+    }
+
+
     fn plan(&mut self, tracks: &[TrackInfo]) -> Vec<DecodeKind> {
         let presentation = super::subtitle_cue::SideTracks::new(tracks);
         let plan = presentation.decode_plan();

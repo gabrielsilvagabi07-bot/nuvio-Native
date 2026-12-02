@@ -26,6 +26,10 @@ pub fn seeders_fact(seeders: Option<u32>) -> Option<String> {
 /// [`stream_row`] with the source named on it or not. A row on its OWN addon's page omits it —
 /// the page's title band already says whose streams these are.
 pub fn stream_row_with(choice: &plx_plex::plex::nuvio::StreamChoice, addon: bool) -> Row {
+    if let Some(title) = choice.formatted_title.as_deref() {
+        return Row::new(title).server_label()
+            .detail(choice.formatted_detail.clone().unwrap_or_default()).server_detail();
+    }
     let mut facts = Vec::new();
     // A P2P stream LEADS with its seeder count: whether anybody is still seeding decides whether
     // the stream plays at all.

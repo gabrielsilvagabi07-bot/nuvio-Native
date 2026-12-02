@@ -823,3 +823,27 @@ fn controlled_cancelled_detail_ack_is_recorded_and_recovers_capacity() {
     clear(test_state(), test_adapter());
     crate::stores::tape::reset_for_test();
 }
+
+#[test]
+fn movie_summary_does_not_settle_or_overwrite_the_full_detail() {
+    let mut state = MetadataState::default();
+    let adapter = std::sync::Arc::new(MetadataAdapter::default());
+    let keys = plx_plex::plex::ClientKeys::default();
+    let (gen, _, admission) = begin_detail_request(&adapter, SRV_B, "42");
+    assert!(admission.is_ok());
+    let summary = Detail {
+        sid: SRV_B, rk: "42".into(), title: "Summary".into(), ..Default::default()
+    };
+    *adapter.detail_summary.lock().unwrap() = Some((gen, summary.clone()));
+    assert!(pump_detail(&mut state, &adapter, &keys, false));
+    assert_eq!(state.current.as_ref().unwrap().title, "Summary");
+    assert_ne!(adapter.detail_done.load(Ordering::SeqCst), gen);
+
+    land_detail(&adapter, SRV_B, "42", gen, Some(Detail {
+        title: "Full".into(), ..summary.clone()
+    }));
+    assert!(pump_detail(&mut state, &adapter, &keys, false));
+    *adapter.detail_summary.lock().unwrap() = Some((gen, summary));
+    assert!(!pump_detail(&mut state, &adapter, &keys, false));
+    assert_eq!(state.current.as_ref().unwrap().title, "Full");
+}

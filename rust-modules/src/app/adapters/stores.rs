@@ -607,11 +607,20 @@ impl StoreRunner {
     fn launch_detail(&mut self, job: Job<DetailReq>, port: DetailPort, client: Option<&'static Client>) -> bool {
         match self {
             Self::Live => {
-                let source_override = crate::dev::scenarios::metadata_source(plx_data::stores::tape::active());
+                let controlled = plx_data::stores::tape::active();
+                let source_override = crate::dev::scenarios::metadata_source(controlled);
                 let Job { addr, req: DetailReq { sid, rk, prefer } } = job;
                 plx_base::task::spawn_small("detail", move || {
-                    finish_detail_fetch(&port, addr, (sid, rk.clone()), client, |client| {
-                        fetch_full(client, sid, &rk, prefer, source_override)
+                    std::thread::scope(|scope| {
+                        let _summary = client.filter(|client| !controlled && client.is_nuvio())
+                            .map(|client| {
+                                let (port, rk) = (&port, rk.as_str());
+                                plx_base::task::beside(scope, "detail-summary",
+                                    move || port.fetch_movie_summary(client, addr, sid, rk))
+                            });
+                        finish_detail_fetch(&port, addr, (sid, rk.clone()), client, |client| {
+                            fetch_full(client, sid, &rk, prefer, source_override)
+                        });
                     });
                 })
             }

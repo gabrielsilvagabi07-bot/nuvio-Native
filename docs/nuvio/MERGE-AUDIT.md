@@ -16,6 +16,19 @@ When rotating this audit into history, keep the heading
 **Status: merge landed at `e618494cc72818e0de23f7700e2ce4d712646a6c`.** Gate results
 are recorded below; device claims appear only in the dated post-merge sections.
 
+## Automatic subtitle timing
+
+The fork-owned alignment engine is `media/src/player/subtitle_sync.rs`, and the off-frame job
+lives in `media/src/player/sidecar/sync.rs`. The merge surface in the player is the sidecar
+selection fence, access to the existing embedded events and ASS parser, and the readout and
+draw-clock hooks. The shared Tracks menu and app runner carry and dispatch the action. The
+fork-owned brand catalog supplies the labels and uses the upstream Portuguese forced subtitle
+label so it matches Settings and fits the panel. The audio fallback uses a narrow port in
+`playback-contract/src/demux.rs`, a consumer in `media/src/player/demux_session.rs`, and the
+fork-owned packet probe `play-feed/src/ff_audio_sync.rs`. The probe reuses the FFmpeg decoder
+and converter in `play-feed/src/ff_pcm.rs`. The probe needs the packet clone and codec parameter
+copy bindings in `media-codecs/src/ffi.rs`. See [Automatic subtitle timing](ARCHITECTURE.md#automatic-subtitle-timing).
+
 ## Homebrew Channel repository (2026-11-30)
 
 The fork now builds a stable Homebrew Channel feed from its own releases. The feature itself is

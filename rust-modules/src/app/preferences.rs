@@ -36,6 +36,13 @@ fn choose_setting(choice: Choice, reply: Sender<bool>) {
 
 pub(super) fn execute(command: PreferenceCmd) {
     match command {
+        // Fork Rofocale11: Home shelf choices belong to the in-process Nuvio shim.
+        PreferenceCmd::HomeRows { edit, reply } => {
+            let _ = plx_base::storage_worker::submit_retained(move || {
+                let _ = reply.send(super::nuvio::home_rows_settings(edit));
+                plx_machine::present::wake_from_worker();
+            });
+        }
         // These commands need the Bridge's admitted, profile-scoped feature publication.
         PreferenceCmd::EnsureMarkerAccess => {}
         PreferenceCmd::HoldHint { taught, live, reply } => {

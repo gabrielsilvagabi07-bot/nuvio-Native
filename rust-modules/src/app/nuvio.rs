@@ -65,6 +65,26 @@ pub(crate) fn handle() -> Option<&'static plx_pmsshim::Handle> {
     HANDLE.get()
 }
 
+pub(crate) fn home_rows_settings(
+    edit: Option<plx_screens::registry::HomeRowsEdit>,
+) -> Option<plx_screens::registry::HomeRowsView> {
+    use plx_screens::registry::{HomeRowsEdit, HomeRowsView};
+
+    let shim = &handle()?.shim;
+    let saved = match edit {
+        Some(HomeRowsEdit::SourceFormatter { mode, template }) => shim.account.set_source_formatter(mode, template),
+        Some(HomeRowsEdit::ExternalAudioLanguage(language)) => shim.account.set_external_audio_language(language),
+        Some(HomeRowsEdit::Limit(limit)) => shim.set_home_row_limit(limit),
+        Some(HomeRowsEdit::Visibility { key, visible }) => shim.set_home_row_visible(key, visible),
+        None => true,
+    };
+    if !saved {
+        return None;
+    }
+    let (limit, rows) = shim.home_rows_settings();
+    Some(HomeRowsView { source_formatter: shim.account.source_formatter().0, source_template: shim.account.source_formatter().1, limit, rows, external_audio_language: shim.account.external_audio_language() })
+}
+
 /// the shim bumps this only when an account pull actually merged a resume point.
 /// Home polls it and re-reads its hubs once per observed value; the baseline is captured before the
 /// first `/hubs`, not when the `App` literal is built, so a merge racing that fetch is not lost.

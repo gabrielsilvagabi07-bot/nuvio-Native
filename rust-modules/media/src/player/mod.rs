@@ -69,6 +69,8 @@ mod shared_resources;
 mod subtitle_bitmap;
 use shared_resources::{AudioSwitch, Shared, Transport, AUDIO_PICK_WINDOW_MS};
 pub mod sidecar;
+// Fork Rofocale11: compare retained text cues to sidecars in Rust.
+pub mod subtitle_sync;
 pub mod sub_charset; // legacy-encoding text subtitles (GBK, Big5, Shift_JIS, ...) read as UTF-8; decided once per track
 pub mod subside; // the media half of the side subtitle reader (the thread is `plx_play_feed::side_reader`; dev trigger `plxnative-subside`)
 pub(crate) mod subtitle_cue; // embedded/side-reader cue bridge; caption stores remain common. Gated: it calls `push/close_subtitle_bitmap_for_generation` and `ass_source::begin_inventory`, which exist only with the Feed
@@ -2442,7 +2444,8 @@ pub fn subtitle_draw(ps: &crate::route::PlaybackSession) -> Option<(std::sync::A
     }
     let playhead = playpos_ns(ps)?;
     if let Some(source) = sidecar::ass_source(false) {
-        return Some((source, sidecar_clock_ns(ps, playhead)));
+        let clock = sidecar_clock_ns(ps, playhead);
+        return sidecar::sync_clock(ps, clock).map(|position| (source, position));
     }
     ass_source::selected(desired_sub_idx()).map(|source| (source, playhead))
 }

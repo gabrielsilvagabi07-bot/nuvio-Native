@@ -143,6 +143,7 @@ pub enum TrackRow {
     /// An Audio-tab track row — the index into the playing item's audio list
     /// ([`plx_data::metadata::PlayingItem::audio`]).
     Audio(usize),
+    AudioOffset(i16),
     /// The Boost dialog toggle row (issue #266) — present whenever [`TrackMenuState::enhance_shown`]
     /// is `Some` (offered) OR [`TrackMenuState::enhance_disabled`] is (dim, with a reason),
     /// immediately after the last [`Self::Audio`].
@@ -159,6 +160,8 @@ pub enum TrackRow {
     Sub(usize),
     /// The Timing row (hands off to the Timing capsule).
     Timing,
+    // Fork Rofocale11: run or undo alignment from the same menu that selected the external track.
+    SubtitleSync,
     /// The Style drill-in on the Subtitles root ([`TrackPage::Style`]).
     Style,
     /// The Other languages drill-in on the Subtitles root ([`TrackPage::OtherLanguages`]).
@@ -318,12 +321,14 @@ impl FormId for TrackRow {
         let rung = |f: StyleField, i: usize| 0x0007_0000 + f.ordinal() * 0x100 + (i as u32).min(0xFF);
         RowKey(match *self {
             TrackRow::Audio(i) => 0x0001_0000 + i as u32,
+            TrackRow::AudioOffset(step) => 0x0002_0010 + u32::from((step.signum() + 1) as u16),
             TrackRow::Boost => 0x0002_0000,
             TrackRow::Loudness => 0x0002_0001,
             TrackRow::SubOff => 0x0003_0000,
             TrackRow::SubForcedOnly => 0x0003_0001,
             TrackRow::Sub(i) => 0x0004_0000 + i as u32,
             TrackRow::Timing => 0x0005_0000,
+            TrackRow::SubtitleSync => 0x0005_0002,
             TrackRow::Style => 0x0005_0001,
             TrackRow::OpenField(f) => 0x0006_0000 + f.ordinal(),
             TrackRow::Choice(f, i) => rung(f, i),
@@ -349,9 +354,11 @@ impl TrackRow {
     pub fn writes_title(&self) -> bool {
         match *self {
             TrackRow::Audio(_) | TrackRow::SubOff | TrackRow::SubForcedOnly | TrackRow::Sub(_) | TrackRow::SearchHit(_) => true,
-            TrackRow::Boost
+            TrackRow::AudioOffset(_)
+            | TrackRow::Boost
             | TrackRow::Loudness
             | TrackRow::Timing
+            | TrackRow::SubtitleSync
             | TrackRow::Style
             | TrackRow::OpenOther
             | TrackRow::OpenLang(_)
@@ -376,12 +383,18 @@ impl TrackRow {
         let path = A11yPath::new();
         match *self {
             TrackRow::Audio(i) => path.name("audio").index(i),
+            TrackRow::AudioOffset(step) => path.name(match step {
+                ..=-1 => "audio_earlier",
+                0 => "audio_offset_reset",
+                _ => "audio_later",
+            }),
             TrackRow::Boost => path.name("boost"),
             TrackRow::Loudness => path.name("loudness"),
             TrackRow::SubOff => path.name("off"),
             TrackRow::SubForcedOnly => path.name("forced"),
             TrackRow::Sub(i) => path.name("sub").index(i),
             TrackRow::Timing => path.name("timing"),
+            TrackRow::SubtitleSync => path.name("subtitle_sync"),
             TrackRow::Style => path.name("style"),
             TrackRow::OpenField(field) => path.name("field").name(field.a11y_name()),
             TrackRow::Choice(field, i) => path.name(field.a11y_name()).index(i),
@@ -505,6 +518,7 @@ struct SubSig {
     /// (`plx_media::player::subtitle_takes_colour`): read once here, so the Color picker's dimmed rungs
     /// follow it on a live poll (an ASS sidecar's header arrives after the pick).
     takes_colour: bool,
+    sync: Option<plx_media::player::subtitle_sync::Status>,
     transcoding: bool,
     /// who draws the subtitle: what Timing and Style are gated and explained by
     presenter: plx_media::route::SubtitlePresenter,
@@ -682,6 +696,7 @@ pub enum TrackCommit {
     /// The frozen `CarriedAudio` snapshot for the picked row (issue #266), built via
     /// `CarriedAudio::from_stream` from the exact `metadata::Stream` the row was drawn from.
     Audio { carried: plx_media::route::CarriedAudio, memo: Option<plx_plex::plex::session::prefs::AudioMemo> },
+    AudioOffset { carried: plx_media::route::CarriedAudio, step_ms: i16 },
     /// The Audio tab's Boost dialog / Normalize loudness toggle rows (issue #266): the full
     /// preference after the flip, so the loop's `player::request_audio_enhancement` has both
     /// bits regardless of which row was pressed. Built from [`TrackMenuState::enhance_shown`],
@@ -728,6 +743,7 @@ pub enum TrackCommit {
     /// ([`TrackOk::OpenTiming`]). The variant stays here because `TrackCommit` is the one
     /// player-state-commit type every subtitle control produces, capsule included.
     SubtitleOffset(i64),
+    SubtitleSync { stream_id: i64, undo: bool },
 }
 
 /// **The whole outcome of OK on the focused row**, one level up from [`TrackCommit`] — what to
@@ -1171,6 +1187,7 @@ impl TrackMenuState {
             active,
             renderer,
             takes_colour,
+            sync: self.sync_status(ps, meta, active),
             transcoding: plx_media::route::is_transcoding(ps),
             presenter: plx_media::route::subtitle_presenter(ps),
             enhancement,
@@ -1319,6 +1336,21 @@ impl TrackMenuState {
                     });
                     TrackOk::Commit { commit: TrackCommit::AudioEnhancement(a), keep_open: true }
                 }
+                Some(TrackRow::AudioOffset(step_ms)) => {
+                    let carried = tracks(meta).and_then(|item| {
+                        let i = usize::try_from(self.active_audio()).ok()?;
+                        let stream = item.audio.get(i)?;
+                        let handle = metadata::audio_ordinal(&item.audio, i);
+                        (handle >= plx_base::local_server::AUDIO_HANDLE_BASE)
+                            .then(|| plx_media::route::CarriedAudio::from_stream(stream, handle))
+                    });
+                    match carried {
+                        Some(carried) => TrackOk::Commit {
+                            commit: TrackCommit::AudioOffset { carried, step_ms }, keep_open: false,
+                        },
+                        None => TrackOk::Inert,
+                    }
+                }
                 Some(TrackRow::Audio(i)) => {
                     let pick = i as c_int;
                     let changed = self.active_audio != pick;
@@ -1337,7 +1369,7 @@ impl TrackMenuState {
                             return TrackOk::Commit {
                                 commit: TrackCommit::Audio {
                                     carried: plx_media::route::CarriedAudio::from_stream(s, ord),
-                                    memo: tracks(meta).and_then(|t| plx_media::route::memo_of_audio(&t.audio, i)),
+                                    memo: (ord < plx_base::local_server::AUDIO_HANDLE_BASE).then(|| tracks(meta).and_then(|t| plx_media::route::memo_of_audio(&t.audio, i))).flatten(),
                                 },
                                 keep_open: false,
                             };
@@ -1368,6 +1400,19 @@ impl TrackMenuState {
             // no rebuild) must make the next OK on Timing open the capsule.
             TrackRow::Timing if self.active_sub >= 0 => TrackOk::OpenTiming,
             TrackRow::Timing => TrackOk::Inert, // dim and inert while subtitles are Off
+            TrackRow::SubtitleSync => match (
+                self.sub_sig.as_ref().and_then(|sig| sig.sync),
+                tracks(meta).and_then(|item| item.subs.get(usize::try_from(self.active_sub).ok()?)),
+            ) {
+                (Some(status), Some(track)) if track.sidecar_renderable() && !track.forced => TrackOk::Commit {
+                    commit: TrackCommit::SubtitleSync {
+                        stream_id: track.id,
+                        undo: matches!(status, plx_media::player::subtitle_sync::Status::Applied(_) | plx_media::player::subtitle_sync::Status::Mapped(_)),
+                    },
+                    keep_open: true,
+                },
+                _ => TrackOk::Inert,
+            },
             TrackRow::SubOff => self.commit_sub(-1, meta),
             TrackRow::SubForcedOnly => self.commit_forced_only(meta),
             TrackRow::Sub(i) => self.commit_sub(i as c_int, meta),
@@ -2008,6 +2053,8 @@ impl TrackMenuState {
             Some(t) => t,
             None => return Form::new().section(sec),
         };
+        let mut external = FormSection::new(plx_os::i18n::msg::widgets_tracks_external_audio());
+        let mut has_external = false;
         let names = plx_media::player::SHARED.track_names.lock().unwrap();
         for (i, s) in d.audio.iter().enumerate() {
             let lang = if s.lang.is_empty() {
@@ -2041,9 +2088,32 @@ impl TrackMenuState {
             if s.ad {
                 row = row.badge(Badge::Ad);
             }
-            sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            if metadata::audio_ordinal(&d.audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE {
+                external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+                has_external = true;
+            } else {
+                sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            }
         }
         let mut form = Form::new().section(sec);
+        if has_external {
+            form = form.section(external);
+            if let Ok(i) = usize::try_from(self.active_audio()) {
+                let handle = metadata::audio_ordinal(&d.audio, i);
+                if handle >= plx_base::local_server::AUDIO_HANDLE_BASE {
+                    use plx_os::i18n::msg;
+                    let offset = plx_base::local_server::audio_offset_ms(handle);
+                    let timing = FormSection::new(msg::widgets_tracks_external_audio_timing())
+                        .item(TrackRow::AudioOffset(-250), RowKind::Button, (),
+                            Row::new(msg::widgets_tracks_external_audio_earlier()))
+                        .item(TrackRow::AudioOffset(250), RowKind::Button, (),
+                            Row::new(msg::widgets_tracks_external_audio_later()))
+                        .item(TrackRow::AudioOffset(0), RowKind::Button, (),
+                            Row::new(msg::widgets_tracks_external_audio_reset()).value(format_offset(offset)));
+                    form = form.section(timing);
+                }
+            }
+        }
         if let Some(shown) = enhance_shown {
             let mut enh = FormSection::new("")
                 .item(
@@ -2118,6 +2188,16 @@ impl TrackMenuState {
         form
     }
 
+    fn sync_status(
+        &self, ps: &plx_media::route::PlaybackSession, meta: metadata::MetadataView<'_>, active: c_int,
+    ) -> Option<plx_media::player::subtitle_sync::Status> {
+        let track = tracks(meta)?.subs.get(usize::try_from(active).ok()?)?;
+        (track.sidecar_renderable() && !track.forced
+            && plx_media::player::sidecar::sync_supported(ps)
+            && track.id == plx_media::route::cur_sub_sid(ps))
+            .then(|| ps.readout().subtitle_sync())
+    }
+
     /// The Subtitles root's form and the model it was built from, storing nothing: [`Self::layout`]
     /// keeps what it needs from the model, [`Self::warm_other_tab`] only draws the form.
     fn sub_root_form(
@@ -2142,6 +2222,26 @@ impl TrackMenuState {
             plx_media::route::cur_memory_note(ps),
             forced,
         );
+        if let Some(status) = self.sync_status(ps, meta, self.active_sub) {
+            use plx_media::player::subtitle_sync::Status;
+            use plx_os::i18n::msg;
+            let row = match status {
+                Status::Idle => Row::new(msg::widgets_tracks_sync_auto()),
+                Status::Working => Row::new(msg::widgets_tracks_sync_auto())
+                    .value(msg::widgets_tracks_sync_working()).disabled(true),
+                Status::NeedsReference => Row::new(msg::widgets_tracks_sync_auto())
+                    .detail(msg::widgets_tracks_sync_reference()),
+                Status::ManualOffset => Row::new(msg::widgets_tracks_sync_auto())
+                    .detail(msg::widgets_tracks_sync_manual()),
+                Status::NoMatch => Row::new(msg::widgets_tracks_sync_auto())
+                    .detail(msg::widgets_tracks_sync_no_match()),
+                Status::Aligned => Row::new(msg::widgets_tracks_sync_auto())
+                    .value(msg::widgets_tracks_sync_aligned()),
+                Status::Applied(ms) => Row::new(msg::widgets_tracks_sync_undo()).value(format_offset(ms)),
+                Status::Mapped(_) => Row::new(msg::widgets_tracks_sync_undo()),
+            };
+            form = form.section(FormSection::new("").item(TrackRow::SubtitleSync, RowKind::Button, (), row));
+        }
         if self.search.is_some() {
             // offered on direct play AND during a transcode: a downloaded sidecar is drawn by the
             // client on one and burned by the server on the other, so it reaches the picture either way
@@ -2166,7 +2266,28 @@ impl TrackMenuState {
         // ONE row — the track actually drawn — and puts its siblings behind Other languages. Pass
         // the live pick so that row follows a mid-play change instead of a fixed first track.
         let active_sub = (self.active_sub >= 0).then(|| self.active_sub as usize);
-        sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub)
+        let mut model = sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub);
+        if plx_base::local_server::get().is_some() {
+            let mut tracks = std::collections::BTreeMap::new();
+            for section in &mut model.sections {
+                section.rows.retain(|row| match row {
+                    SubRow::Flat(track) | SubRow::InLanguage(track) => {
+                        tracks.insert(track.i, track.clone());
+                        false
+                    }
+                    SubRow::OtherLanguages { .. } => false,
+                    _ => true,
+                });
+            }
+            for track in model.other.drain(..).flat_map(|language| language.tracks) {
+                tracks.entry(track.i).or_insert(track);
+            }
+            if let Some(section) = model.sections.first_mut() {
+                section.rows.extend(tracks.into_values().map(SubRow::Flat));
+            }
+            model.sections.retain(|section| !section.rows.is_empty());
+        }
+        model
     }
 
     /// The [`TrackRow::Boost`]/[`TrackRow::Loudness`] pair's three inputs, read fresh
@@ -6110,6 +6231,35 @@ mod style_page_tests {
         let store = store_with(vec![s]);
         let menu = TrackMenuState::new(&ps, store.view(), 1, vec!["eng".into()]);
         (menu, ps, store)
+    }
+
+    #[test]
+    fn subtitle_sync_row_runs_and_undoes_only_for_a_direct_sidecar() {
+        use plx_media::player::{attempt_view::Backend, readout::ReadoutEvent, subtitle_sync::Status};
+        use plx_media::route::RouteStartAttempt;
+
+        let _serial = plx_base::testlock::serial();
+        let (mut ps, _) = enhancement_test_session(EnhTestFixture {
+            remux: None, subtitle_effect: SubtitleEffect::Sidecar, ..Default::default()
+        });
+        ps.begin_attempt_view(RouteStartAttempt::fixture(), Backend::Feed);
+        let mut track = stream(999, 0, "English", "eng", "");
+        track.external = true;
+        track.key = "/library/streams/999".into();
+        track.codec = "srt".into();
+        let store = store_with(vec![track]);
+        for (status, undo) in [(Status::Idle, false), (Status::Applied(2_350), true)] {
+            ps.step_readout(ReadoutEvent::SubtitleSync(status));
+            let mut menu = TrackMenuState::new(&ps, store.view(), 1, vec!["eng".into()]);
+            menu.focus_row(menu.form.index_of(&TrackRow::SubtitleSync).unwrap() as c_int);
+            assert_eq!(menu.on_ok(store.view()), TrackOk::Commit {
+                commit: TrackCommit::SubtitleSync { stream_id: 999, undo }, keep_open: true,
+            });
+        }
+        ps.begin_attempt_view(RouteStartAttempt::fixture_n(2), Backend::Uri);
+        let menu = TrackMenuState::new(&ps, store.view(), 1, vec!["eng".into()]);
+        assert!(menu.form.index_of(&TrackRow::SubtitleSync).is_none());
+        teardown(&ps);
     }
 
     fn open_text() -> (TrackMenuState, plx_media::route::PlaybackSession, plx_data::stores::metadata::MetadataStore) {

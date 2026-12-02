@@ -23,6 +23,8 @@ pub mod ffi_host;
 #[path = "ffi_host.rs"]
 pub mod ffi_host;
 pub mod ff_pcm;
+// Fork Rofocale11: optional audio evidence for sidecar timing.
+mod ff_audio_sync;
 // Fork Rofocale11: the four-profile startup prime and its rate sampler. Pure logic in a fork-owned
 // file; upstream modules only carry one marked gate term and the per-session state it reads. Public
 // because media's hostsim rigs construct Engines and need the same types.

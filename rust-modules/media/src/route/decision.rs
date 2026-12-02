@@ -14445,9 +14445,17 @@ pub fn enhancement_test_session(route: EnhTestFixture) -> (PlaybackSession, Serv
 pub fn commit_audio_selection(ps: &mut PlaybackSession, audio: CarriedAudio) -> bool {
     if !ps.backends.feed { return false; }
     let sid = audio.sid;
+    let external = audio.ordinal >= plx_base::local_server::AUDIO_HANDLE_BASE;
+    if external && (enhancement_family(ps) != RouteFamily::Direct
+        || !audio_track_direct_plays(ps, &audio.codec, audio.channels, audio.sample_rate))
+    {
+        return false;
+    }
     let accepted = commit_audio_route(ps, audio);
     if accepted {
-        follow_audio_with_forced_only(ps, sid);
+        if !external {
+            follow_audio_with_forced_only(ps, sid);
+        }
         if let Some(source) = ps.source_selection.as_mut() {
             source.audio_sid = sid;
             source.subtitle_sid = ps.cur_sub_sid;
@@ -14526,12 +14534,14 @@ fn commit_audio_route(ps: &mut PlaybackSession, audio: CarriedAudio) -> bool {
         // (`send_parked_write_back`); a fall-through auto-pick still only reports. Reached
         // from `app/playback.rs::commit_track` inside the run-loop's `FrameScope`, so this PUT runs
         // on the serial selection worker instead of blocking the frame thread.
-        queue_put_selection(cur_sid(ps), cur_part_id(ps), cur_audio_sid(ps), cur_sub_sid(ps));
+        if ordinal < plx_base::local_server::AUDIO_HANDLE_BASE {
+            queue_put_selection(cur_sid(ps), cur_part_id(ps), cur_audio_sid(ps), cur_sub_sid(ps));
+        }
     }
     // The new track may change what the enhancement offer says (capability, candidate). If the
     // route must change for that, the reconcile's Retranscode REPLACES this pick's own reload and
     // is marked as owing it, so a refused enhancement still switches the track.
-    if reconcile_enhancement(ps, true) {
+    if ordinal < plx_base::local_server::AUDIO_HANDLE_BASE && reconcile_enhancement(ps, true) {
         // the reconcile's Retranscode owes this pick its reload
         crate::player::note_audio_pick();
         return true;

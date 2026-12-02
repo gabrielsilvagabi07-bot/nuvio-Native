@@ -220,7 +220,11 @@ pub enum Panel {
     Timing(TimingCapsule),
 }
 
+// The More panel counts its own request IDs from zero.
+const TRACK_SUBTITLE_POLL: u32 = u32::MAX;
+
 pub struct PlayerOverlayScreen {
+    subtitle_poll: Option<(plx_plex::plex::ServerId, String, u32)>,
     entry: EntryId,
     kind: OverlayKind,
     panel: Panel,
@@ -345,6 +349,7 @@ impl PlayerOverlayScreen {
             kind,
             panel,
             repeat: RepeatGate::IDLE,
+            subtitle_poll: None,
             suppressed: false,
         }
     }
@@ -807,6 +812,52 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 self.retarget(ps, H::metadata(cx), *kind);
                 Handled::Yes
             }
+            ScreenEvent::Async(RequestId(TRACK_SUBTITLE_POLL), crate::registry::AppMsg::Nuvio(NuvioResult::Streams(list)))
+                if matches!(&self.panel, Panel::Tracks(_)) =>
+            {
+                let Some((sid, rk, remaining)) = self.subtitle_poll.as_mut() else { return Handled::Yes };
+                if !plx_plex::plex::same_item((*sid, rk.as_str()),
+                    (plx_media::route::cur_sid(ps), &plx_media::route::cur_rk(ps)))
+                {
+                    self.subtitle_poll = None;
+                    return Handled::Yes;
+                }
+                let Some(list) = list else { return Handled::Yes };
+                if let Some(item) = H::metadata(cx).playing() {
+                    let mut seen = item.subs.clone();
+                    for sub in list.subtitles.iter().filter(|sub| sub.id > 0).take(40) {
+                        let stream = plx_data::metadata::Stream {
+                            id: sub.id,
+                            lang: plx_plex::plex::languages::label(&sub.lang).to_owned(),
+                            lang_code: sub.lang.clone(),
+                            title: sub.title.clone(),
+                            external: true,
+                            codec: "srt".into(),
+                            key: format!("/library/streams/{}.srt", sub.id),
+                            ..Default::default()
+                        };
+                        if seen.iter().any(|old| old.id == stream.id || old.same_subtitle(&stream)) { continue; }
+                        seen.push(stream.clone());
+                        fx.push(Fx::App(AppFx::Store(
+                            plx_data::stores::StoreId::Metadata,
+                            plx_data::stores::StoreCmd::Metadata(
+                                plx_data::stores::metadata::MetadataCmd::AppendPlayingSub {
+                                    sid: *sid, rk: rk.clone(), stream,
+                                },
+                            ),
+                        )));
+                    }
+                }
+                if !list.subtitles_complete && *remaining > 0 {
+                    *remaining -= 1;
+                    fx.push(Fx::App(AppFx::Nuvio(NuvioReq::Streams {
+                        sid: *sid, rk: rk.clone(), delay_ms: 750,
+                        reply: NuvioReply { to: fx.from(), request: TRACK_SUBTITLE_POLL },
+                        retry: false,
+                    })));
+                }
+                Handled::Yes
+            }
             // Fork Rofocale11: the addressed stream-list answer. The request id is the fence: a
             // late reply to a fetch this panel no longer owns is dropped, exactly as the Detail
             // picker drops a stale mailbox write.
@@ -911,6 +962,18 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 let mut installed = false;
                 match &mut self.panel {
                     Panel::Tracks(p) => {
+                        if self.subtitle_poll.is_none() && H::metadata(cx).playing().is_some() {
+                            let sid = plx_media::route::cur_sid(ps);
+                            let rk = plx_media::route::cur_rk(ps);
+                            if !rk.is_empty() {
+                                self.subtitle_poll = Some((sid, rk.clone(), 8));
+                                fx.push(Fx::App(AppFx::Nuvio(NuvioReq::Streams {
+                                    sid, rk, delay_ms: 0,
+                                    reply: NuvioReply { to: fx.from(), request: TRACK_SUBTITLE_POLL },
+                                    retry: false,
+                                })));
+                            }
+                        }
                         if let Some(view) = H::subtitle_search(cx) {
                             let (sid, rk) = (plx_media::route::cur_sid(ps), plx_media::route::cur_rk(ps));
                             // opened LAZILY: only once the viewer is on the Search pages, so opening
