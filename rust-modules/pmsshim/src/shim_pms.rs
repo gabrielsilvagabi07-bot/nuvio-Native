@@ -712,7 +712,6 @@ pub struct Shim {
     /// the item from then on — `ranked` merges them beside the addons' own — for this process:
     /// nothing here persists, unlike the key table and watch state.
     installed_subs: Mutex<HashMap<i64, Vec<SearchSub>>>,
-    poster_fallbacks: Mutex<HashMap<String, String>>,
     tmdb_fallbacks: Mutex<HashMap<i64, TmdbMovie>>,
     /// The TMDB franchises a detail page has shown a collection shelf for, by TMDB collection id.
     /// The shelf's linked heading opens a collection PAGE, whose three routes (section listing,
@@ -3136,7 +3135,6 @@ impl Shim {
             sub_urls: Arc::new(Mutex::new(HashMap::new())),
             search_subs: Mutex::new(HashMap::new()),
             installed_subs: Mutex::new(HashMap::new()),
-            poster_fallbacks: Mutex::new(HashMap::new()),
             tmdb_fallbacks: Mutex::new(HashMap::new()),
             collections: Mutex::new(HashMap::new()),
             credit_rows: Mutex::new(Vec::new()),
@@ -3632,10 +3630,6 @@ impl Shim {
         // a different addon set may offer different subtitles — and a provider
         // that was down under the old set must be asked at once under the new one.
         self.subtitle_cache.clear();
-        self.poster_fallbacks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         self.catalogs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -4792,7 +4786,7 @@ impl Shim {
         } else {
             SECTION_MOVIES
         };
-        let poster = self.poster_url(&p.id, p.poster.as_deref());
+        let poster = self.poster_url(&p.type_, &p.id, p.poster.as_deref());
         let mut row = json!({
             "ratingKey": rk.to_string(), "key": format!("/library/metadata/{rk}"),
             "guid": format!("nuvio://{}/{}", p.type_, p.id),
@@ -7378,19 +7372,14 @@ impl Shim {
 
     // ---- hubs ------------------------------------------------------------------------------
 
-    fn poster_url(&self, id: &str, original: Option<&str>) -> String {
-        let poster = self.backend.poster(id, original).unwrap_or_default();
-        if let Some(original) = original.filter(|u| *u != poster) {
-            let mut fallbacks = self
-                .poster_fallbacks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if fallbacks.len() >= 4096 {
-                fallbacks.clear();
-            }
-            fallbacks.insert(poster.clone(), original.to_string());
-        }
-        poster
+    // Detail requests already populate this cache through the addon resolver.
+    // Catalog rendering can reuse that poster without fetching metadata per card.
+    fn poster_url(&self, type_: &str, id: &str, catalog_poster: Option<&str>) -> String {
+        self.metas
+            .get(type_, id)
+            .and_then(|meta| meta.poster.as_deref().filter(|url| !url.trim().is_empty()).map(str::to_owned))
+            .or_else(|| catalog_poster.map(str::to_owned))
+            .unwrap_or_default()
     }
 
     fn continue_rows(&self, section: Option<i64>) -> Vec<Value> {
@@ -7429,11 +7418,15 @@ impl Shim {
                     row["duration"] = json!(w.duration_ms);
                 }
                 if let Some(ident) = &ident {
-                    let id = match ident {
-                        Ident::Title { id, .. } => id,
-                        Ident::Season { series, .. } | Ident::Episode { series, .. } => series,
+                    let (type_, id) = match ident {
+                        Ident::Title { type_, id } => (type_.as_str(), id),
+                        Ident::Season { series, .. } | Ident::Episode { series, .. } => ("series", series),
                     };
-                    row["thumb"] = json!(self.poster_url(&id, row["thumb"].as_str()));
+                    // Older versions persisted the overridden URL in the resume snapshot.
+                    let saved_poster = row["thumb"].as_str().filter(|url| {
+                        !url.starts_with("https://btttr.cc/poster/imdb/poster-default/")
+                    });
+                    row["thumb"] = json!(self.poster_url(type_, id, saved_poster));
                 }
                 if row.get("UltraBlurColors").is_none() {
                     row["UltraBlurColors"] = blur_colors(row["thumb"].as_str().unwrap_or_default());
@@ -7485,7 +7478,7 @@ impl Shim {
             year: year_of(p.release_info.as_deref()).and_then(|y| i32::try_from(y).ok()),
             release: p.release_info.clone(),
             rating: rating_of(p.imdb_rating.as_deref()).map(|r| r as f32),
-            thumb: self.poster_url(&p.id, p.poster.as_deref()),
+            thumb: self.poster_url(&p.type_, &p.id, p.poster.as_deref()),
         }
     }
 
@@ -9590,44 +9583,29 @@ impl Shim {
         let logo_rk = logo_path_key(source);
         let width: u32 = req.q("width").and_then(|v| v.parse().ok()).unwrap_or(0);
         let height: u32 = req.q("height").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let sized = sized_image_url(url, width.max(height.saturating_mul(2) / 3));
-        let fallback = self
-            .poster_fallbacks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(url)
-            .cloned();
-        let mut urls = vec![sized];
-        if let Some(original) = fallback {
-            urls.push(sized_image_url(
-                &original,
-                width.max(height.saturating_mul(2) / 3),
-            ));
-        }
+        let url = sized_image_url(url, width.max(height.saturating_mul(2) / 3));
         let mut status = 502;
-        for url in urls {
-            if let Some(r) = plx_net::net::request(
-                &url,
-                &[],
-                "GET",
-                None,
-                plx_net::net::API,
-                true,
-                Some(12 << 20),
-                None,
-            ) {
-                if r.ok() && !r.body.is_empty() {
-                    let content_type = sniff_image(&r.body);
-                    // A PNG is the only flavour that carries an alpha border to cut; a JPEG logo
-                    // has none and is served exactly as it came.
-                    let body = match (logo_rk, content_type) {
-                        (Some(rk), "image/png") => logo_png(rk, &url, (width, height), r.body),
-                        _ => r.body,
-                    };
-                    return Response::bytes(200, content_type, body);
-                }
-                status = r.status.max(400);
+        if let Some(r) = plx_net::net::request(
+            &url,
+            &[],
+            "GET",
+            None,
+            plx_net::net::API,
+            true,
+            Some(12 << 20),
+            None,
+        ) {
+            if r.ok() && !r.body.is_empty() {
+                let content_type = sniff_image(&r.body);
+                // A PNG is the only flavour that carries an alpha border to cut; a JPEG logo
+                // has none and is served exactly as it came.
+                let body = match (logo_rk, content_type) {
+                    (Some(rk), "image/png") => logo_png(rk, &url, (width, height), r.body),
+                    _ => r.body,
+                };
+                return Response::bytes(200, content_type, body);
             }
+            status = r.status.max(400);
         }
         Response::bytes(status, "text/plain", Vec::new())
     }
@@ -10607,49 +10585,7 @@ mod playback_regressions {
         worker.join().unwrap();
     }
 
-    #[test]
-    fn a_failed_poster_provider_falls_back_to_the_original_artwork() {
-        use std::io::{Read, Write};
 
-        plx_net::net::global_init();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let image = b"\x89PNG\r\n\x1a\noriginal";
-        let worker = std::thread::spawn(move || {
-            for status in [503, 200] {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut buffer = [0; 4096];
-                let _ = stream.read(&mut buffer).unwrap();
-                let body: &[u8] = if status == 200 { image } else { b"" };
-                write!(
-                    stream,
-                    "HTTP/1.1 {status} Result\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                )
-                .unwrap();
-                stream.write_all(body).unwrap();
-            }
-        });
-        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
-        let provider = format!("http://{addr}/provider");
-        shim.poster_fallbacks
-            .lock()
-            .unwrap()
-            .insert(provider.clone(), format!("http://{addr}/original"));
-        let response = shim.photo(&Request {
-            method: "GET".into(),
-            path: "/photo/:/transcode".into(),
-            query: HashMap::from([("url".into(), provider)]),
-            headers: HashMap::new(),
-            body: vec![],
-        });
-        assert_eq!(response.status, 200);
-        assert_eq!(response.body, image);
-        worker.join().unwrap();
-    }
 }
 
 /// Preserve the source's percent scale, and reject missing/invalid scores.
@@ -10983,22 +10919,20 @@ fn blur_colors(seed: &str) -> serde_json::Value {
 mod poster_provider_tests {
     use super::*;
 
-    /// keep the old fork's poster rule intact — the provider's identity is the
-    /// item's own id. A `tmdb:` id keeps the addon's artwork; a `tt…` id gets a BetterPoster.
     #[test]
-    fn the_items_own_id_is_the_poster_lookup_identity() {
-        let backend = Arc::new(crate::shim_backend::AddonBackend::new(
-            plx_stremio::addons::AddonSet::defaults(),
-        ));
-        let shim = Shim::new(backend, Config::default());
-        assert_eq!(
-            shim.poster_url("tmdb:603", Some("https://addon/poster.jpg")),
-            "https://addon/poster.jpg"
-        );
-        assert!(shim
-            .poster_url("tt1254207", Some("https://addon/poster.jpg"))
-            .starts_with("https://btttr.cc/poster/imdb/poster-default/tt1254207.jpg"));
+    fn poster_uses_catalog_art_until_cached_metadata_provides_art() {
+        let shim = Shim::new(Arc::new(crate::shim_fake::FakeBackend), Config::default());
+        let catalog = Some("https://addon.invalid/catalog.jpg");
+        assert_eq!(shim.poster_url("movie", "tt998877665544", catalog), catalog.unwrap());
+        shim.metas.insert("movie", "tt998877665544", Arc::new(Meta {
+            poster: Some("https://addon.invalid/localized.jpg".into()),
+            ..Meta::default()
+        }));
+        assert_eq!(shim.poster_url("movie", "tt998877665544", catalog), "https://addon.invalid/localized.jpg");
+        assert_eq!(shim.poster_url("series", "tt998877665544", catalog), catalog.unwrap());
+        assert_eq!(shim.poster_url("movie", "tt998877665544", None), "https://addon.invalid/localized.jpg");
     }
+
 }
 
 #[cfg(test)]
