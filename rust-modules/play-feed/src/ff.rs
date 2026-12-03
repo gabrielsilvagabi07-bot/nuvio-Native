@@ -7564,23 +7564,10 @@ pub fn demux(
                 let mut video_tail = -1i64;
                 let mut audio_tail = -1i64;
                 let mut donor_ended = false;
-                let reference_audio = if donor.is_some() {
-                    av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, std::ptr::null_mut(), 0)
-                } else {
-                    -1
-                };
-                if donor.is_some() && reference_audio < 0 {
-                    use plx_base::local_server::{audio_alignment, AudioAlignment};
-                    if let Some(state) = audio_alignment(want_aidx) {
-                        state.transition(AudioAlignment::Waiting, AudioAlignment::NoMatch);
-                    }
-                }
-                let mut donor_sync = None::<crate::ff_donor_sync::DonorSync>;
-                let mut donor_sync_tried = false;
-                let mut donor_sync_start_ns = 0;
+                let mut check_donor_alignment = donor.is_some();
                 let donor_origin = if donor.is_some() { fmt_start_time(audio_fmt).max(0).saturating_mul(1000) } else { 0 };
                 // A positive offset delays the donor. Seek uses the inverse clock mapping.
-                let donor_clock = if donor.is_some() {
+                let mut donor_clock = if donor.is_some() {
                     donor_origin.saturating_sub(
                         plx_base::local_server::audio_offset_ms(want_aidx).saturating_mul(1_000_000))
                 } else { 0 };
@@ -7628,15 +7615,6 @@ pub fn demux(
                         let ts = av_rescale_q(seek_ns.saturating_add(origin_ns), NS_TB, stream_time_base(vst));
                         // Fence completed renders from the old position before new packets arrive.
                         audio_probe = None;
-                        donor_sync = None;
-                        donor_sync_tried = false;
-                        donor_sync_start_ns = seek_ns;
-                        if reference_audio >= 0 {
-                            use plx_base::local_server::{audio_alignment, AudioAlignment};
-                            if let Some(state) = audio_alignment(want_aidx) {
-                                state.transition(AudioAlignment::NoMatch, AudioAlignment::Waiting);
-                            }
-                        }
                         session.subtitle().seek(ass_generation);
                         // Image packets held for a later selection belong to the old position too.
                         sub_tracks.discard_held();
@@ -7670,6 +7648,50 @@ pub fn demux(
                         // must re-anchor at the next decoded block, not continue the old count.
                         opus_clock.reset();
                         session.media().publish(DemuxEffect::FirstAudioPts(i64::MIN));
+                    }
+                    if std::mem::take(&mut check_donor_alignment) {
+                        use plx_base::local_server::{self, AudioAlignment};
+                        use crate::ff_donor_sync::{self, SampleInput};
+                        if let Some(alignment) = local_server::audio_alignment(want_aidx)
+                            .filter(|state| state.transition(AudioAlignment::Waiting, AudioAlignment::Listening))
+                        {
+                            let reference_index = av_find_best_stream(
+                                fmt, AVMEDIA_TYPE_AUDIO, -1, -1, std::ptr::null_mut(), 0,
+                            );
+                            let position = seek_ns.max(0);
+                            // A stored manual offset takes precedence over automatic alignment.
+                            let can_sample = reference_index >= 0 && donor_clock == donor_origin;
+                            let answer = if can_sample {
+                                session.media().record("ff: measuring external audio before playback");
+                                ff_donor_sync::measure(
+                                    SampleInput { format: fmt, index: reference_index, origin_ns },
+                                    SampleInput { format: audio_fmt, index: ai, origin_ns: donor_origin },
+                                    pkt, position, || crate::aq::aq_is_aborted(aq_p),
+                                )
+                            } else { None };
+                            if crate::aq::aq_is_aborted(aq_p) {
+                                alignment.transition(AudioAlignment::Listening, AudioAlignment::Waiting);
+                                break;
+                            }
+                            let offset = answer.unwrap_or_else(|| local_server::audio_offset_ms(want_aidx));
+                            donor_clock = donor_origin.saturating_sub(offset.saturating_mul(1_000_000));
+                            if can_sample {
+                                let target = av_rescale_q(position.saturating_add(origin_ns), NS_TB, stream_time_base(vst));
+                                let donor_target = av_rescale_q(position.saturating_add(donor_clock).max(donor_origin), NS_TB, stream_time_base(ast));
+                                if av_seek_frame(fmt, vi, target, AVSEEK_FLAG_BACKWARD) < 0
+                                    || av_seek_frame(audio_fmt, ai, donor_target, AVSEEK_FLAG_BACKWARD) < 0
+                                {
+                                    alignment.transition(AudioAlignment::Listening, AudioAlignment::NoMatch);
+                                    session.media().publish(DemuxEffect::IoFailed);
+                                    break;
+                                }
+                            }
+                            if let Some(offset) = answer {
+                                local_server::set_audio_offset_ms(want_aidx, offset);
+                            }
+                            alignment.transition(AudioAlignment::Listening,
+                                answer.map_or(AudioAlignment::NoMatch, AudioAlignment::Applied));
+                        }
                     }
                     let from_donor = donor.is_some() && !donor_ended && (audio_tail < video_tail || (audio_tail == video_tail && video_tail >= 0))
                         && FEED_AUDIO.load(Ordering::Relaxed);
@@ -7709,28 +7731,6 @@ pub fn demux(
                         let live = (*fmt).streams;
                         if si >= 0 && (si as c_uint) < (*fmt).nb_streams && !live.is_null() {
                             rebase_packet(pkt, *live.add(si as usize), origin_ns);
-                        }
-                    }
-                    if reference_audio >= 0 && (!donor_sync_tried || donor_sync.is_some())
-                        && (from_donor || si == reference_audio)
-                    {
-                        let reference = *(*fmt).streams.add(reference_audio as usize);
-                        let pts = if from_donor {
-                            // Analyze the unadjusted donor timeline so the suggestion is absolute.
-                            pts_ns_opt(pkt, ast).map(|pts| pts.saturating_sub(donor_origin - donor_clock))
-                        } else {
-                            pts_ns_opt(pkt, reference)
-                        };
-                        if let Some(pts) = pts.filter(|pts| *pts >= donor_sync_start_ns) {
-                            if !donor_sync_tried {
-                                donor_sync_tried = true;
-                                donor_sync = crate::ff_donor_sync::DonorSync::start(
-                                    want_aidx, stream_codecpar(reference), stream_codecpar(ast),
-                                );
-                            }
-                            if donor_sync.as_mut().is_some_and(|sync| !sync.offer(from_donor, pkt, pts)) {
-                                donor_sync = None;
-                            }
                         }
                     }
                     if !from_donor && si == vi {

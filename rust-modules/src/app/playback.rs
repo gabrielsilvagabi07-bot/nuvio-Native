@@ -727,6 +727,10 @@ pub(crate) fn commit_track(
                 }
                 return true;
             }
+            use plx_base::local_server::{audio_alignment, AudioAlignment};
+            if let Some(state) = audio_alignment(carried.ordinal) {
+                state.transition(AudioAlignment::NoMatch, AudioAlignment::Waiting);
+            }
             return pa.commit_audio_track(ps, carried, memo);
         }
         TrackCommit::AudioOffset { carried, step_ms } => {
@@ -734,14 +738,7 @@ pub(crate) fn commit_track(
             let handle = carried.ordinal;
             let current = plx_base::local_server::audio_offset_ms(handle);
             let limit = plx_base::local_server::AUDIO_OFFSET_LIMIT_MS;
-            let next = match step_ms {
-                Some(0) => 0,
-                Some(step) => (current + i64::from(step)).clamp(-limit, limit),
-                None => match plx_base::local_server::audio_alignment(handle).map(|state| state.read()) {
-                    Some(plx_base::local_server::AudioAlignment::Suggested(offset)) => offset,
-                    _ => return false,
-                },
-            };
+            let next = if step_ms == 0 { 0 } else { (current + i64::from(step_ms)).clamp(-limit, limit) };
             if next == current { return true; }
             // The demux reload reads the offset when it opens the donor.
             plx_base::local_server::set_audio_offset_ms(handle, next);

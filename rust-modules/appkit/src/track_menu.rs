@@ -560,7 +560,7 @@ impl SubSig {
     }
 }
 
-const AUDIO_OFFSET_STEPS_MS: [i16; 6] = [250, 500, 1_000, 10, 50, 100];
+const AUDIO_OFFSET_STEPS_MS: [i16; 7] = [250, 500, 1_000, 5_000, 10, 50, 100];
 
 /// The menu's whole state, owned by the container that mounts this panel — the modal PHASE and the
 /// appear spring belong to `ui::containers::modal::ModalStack` now, not to this struct; `draw` takes
@@ -713,7 +713,7 @@ pub enum TrackCommit {
     /// The frozen `CarriedAudio` snapshot for the picked row (issue #266), built via
     /// `CarriedAudio::from_stream` from the exact `metadata::Stream` the row was drawn from.
     Audio { carried: plx_media::route::CarriedAudio, memo: Option<plx_plex::plex::session::prefs::AudioMemo> },
-    AudioOffset { carried: plx_media::route::CarriedAudio, step_ms: Option<i16> },
+    AudioOffset { carried: plx_media::route::CarriedAudio, step_ms: i16 },
     /// The Audio tab's Boost dialog / Normalize loudness toggle rows (issue #266): the full
     /// preference after the flip, so the loop's `player::request_audio_enhancement` has both
     /// bits regardless of which row was pressed. Built from [`TrackMenuState::enhance_shown`],
@@ -1376,12 +1376,9 @@ impl TrackMenuState {
                     }
                     TrackOk::Navigated
                 }
-                Some(target @ (TrackRow::AudioOffset(_) | TrackRow::AudioOffsetAuto)) => {
-                    let step_ms = match target {
-                        TrackRow::AudioOffset(direction) => Some(direction * AUDIO_OFFSET_STEPS_MS[self.audio_offset_step]),
-                        _ if matches!(self.audio_alignment_shown, AudioAlignment::Suggested(_)) => None,
-                        _ => return TrackOk::Inert,
-                    };
+                Some(TrackRow::AudioOffsetAuto) => TrackOk::Inert,
+                Some(TrackRow::AudioOffset(direction)) => {
+                    let step_ms = direction * AUDIO_OFFSET_STEPS_MS[self.audio_offset_step];
                     let carried = tracks(meta).and_then(|item| {
                         let i = usize::try_from(self.active_audio()).ok()?;
                         let stream = item.audio.get(i)?;
@@ -2787,7 +2784,7 @@ fn audio_alignment_value(alignment: AudioAlignment) -> String {
     match alignment {
         AudioAlignment::Waiting | AudioAlignment::Listening => msg::widgets_tracks_sync_working().to_string(),
         AudioAlignment::NoMatch => msg::widgets_tracks_external_audio_inconclusive().to_string(),
-        AudioAlignment::Suggested(offset) => format!("{offset:+} ms"),
+        AudioAlignment::Applied(offset) => format!("{offset:+} ms"),
     }
 }
 
@@ -5494,14 +5491,14 @@ mod forced_only_tests {
             .item(TrackRow::AudioOffset(0), RowKind::Button, (), Row::new("Reset"));
         form.set(TrackForm::new().section(section), None);
         menu.form = form;
-        for value in ["500 ms", "1000 ms", "10 ms"] {
+        for value in ["500 ms", "1000 ms", "5000 ms", "10 ms"] {
             assert_eq!(ok_on(&mut menu, &store, TrackRow::AudioOffsetStep), TrackOk::Navigated);
             assert_eq!(row_of(&menu, TrackRow::AudioOffsetStep).value.as_deref(), Some(value));
         }
         for (direction, expected) in [(-1, -10), (1, 10), (0, 0)] {
             assert!(matches!(
                 ok_on(&mut menu, &store, TrackRow::AudioOffset(direction)),
-                TrackOk::Commit { commit: TrackCommit::AudioOffset { step_ms: Some(step_ms), .. }, keep_open: true }
+                TrackOk::Commit { commit: TrackCommit::AudioOffset { step_ms, .. }, keep_open: true }
                     if step_ms == expected
             ));
         }

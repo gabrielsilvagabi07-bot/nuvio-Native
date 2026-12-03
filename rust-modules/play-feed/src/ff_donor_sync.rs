@@ -1,12 +1,15 @@
 //! Estimate a constant offset from transients shared by two audio tracks.
-use crate::ff_audio_sync::Probe;
-use plx_base::local_server::{AudioAlignment, AudioAlignmentState, AUDIO_OFFSET_LIMIT_MS};
-use plx_media_codecs::ffi::{AVCodecParameters, AVPacket};
-use std::sync::{Arc, Mutex};
+use crate::ff_pcm::PcmDecoder;
+use plx_media_codecs::ffi::{
+    av_packet_unref, av_read_frame, stream_codecpar, AVFormatContext, AVPacket,
+};
+use plx_media_codecs::subtitle_extract::pts_ns_opt;
 use std::time::{Duration, Instant};
 
 const WINDOW_MS: i64 = 20;
 const SAMPLE_WINDOWS: usize = 800;
+const SEARCH_RADIUS_MS: i64 = 5_000;
+const SAMPLE_BYTES_BUDGET: i64 = 96 * 1024 * 1024;
 type Bands = [f32; 3];
 
 /// Three power envelopes at 20 ms resolution. Differences in these envelopes
@@ -69,7 +72,7 @@ impl Envelope {
 }
 
 fn estimate(reference: &[Bands], donor: &[Bands], origin_delta_ms: i64) -> Option<i64> {
-    let limit = AUDIO_OFFSET_LIMIT_MS / WINDOW_MS;
+    let limit = SEARCH_RADIUS_MS / WINDOW_MS;
     let base = origin_delta_ms.div_euclid(WINDOW_MS);
     let mut scores = Vec::with_capacity((2 * limit + 1) as usize);
     for shift in base - limit..=base + limit {
@@ -111,121 +114,65 @@ fn estimate(reference: &[Bands], donor: &[Bands], origin_delta_ms: i64) -> Optio
         return None;
     }
     let offset = origin_delta_ms - shift * WINDOW_MS;
-    (offset.abs() <= AUDIO_OFFSET_LIMIT_MS).then_some(offset)
+    (offset.abs() <= SEARCH_RADIUS_MS).then_some(offset)
 }
 
-#[derive(Default)]
-struct Pair {
-    cancelled: bool,
-    samples: [Option<Envelope>; 2],
+pub(super) struct SampleInput {
+    pub format: *mut AVFormatContext,
+    pub index: i32,
+    pub origin_ns: i64,
 }
 
-struct Capture {
-    pair: Arc<Mutex<Pair>>,
-    result: Arc<AudioAlignmentState>,
-    envelope: Envelope,
-    track: usize,
-}
-
-impl Capture {
-    fn listen(&mut self, pts: i64, pcm: &[u8]) -> bool {
-        self.envelope.listen(pts, pcm)
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        let mut pair = self.pair.lock().unwrap_or_else(|e| e.into_inner());
-        if pair.cancelled {
-            return;
-        }
-        if self.envelope.peaks.len() != SAMPLE_WINDOWS {
-            self.result
-                .transition(AudioAlignment::Listening, AudioAlignment::NoMatch);
-            return;
-        }
-        pair.samples[self.track] = Some(std::mem::take(&mut self.envelope));
-        if pair.samples.iter().any(Option::is_none) {
-            return;
-        }
-        let [Some(reference), Some(donor)] = std::mem::take(&mut pair.samples) else {
-            return;
-        };
-        drop(pair);
-        let origin_delta =
-            (reference.start_ns.unwrap_or(0) - donor.start_ns.unwrap_or(0)) / 1_000_000;
-        let answer = estimate(&reference.peaks, &donor.peaks, origin_delta)
-            .map_or(AudioAlignment::NoMatch, AudioAlignment::Suggested);
-        let pair = self.pair.lock().unwrap_or_else(|e| e.into_inner());
-        if !pair.cancelled {
-            self.result.transition(AudioAlignment::Listening, answer);
-        }
-    }
-}
-
-pub(super) struct DonorSync {
-    pair: Arc<Mutex<Pair>>,
-    result: Arc<AudioAlignmentState>,
-    probes: [Option<Probe>; 2],
-    deadline: Instant,
-}
-
-impl DonorSync {
-    pub(super) unsafe fn start(
-        handle: i32,
-        reference: *const AVCodecParameters,
-        donor: *const AVCodecParameters,
-    ) -> Option<Self> {
-        let result = plx_base::local_server::audio_alignment(handle)?;
-        if !result.transition(AudioAlignment::Waiting, AudioAlignment::Listening) {
-            return None;
-        }
-        let pair = Arc::new(Mutex::new(Pair::default()));
-        let parameters = [reference, donor];
-        let probes = std::array::from_fn(|track| {
-            let mut capture = Capture {
-                pair: Arc::clone(&pair),
-                result: Arc::clone(&result),
-                envelope: Envelope::default(),
-                track,
-            };
-            Probe::start_with(
-                parameters[track],
-                "donor audio alignment",
-                move |pts, pcm| capture.listen(pts, pcm),
-            )
-        });
-        Some(Self {
-            pair,
-            result,
-            probes,
-            deadline: Instant::now() + Duration::from_secs(45),
-        })
-    }
-
-    pub(super) unsafe fn offer(&mut self, donor: bool, packet: *const AVPacket, pts: i64) -> bool {
-        if Instant::now() >= self.deadline {
-            self.result
-                .transition(AudioAlignment::Listening, AudioAlignment::NoMatch);
-            return false;
-        }
-        let index = usize::from(donor);
-        if let Some(probe) = &self.probes[index] {
-            if pts >= 0 && !probe.offer(packet, pts) {
-                self.probes[index] = None;
+impl SampleInput {
+    unsafe fn sample(
+        self,
+        packet: *mut AVPacket,
+        position_ns: i64,
+        deadline: Instant,
+        remaining_bytes: &mut i64,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Envelope> {
+        let stream = *(*self.format).streams.add(self.index as usize);
+        let mut decoder = PcmDecoder::open_analysis(stream_codecpar(stream)).ok()?;
+        let mut envelope = Envelope::default();
+        // Decode even before the target so the codec can warm up after the keyframe seek.
+        while Instant::now() < deadline && *remaining_bytes > 0 && !cancelled() {
+            if av_read_frame(self.format, packet) < 0 {
+                break;
+            }
+            *remaining_bytes -= i64::from((*packet).size.max(1));
+            let pts = ((*packet).stream_index == self.index)
+                .then(|| pts_ns_opt(packet, stream))
+                .flatten()
+                .map(|pts| pts.saturating_sub(self.origin_ns));
+            let decoded = pts.map(|pts| decoder.decode(packet, pts));
+            av_packet_unref(packet);
+            if let Some(result) = decoded {
+                let (pts, pcm) = result.ok()?;
+                if pts >= position_ns && !envelope.listen(pts, pcm) {
+                    break;
+                }
             }
         }
-        self.result.read() == AudioAlignment::Listening
+        (envelope.peaks.len() == SAMPLE_WINDOWS).then_some(envelope)
     }
 }
 
-impl Drop for DonorSync {
-    fn drop(&mut self) {
-        let mut pair = self.pair.lock().unwrap_or_else(|e| e.into_inner());
-        pair.cancelled = true;
-        self.result
-            .transition(AudioAlignment::Listening, AudioAlignment::Waiting);
-    }
+/// Inspect both sources before publishing the first playback packet. The caller
+/// owns the demux contexts and rewinds them to the playback position afterward.
+pub(super) unsafe fn measure(
+    reference: SampleInput,
+    donor: SampleInput,
+    packet: *mut AVPacket,
+    position_ns: i64,
+    cancelled: impl Fn() -> bool,
+) -> Option<i64> {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut remaining = SAMPLE_BYTES_BUDGET;
+    let reference = reference.sample(packet, position_ns, deadline, &mut remaining, &cancelled)?;
+    let donor = donor.sample(packet, position_ns, deadline, &mut remaining, &cancelled)?;
+    let origin_delta = (reference.start_ns.unwrap_or(0) - donor.start_ns.unwrap_or(0)) / 1_000_000;
+    estimate(&reference.peaks, &donor.peaks, origin_delta)
 }
 
 #[cfg(test)]

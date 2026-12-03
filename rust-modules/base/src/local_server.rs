@@ -55,7 +55,7 @@ pub enum AudioAlignment {
     Waiting,
     Listening,
     NoMatch,
-    Suggested(i64),
+    Applied(i64),
 }
 
 #[derive(Default)]
@@ -103,7 +103,7 @@ pub fn resolve_audio(handle: i32, origin: &str, path: &str) -> Option<AudioSourc
         .map(|entry| entry.source.clone())
 }
 
-pub const AUDIO_OFFSET_LIMIT_MS: i64 = 5_000;
+pub const AUDIO_OFFSET_LIMIT_MS: i64 = 30_000;
 
 pub fn audio_offset_ms(handle: i32) -> i64 {
     AUDIO_SOURCES.lock().ok().and_then(|state| {
@@ -139,7 +139,9 @@ mod tests {
         assert_eq!(audio_offset_ms(handle), 250);
         assert_eq!(register_audio(source.clone()), Some(handle));
         assert_eq!(audio_offset_ms(handle), 250);
-        set_audio_offset_ms(handle, -10_000);
+        set_audio_offset_ms(handle, 10_000);
+        assert_eq!(audio_offset_ms(handle), 10_000);
+        set_audio_offset_ms(handle, -40_000);
         assert_eq!(audio_offset_ms(handle), -AUDIO_OFFSET_LIMIT_MS);
         assert!(resolve_audio(handle, origin, &source.part) == Some(source.clone()));
         assert!(resolve_audio(handle, origin, &format!("{}?token=example", source.part)).is_some());
