@@ -622,7 +622,9 @@ struct Ranked {
 #[derive(Default)]
 struct AlternateAudioScan {
     part: i64,
+    identity: Arc<()>,
     reference: Option<crate::shim_probe::ProbeInfo>,
+    inflight: HashSet<String>,
     // Retain answers for the current part even if the shared probe cache evicts them.
     results: HashMap<String, Option<crate::shim_probe::ProbeInfo>>,
 }
@@ -6622,9 +6624,9 @@ impl Shim {
         cached.or_else(|| self.tmdb_synthetic_row(rk))
     }
 
-    /// Return discovered donor tracks and admit at most one new probe per poll.
+    /// Return tracks as probes finish, with two background probes across all parts.
     fn alternate_audio(&self, req: &Request) -> Response {
-        static PROBE: AtomicBool = AtomicBool::new(false);
+        static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Some(part) = req.q("part").and_then(|value| value.parse::<i64>().ok()).filter(|id| *id > 0) else {
             return Response::not_found();
         };
@@ -6658,7 +6660,8 @@ impl Shim {
         }).map(|track| track.codec.as_str()).or(primary.info.audio_codec.as_deref());
         let part_path = shim_media::part_path(part, primary);
         let mut visited = HashSet::new();
-        let mut pending = None;
+        let mut pending = Vec::with_capacity(2);
+        let mut incomplete = false;
         let mut tracks = Vec::new();
         let slot = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(&rk).cloned();
         let sources = slot.map(|slot| slot.state.lock().unwrap_or_else(|e| e.into_inner()).streams.clone())
@@ -6682,7 +6685,10 @@ impl Shim {
                 match cached {
                     Some(result) => { scan.results.insert(url.clone(), donor_probe(result)); }
                     None if !torrent && self.probes.has_prober() => {
-                        pending.get_or_insert(url);
+                        incomplete = true;
+                        if pending.len() < 2 && !scan.inflight.contains(&url) {
+                            pending.push(url);
+                        }
                         continue;
                     }
                     None => continue,
@@ -6715,26 +6721,34 @@ impl Shim {
             }
         }
         scan.results.retain(|url, _| visited.contains(url));
-        drop(scan);
-        let complete = ranked.done && pending.is_none();
-        if let Some(url) = pending {
-            if let Some(shim) = self.me.get().and_then(std::sync::Weak::upgrade) {
-                // Only the polling menu asks for another file. A busy probe has no waiters.
-                if PROBE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
-                    && plx_base::task::spawn("alternate audio probe", move || {
-                        if let Some(result) = shim.probes.probe_alternate_audio(&url) {
-                            let mut scan = shim.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
-                            if scan.part == part {
-                                scan.results.insert(url, donor_probe(result));
-                            }
+        if let Some(shim) = self.me.get().and_then(std::sync::Weak::upgrade) {
+            for url in pending {
+                if PROBES.try_update(Ordering::AcqRel, Ordering::Relaxed, |active| {
+                    (active < 2).then_some(active + 1)
+                }).is_err() {
+                    break;
+                }
+                scan.inflight.insert(url.clone());
+                let worker = Arc::clone(&shim);
+                let identity = Arc::clone(&scan.identity);
+                let target = url.clone();
+                if plx_base::task::spawn("alternate audio probe", move || {
+                    let result = worker.probes.probe_alternate_audio(&target);
+                    let mut scan = worker.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+                    if Arc::ptr_eq(&scan.identity, &identity) && scan.inflight.remove(&target) {
+                        if let Some(result) = result {
+                            scan.results.insert(target, donor_probe(result));
                         }
-                        PROBE.store(false, Ordering::Release);
-                    }).is_none()
-                {
-                    PROBE.store(false, Ordering::Release);
+                    }
+                    PROBES.fetch_sub(1, Ordering::Release);
+                }).is_none() {
+                    scan.inflight.remove(&url);
+                    PROBES.fetch_sub(1, Ordering::Release);
                 }
             }
         }
+        drop(scan);
+        let complete = ranked.done && !incomplete;
         tracks.sort_by_key(|(compatibility, _)| *compatibility);
         Response::json(&json!({"complete": complete,
             "tracks": tracks.into_iter().map(|(_, track)| track).collect::<Vec<_>>()}))

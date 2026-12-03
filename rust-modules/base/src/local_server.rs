@@ -39,22 +39,59 @@ pub struct AudioSource {
     pub track: i32,
 }
 
-static AUDIO_SOURCES: std::sync::Mutex<(i32, std::collections::VecDeque<(i32, AudioSource, i64)>)> =
+struct RegisteredAudio {
+    handle: i32,
+    source: AudioSource,
+    offset_ms: i64,
+    alignment: std::sync::Arc<AudioAlignmentState>,
+}
+
+static AUDIO_SOURCES: std::sync::Mutex<(i32, std::collections::VecDeque<RegisteredAudio>)> =
     std::sync::Mutex::new((AUDIO_HANDLE_BASE, std::collections::VecDeque::new()));
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioAlignment {
+    #[default]
+    Waiting,
+    Listening,
+    NoMatch,
+    Suggested(i64),
+}
+
+#[derive(Default)]
+pub struct AudioAlignmentState(std::sync::Mutex<AudioAlignment>);
+
+impl AudioAlignmentState {
+    pub fn read(&self) -> AudioAlignment {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn transition(&self, from: AudioAlignment, to: AudioAlignment) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *state != from { return false; }
+        *state = to;
+        true
+    }
+}
+
+pub fn audio_alignment(handle: i32) -> Option<std::sync::Arc<AudioAlignmentState>> {
+    AUDIO_SOURCES.lock().ok()?.1.iter().find(|entry| entry.handle == handle)
+        .map(|entry| entry.alignment.clone())
+}
 
 pub fn register_audio(source: AudioSource) -> Option<i32> {
     let mut state = AUDIO_SOURCES.lock().ok()?;
-    if let Some((handle, _, _)) = state.1.iter().find(|(_, saved, _)| saved == &source) {
-        return Some(*handle);
+    if let Some(entry) = state.1.iter().find(|entry| entry.source == source) {
+        return Some(entry.handle);
     }
     let handle = state.0;
     state.0 = handle.checked_add(1)?;
     if state.1.len() >= 512 {
-        if let Some(old) = state.1.iter().position(|(_, saved, _)| saved.part != source.part) {
+        if let Some(old) = state.1.iter().position(|entry| entry.source.part != source.part) {
             state.1.remove(old);
         }
     }
-    state.1.push_back((handle, source, 0));
+    state.1.push_back(RegisteredAudio { handle, source, offset_ms: 0, alignment: Default::default() });
     Some(handle)
 }
 
@@ -62,22 +99,22 @@ pub fn resolve_audio(handle: i32, origin: &str, path: &str) -> Option<AudioSourc
     if get()?.origin != origin { return None; }
     let part = path.split('?').next()?;
     AUDIO_SOURCES.lock().ok()?.1.iter()
-        .find(|(id, source, _)| *id == handle && source.part == part)
-        .map(|(_, source, _)| source.clone())
+        .find(|entry| entry.handle == handle && entry.source.part == part)
+        .map(|entry| entry.source.clone())
 }
 
 pub const AUDIO_OFFSET_LIMIT_MS: i64 = 5_000;
 
 pub fn audio_offset_ms(handle: i32) -> i64 {
     AUDIO_SOURCES.lock().ok().and_then(|state| {
-        state.1.iter().find(|(id, _, _)| *id == handle).map(|(_, _, offset)| *offset)
+        state.1.iter().find(|entry| entry.handle == handle).map(|entry| entry.offset_ms)
     }).unwrap_or_default()
 }
 
 pub fn set_audio_offset_ms(handle: i32, offset_ms: i64) {
     if let Ok(mut state) = AUDIO_SOURCES.lock() {
-        if let Some((_, _, offset)) = state.1.iter_mut().find(|(id, _, _)| *id == handle) {
-            *offset = offset_ms.clamp(-AUDIO_OFFSET_LIMIT_MS, AUDIO_OFFSET_LIMIT_MS);
+        if let Some(entry) = state.1.iter_mut().find(|entry| entry.handle == handle) {
+            entry.offset_ms = offset_ms.clamp(-AUDIO_OFFSET_LIMIT_MS, AUDIO_OFFSET_LIMIT_MS);
         }
     }
 }

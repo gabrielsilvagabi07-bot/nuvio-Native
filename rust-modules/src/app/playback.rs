@@ -734,11 +734,20 @@ pub(crate) fn commit_track(
             let handle = carried.ordinal;
             let current = plx_base::local_server::audio_offset_ms(handle);
             let limit = plx_base::local_server::AUDIO_OFFSET_LIMIT_MS;
-            let next = if step_ms == 0 { 0 } else { (current + i64::from(step_ms)).clamp(-limit, limit) };
+            let next = match step_ms {
+                Some(0) => 0,
+                Some(step) => (current + i64::from(step)).clamp(-limit, limit),
+                None => match plx_base::local_server::audio_alignment(handle).map(|state| state.read()) {
+                    Some(plx_base::local_server::AudioAlignment::Suggested(offset)) => offset,
+                    _ => return false,
+                },
+            };
             if next == current { return true; }
-            if !pa.commit_audio_track(ps, carried, None) { return false; }
+            // The demux reload reads the offset when it opens the donor.
             plx_base::local_server::set_audio_offset_ms(handle, next);
-            return true;
+            if pa.commit_audio_track(ps, carried, None) { return true; }
+            plx_base::local_server::set_audio_offset_ms(handle, current);
+            return false;
         }
         TrackCommit::AudioEnhancement(a) => {
             if ps.attempt_view().backend() == Some(plx_media::player::attempt_view::Backend::Uri) {

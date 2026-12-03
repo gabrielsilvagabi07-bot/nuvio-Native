@@ -110,6 +110,7 @@
 //! page commits and dismisses like a root pick. A page whose listing is gone (the language left the
 //! offered list) pops to the root ([`TrackMenuState::pages_hold`]); a language page that drops to a
 //! single track stays open, and popping it lands on that track's direct row.
+use plx_base::local_server::AudioAlignment;
 use plx_data::metadata;
 use plx_data::metadata::sub_layout::{self, LangId, OtherLang, RowBadge, RowTarget, SubHeader, SubModel, SubRow, SubTrack};
 use plx_data::metadata::track_label;
@@ -144,6 +145,8 @@ pub enum TrackRow {
     /// ([`plx_data::metadata::PlayingItem::audio`]).
     Audio(usize),
     AudioOffset(i16),
+    AudioOffsetStep,
+    AudioOffsetAuto,
     /// The Boost dialog toggle row (issue #266) — present whenever [`TrackMenuState::enhance_shown`]
     /// is `Some` (offered) OR [`TrackMenuState::enhance_disabled`] is (dim, with a reason),
     /// immediately after the last [`Self::Audio`].
@@ -322,6 +325,8 @@ impl FormId for TrackRow {
         RowKey(match *self {
             TrackRow::Audio(i) => 0x0001_0000 + i as u32,
             TrackRow::AudioOffset(step) => 0x0002_0010 + u32::from((step.signum() + 1) as u16),
+            TrackRow::AudioOffsetStep => 0x0002_0013,
+            TrackRow::AudioOffsetAuto => 0x0002_0014,
             TrackRow::Boost => 0x0002_0000,
             TrackRow::Loudness => 0x0002_0001,
             TrackRow::SubOff => 0x0003_0000,
@@ -355,6 +360,8 @@ impl TrackRow {
         match *self {
             TrackRow::Audio(_) | TrackRow::SubOff | TrackRow::SubForcedOnly | TrackRow::Sub(_) | TrackRow::SearchHit(_) => true,
             TrackRow::AudioOffset(_)
+            | TrackRow::AudioOffsetStep
+            | TrackRow::AudioOffsetAuto
             | TrackRow::Boost
             | TrackRow::Loudness
             | TrackRow::Timing
@@ -388,6 +395,8 @@ impl TrackRow {
                 0 => "audio_offset_reset",
                 _ => "audio_later",
             }),
+            TrackRow::AudioOffsetStep => path.name("audio_offset_step"),
+            TrackRow::AudioOffsetAuto => path.name("audio_offset_auto"),
             TrackRow::Boost => path.name("boost"),
             TrackRow::Loudness => path.name("loudness"),
             TrackRow::SubOff => path.name("off"),
@@ -551,6 +560,8 @@ impl SubSig {
     }
 }
 
+const AUDIO_OFFSET_STEPS_MS: [i16; 6] = [250, 500, 1_000, 10, 50, 100];
+
 /// The menu's whole state, owned by the container that mounts this panel — the modal PHASE and the
 /// appear spring belong to `ui::containers::modal::ModalStack` now, not to this struct; `draw` takes
 /// the appear fraction as a parameter instead of stepping its own [`Popover`].
@@ -560,6 +571,9 @@ pub struct TrackMenuState {
     audio_rows: usize,
     searching_external_audio: bool,
     active_audio: c_int, // index into the playing item's audio list
+    audio_offset_step: usize,
+    audio_offset_shown_ms: i64,
+    audio_alignment_shown: AudioAlignment,
     active_sub: c_int, // -1 = Off, else index into the playing item's subs list
     /// Forced only is the mode ([`plx_media::route::cur_sub_mode`]). `active_sub` is then the
     /// forced track it drew (or -1 when none matched) and is NOT what the root checks: the
@@ -699,7 +713,7 @@ pub enum TrackCommit {
     /// The frozen `CarriedAudio` snapshot for the picked row (issue #266), built via
     /// `CarriedAudio::from_stream` from the exact `metadata::Stream` the row was drawn from.
     Audio { carried: plx_media::route::CarriedAudio, memo: Option<plx_plex::plex::session::prefs::AudioMemo> },
-    AudioOffset { carried: plx_media::route::CarriedAudio, step_ms: i16 },
+    AudioOffset { carried: plx_media::route::CarriedAudio, step_ms: Option<i16> },
     /// The Audio tab's Boost dialog / Normalize loudness toggle rows (issue #266): the full
     /// preference after the flip, so the loop's `player::request_audio_enhancement` has both
     /// bits regardless of which row was pressed. Built from [`TrackMenuState::enhance_shown`],
@@ -829,6 +843,9 @@ impl TrackMenuState {
             audio_rows: 0,
             searching_external_audio: false,
             active_audio: 0,
+            audio_offset_step: 0,
+            audio_offset_shown_ms: 0,
+            audio_alignment_shown: AudioAlignment::Waiting,
             active_sub: -1,
             forced_only: false,
             forced_lang: String::new(),
@@ -1352,7 +1369,19 @@ impl TrackMenuState {
                     });
                     TrackOk::Commit { commit: TrackCommit::AudioEnhancement(a), keep_open: true }
                 }
-                Some(TrackRow::AudioOffset(step_ms)) => {
+                Some(TrackRow::AudioOffsetStep) => {
+                    self.audio_offset_step = (self.audio_offset_step + 1) % AUDIO_OFFSET_STEPS_MS.len();
+                    if let Some(row) = self.form.table.row_mut(sel) {
+                        row.value = Some(format!("{} ms", AUDIO_OFFSET_STEPS_MS[self.audio_offset_step]));
+                    }
+                    TrackOk::Navigated
+                }
+                Some(target @ (TrackRow::AudioOffset(_) | TrackRow::AudioOffsetAuto)) => {
+                    let step_ms = match target {
+                        TrackRow::AudioOffset(direction) => Some(direction * AUDIO_OFFSET_STEPS_MS[self.audio_offset_step]),
+                        _ if matches!(self.audio_alignment_shown, AudioAlignment::Suggested(_)) => None,
+                        _ => return TrackOk::Inert,
+                    };
                     let carried = tracks(meta).and_then(|item| {
                         let i = usize::try_from(self.active_audio()).ok()?;
                         let stream = item.audio.get(i)?;
@@ -1362,7 +1391,7 @@ impl TrackMenuState {
                     });
                     match carried {
                         Some(carried) => TrackOk::Commit {
-                            commit: TrackCommit::AudioOffset { carried, step_ms }, keep_open: false,
+                            commit: TrackCommit::AudioOffset { carried, step_ms }, keep_open: true,
                         },
                         None => TrackOk::Inert,
                     }
@@ -2132,12 +2161,18 @@ impl TrackMenuState {
                     use plx_os::i18n::msg;
                     let offset = plx_base::local_server::audio_offset_ms(handle);
                     let timing = FormSection::new(msg::widgets_tracks_external_audio_timing())
-                        .item(TrackRow::AudioOffset(-250), RowKind::Button, (),
+                        .item(TrackRow::AudioOffsetAuto, RowKind::Button, (),
+                            Row::new(msg::widgets_tracks_external_audio_auto())
+                                .value(audio_alignment_value(audio_alignment(handle))))
+                        .item(TrackRow::AudioOffsetStep, RowKind::Button, (),
+                            Row::new(msg::widgets_tracks_external_audio_step())
+                                .value(format!("{} ms", AUDIO_OFFSET_STEPS_MS[self.audio_offset_step])))
+                        .item(TrackRow::AudioOffset(-1), RowKind::Button, (),
                             Row::new(msg::widgets_tracks_external_audio_earlier()))
-                        .item(TrackRow::AudioOffset(250), RowKind::Button, (),
+                        .item(TrackRow::AudioOffset(1), RowKind::Button, (),
                             Row::new(msg::widgets_tracks_external_audio_later()))
                         .item(TrackRow::AudioOffset(0), RowKind::Button, (),
-                            Row::new(msg::widgets_tracks_external_audio_reset()).value(format_offset(offset)));
+                            Row::new(msg::widgets_tracks_external_audio_reset()).value(format!("{offset:+} ms")));
                     form = form.section(timing);
                 }
             }
@@ -2456,6 +2491,27 @@ impl TrackMenuState {
         meta: metadata::MetadataView<'_>,
     ) {
         if self.tab == 0 {
+            if let Some(row) = self.form.index_of(&TrackRow::AudioOffset(0)) {
+                let handle = tracks(meta).map_or(-1, |item| {
+                    metadata::audio_ordinal(&item.audio, self.active_audio().max(0) as usize)
+                });
+                let alignment = audio_alignment(handle);
+                if alignment != self.audio_alignment_shown {
+                    self.audio_alignment_shown = alignment;
+                    if let Some(row) = self.form.index_of(&TrackRow::AudioOffsetAuto)
+                        .and_then(|index| self.form.table.row_mut(index as c_int))
+                    {
+                        row.value = Some(audio_alignment_value(alignment));
+                    }
+                }
+                let offset = plx_base::local_server::audio_offset_ms(handle);
+                if offset != self.audio_offset_shown_ms {
+                    self.audio_offset_shown_ms = offset;
+                    if let Some(row) = self.form.table.row_mut(row as c_int) {
+                        row.value = Some(format!("{offset:+} ms"));
+                    }
+                }
+            }
             let (shown, route, disabled, subtitle_effect) = Self::enh_state(ps);
             if self.audio_rows != tracks(meta).map_or(0, |item| item.audio.len())
                 || shown != self.enhance_shown
@@ -2718,6 +2774,20 @@ pub fn subtitle_position_label(position: SubtitlePosition) -> &'static str {
         SubtitlePosition::Low => msg::settings_playback_subtitle_position_low(),
         SubtitlePosition::Middle => msg::settings_playback_subtitle_position_middle(),
         SubtitlePosition::High => msg::settings_playback_subtitle_position_high(),
+    }
+}
+
+fn audio_alignment(handle: i32) -> AudioAlignment {
+    plx_base::local_server::audio_alignment(handle)
+        .map_or(AudioAlignment::Waiting, |state| state.read())
+}
+
+fn audio_alignment_value(alignment: AudioAlignment) -> String {
+    use plx_os::i18n::msg;
+    match alignment {
+        AudioAlignment::Waiting | AudioAlignment::Listening => msg::widgets_tracks_sync_working().to_string(),
+        AudioAlignment::NoMatch => msg::widgets_tracks_external_audio_inconclusive().to_string(),
+        AudioAlignment::Suggested(offset) => format!("{offset:+} ms"),
     }
 }
 
@@ -5406,6 +5476,38 @@ mod forced_only_tests {
         menu.on_ok(store.view())
     }
 
+    #[test]
+    fn choosing_an_audio_step_changes_the_signed_adjustments_and_keeps_the_menu_open() {
+        use plx_base::local_server::{AUDIO_HANDLE_BASE, AUDIO_STREAM_ID_OFFSET};
+
+        let mut donor = audio(1, "English", "eng");
+        donor.index = i64::from(AUDIO_HANDLE_BASE);
+        donor.id = AUDIO_STREAM_ID_OFFSET + donor.index;
+        let _guard = plx_base::testlock::serial();
+        let (mut menu, ps, store) = open(SubMode::Off, SubtitleEffect::None, vec![donor], vec![]);
+        menu.focus_tab(&ps, store.view(), 0);
+        let mut form = TrackTable::new(BAND_BASE);
+        let section = FormSection::new("Audio")
+            .item(TrackRow::AudioOffsetStep, RowKind::Button, (), Row::new("Step").value("250 ms"))
+            .item(TrackRow::AudioOffset(-1), RowKind::Button, (), Row::new("Advance"))
+            .item(TrackRow::AudioOffset(1), RowKind::Button, (), Row::new("Delay"))
+            .item(TrackRow::AudioOffset(0), RowKind::Button, (), Row::new("Reset"));
+        form.set(TrackForm::new().section(section), None);
+        menu.form = form;
+        for value in ["500 ms", "1000 ms", "10 ms"] {
+            assert_eq!(ok_on(&mut menu, &store, TrackRow::AudioOffsetStep), TrackOk::Navigated);
+            assert_eq!(row_of(&menu, TrackRow::AudioOffsetStep).value.as_deref(), Some(value));
+        }
+        for (direction, expected) in [(-1, -10), (1, 10), (0, 0)] {
+            assert!(matches!(
+                ok_on(&mut menu, &store, TrackRow::AudioOffset(direction)),
+                TrackOk::Commit { commit: TrackCommit::AudioOffset { step_ms: Some(step_ms), .. }, keep_open: true }
+                    if step_ms == expected
+            ));
+        }
+        teardown(&ps);
+    }
+
     fn english_with_a_forced_track() -> Vec<metadata::Stream> {
         vec![stream(1, 0, "English", "eng", ""), forced(999, 1, "English", "eng")]
     }
@@ -5822,6 +5924,9 @@ mod focus_tests {
             audio_rows: 0,
             searching_external_audio: false,
             active_audio: 0,
+            audio_offset_step: 0,
+            audio_offset_shown_ms: 0,
+            audio_alignment_shown: AudioAlignment::Waiting,
             active_sub: -1,
             forced_only: false,
             forced_lang: String::new(),

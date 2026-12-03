@@ -57,6 +57,15 @@ impl Probe {
         par: *const AVCodecParameters,
         output: AudioAnalysis,
     ) -> Option<Self> {
+        let mut level = Level::default();
+        Self::start_with(par, "subtitle speech analysis", move |pts, pcm| level.push(pts, pcm, &output))
+    }
+
+    pub(super) unsafe fn start_with(
+        par: *const AVCodecParameters,
+        name: &'static str,
+        mut consume: impl FnMut(i64, &[u8]) -> bool + Send + 'static,
+    ) -> Option<Self> {
         if par.is_null() || !(0..=64 * 1024).contains(&(*par).extradata_size) {
             return None;
         }
@@ -65,17 +74,16 @@ impl Probe {
             return None;
         }
         let (tx, rx) = mpsc::sync_channel::<Packet>(192);
-        plx_base::task::spawn("subtitle speech analysis", move || {
+        plx_base::task::spawn(name, move || {
             plx_base::task::yield_to_frame_thread();
             let decoder = unsafe { PcmDecoder::open_analysis(copy.0) };
             drop(copy);
             let Ok(mut decoder) = decoder else { return };
-            let mut level = Level::default();
             while let Ok(packet) = rx.recv_timeout(Duration::from_secs(12)) {
                 let Ok((pts, pcm)) = (unsafe { decoder.decode(packet.raw, packet.pts) }) else {
                     break;
                 };
-                if !level.push(pts, pcm, &output) {
+                if !consume(pts, pcm) {
                     break;
                 }
             }
