@@ -35,6 +35,15 @@ pub fn playback_card(
     colored_descriptions: bool,
 ) -> Row {
     let mut row = source_row(choice, show_addon, true);
+    row.playback_card = true;
+    // Add-ons often put the filename last, after several lines of technical data.
+    // Keep it visible in the table's five-line budget and avoid empty spacer lines.
+    let lines: Vec<_> = row.detail.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    row.detail = if lines.len() > 5 {
+        format!("{}\n… {}", lines[..4].join("\n"), lines[lines.len() - 1])
+    } else {
+        lines.join("\n")
+    };
     row.detail_ink = colored_descriptions.then_some(plx_ui::theme::STREAM_DESCRIPTION_INK);
     row
 }
@@ -830,6 +839,19 @@ mod stream_filter_tests {
         let neutral = super::playback_card(&choice, false, false);
         assert_eq!(neutral.detail_ink, None);
         assert!(!neutral.detail.contains("Example"));
+    }
+
+    #[test]
+    fn playback_card_keeps_the_filename_when_addon_text_overflows() {
+        let choice = StreamChoice {
+            formatted_title: Some("4K".into()),
+            formatted_detail: Some("one\r\n\r\ntwo\nthree\nfour\nfive\nsix\nmovie.mp4".into()),
+            ..Default::default()
+        };
+        let row = super::playback_card(&choice, false, false);
+        assert!(row.playback_card);
+        assert_eq!(row.detail, "one\ntwo\nthree\nfour\n… movie.mp4");
+        assert!(!super::stream_row(&choice).playback_card);
     }
 
     #[test]

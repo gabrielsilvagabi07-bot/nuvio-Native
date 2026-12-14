@@ -568,6 +568,15 @@ pub use plx_gfx::gfx::tokens::CLEAR_RGB;
 pub const SURFACE_PANEL: [f32; 4] = NEUTRAL_650;
 /// Opaque material for menus with frosted glass disabled.
 pub const MENU_SOLID_FILL: [f32; 4] = rgb8(0x12, 0x13, 0x16);
+/// Neutral playback card surfaces over the native menu material.
+pub const fn stream_card_fill(solid: bool, focused: bool) -> [f32; 4] {
+    match (solid, focused) {
+        (true, true) => rgb8(0x2b, 0x2d, 0x34),
+        (true, false) => rgb8(0x10, 0x11, 0x14),
+        (false, true) => white(0.14),
+        (false, false) => white(0.045),
+    }
+}
 /// Playback metadata when colored descriptions are enabled.
 pub const STREAM_DESCRIPTION_INK: [f32; 4] = BLUE_200;
 /// Near-opaque sheet/card gradient — top stop. [`SURFACE_PANEL`]'s own stop at .985, so the sheet

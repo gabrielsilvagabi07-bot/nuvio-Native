@@ -737,6 +737,7 @@ impl<P: Copy, Id: PartialEq + Clone, A: Clone> Menu<P, Id, A> {
     /// Select the opaque menu material without resetting the mounted panel or its focus.
     pub fn set_solid_surface(&mut self, solid: bool) {
         self.core.solid_surface = solid;
+        self.form.table.solid_cards = solid;
     }
 
     // ---- what is derived ------------------------------------------------------------------------

@@ -123,6 +123,8 @@ pub struct Row {
     pub label_origin: Origin,
     pub detail: String, // optional sub-line ("" = none)
     pub detail_origin: Origin,
+    /// Neutral focus and per-card surface in the playback picker only.
+    pub playback_card: bool,
     /// Optional detail ink off the focus pill, leaving its contrast treatment intact.
     pub detail_ink: Option<[f32; 4]>,
     pub badges: Vec<Badge>,
@@ -210,6 +212,7 @@ impl Row {
             label_origin: Origin::default(),
             detail: String::new(),
             detail_origin: Origin::default(),
+            playback_card: false,
             detail_ink: None,
             badges: Vec::new(),
             checked: false,
@@ -805,6 +808,7 @@ pub struct TableView {
     ///
     /// Defaults to `true`, so every panel whose list is the only focusable thing is unchanged.
     pub list_focused: bool,
+    pub(crate) solid_cards: bool,
     /// **The size class: ONE per glass.** Compact = BODY regular row LABELS (and two-line titles) instead
     /// of the default HEADLINE bold; the detail line stays at CAPTION in secondary ink in both. HEADLINE-bold
     /// rows overwhelmed the small account popover, a panel of one-word actions. Set it on every ACTION
@@ -873,7 +877,7 @@ impl TableView {
     /// The owner records its row data separately. These fields determine layout, the selected
     /// face and subsequent motion; no text/texture cache or renderer pointer is traversed.
     pub fn write_motion(&self, c: &mut plx_machine::machine::Canon) {
-        let Self { sections: _, sel, list_focused, compact, tall, board: _, lineup: _, header_ink, hl_top, hl_bot, scroll, glide, lift, title: _, min_panel_w: _, rev: _, empty_text: _ } = self;
+        let Self { solid_cards: _, sections: _, sel, list_focused, compact, tall, board: _, lineup: _, header_ink, hl_top, hl_bot, scroll, glide, lift, title: _, min_panel_w: _, rev: _, empty_text: _ } = self;
         c.u32(*sel as u32).bool(*list_focused).bool(*compact).bool(*tall);
         for component in header_ink { c.f32(*component); }
         for spring in [hl_top, hl_bot, scroll] { c.f32(spring.pos).f32(spring.vel); }
@@ -987,6 +991,7 @@ impl TableView {
             empty_text: None,
             sel: 0,
             list_focused: true,
+            solid_cards: false,
             compact: false,
             tall: false,
             board: false,
@@ -1021,6 +1026,7 @@ impl TableView {
     pub fn blank_like(&self) -> Self {
         let mut t = Self::new();
         t.list_focused = self.list_focused;
+        t.solid_cards = self.solid_cards;
         t.compact = self.compact;
         t.tall = self.tall;
         t.board = self.board;
@@ -1626,7 +1632,7 @@ impl TableView {
     /// [`RowMove::Lifted`] selection: that row wears a pill of its own, lifted with it, so the shared
     /// one (still travelling to the row's new place) must neither draw nor flip any row's ink.
     fn shared_pill(&self) -> bool {
-        self.list_focused && !(self.n_rows() > 0 && self.rows_at(self.sel).moving.is_lifted())
+        self.list_focused && !(self.n_rows() > 0 && (self.rows_at(self.sel).moving.is_lifted() || self.rows_at(self.sel).playback_card))
     }
 
     /// How much of the pill is the GHOST right now, 0..1: the share of the pill's travel that sits on
@@ -2168,6 +2174,14 @@ impl TableView {
             // an inert row is the whole row at one weight; a gliding row is drawn where it still is
             let p = if row.inert { p.alpha(INERT_A) } else { p };
             let p = p.translate(0.0, self.glide_at(gi));
+            // Source cards keep light ink on the native frosted panel. Their neutral
+            // focus belongs to the card, independent of the filter controls' pill.
+            if row.playback_card {
+                let focused = self.list_focused && self.sel == gi;
+                let fill = theme::stream_card_fill(self.solid_cards, focused);
+                let bounds = Rect::new(frame.x + SIDE, sy + PILL_INSET, frame.w - 2.0 * SIDE, h - 2.0 * PILL_INSET);
+                p.rrect(bounds, 20.0, 20.0, fill);
+            }
             // a lifted row grows, rises, casts its shadow and wears its OWN pill (the shared one is
             // not drawn under it, `shared_pill`); everything below draws through this painter
             let lifted = self.lifted_now(gi, row);
@@ -3798,6 +3812,23 @@ mod tests {
 #[cfg(test)]
 mod multiline_source_tests {
     use super::*;
+
+    #[test]
+    fn playback_cards_have_neutral_focus_and_filters_retain_the_pill() {
+        let mut table = TableView::new();
+        let mut row = Row::new("4K");
+        row.playback_card = true;
+        table.solid_cards = true;
+        table.set_sections(vec![Section::new("").row(row).row(Row::new("MP4"))], 0, false);
+        assert!(table.blank_like().solid_cards);
+        assert!(!table.shared_pill());
+        table.move_sel(1);
+        assert!(table.shared_pill());
+        table.move_sel(-1);
+        assert!(!table.shared_pill());
+        assert_eq!(theme::stream_card_fill(true, true)[3], 1.0);
+        assert_eq!(theme::stream_card_fill(false, true)[3], 0.14);
+    }
 
     #[test]
     fn multiline_detail_grows_rows_and_caps_visible_lines() {
