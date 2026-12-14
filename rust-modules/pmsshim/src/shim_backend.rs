@@ -108,6 +108,10 @@ pub trait Backend: Send + Sync {
     fn all_catalogs(&self) -> Vec<CatalogInfo> {
         self.catalogs()
     }
+    /// TV must include catalogues that opt out of Home.
+    fn tv_candidates(&self) -> Vec<(CatalogInfo, String)> {
+        self.all_catalogs().into_iter().map(tv_fallback).collect()
+    }
     /// Catalogs that can be explicitly shown on Home without supplying an extra.
     fn home_candidates(&self) -> Vec<CatalogInfo> {
         self.all_catalogs()
@@ -404,6 +408,18 @@ pub fn home_view_rows_of(set: &plx_stremio::addons::AddonSet) -> Vec<(String, St
         .collect()
 }
 
+/// Profile switch snapshots have shelf headings, not full manifests.
+pub(crate) fn tv_fallback(mut catalog: CatalogInfo) -> (CatalogInfo, String) {
+    let source = if let Some((title, name)) = catalog.title.rsplit_once(" · ") {
+        let name = name.to_owned();
+        catalog.title = title.to_owned();
+        name
+    } else {
+        catalog.key.split('/').next().unwrap_or_default().to_owned()
+    };
+    (catalog, source)
+}
+
 fn info(set: &plx_stremio::addons::AddonSet, c: &plx_stremio::addons::CatalogRef) -> CatalogInfo {
     let addon = &set.addons[c.addon].manifest;
     let genres = c.decl.extra.iter().find(|e| e.name == "genre").map(|e| e.options.clone()).unwrap_or_default();
@@ -495,6 +511,16 @@ impl Backend for AddonBackend {
     fn all_catalogs(&self) -> Vec<CatalogInfo> {
         let set = self.snapshot();
         set.browse_catalogs().iter().map(|c| info(&set, c)).collect()
+    }
+    fn tv_candidates(&self) -> Vec<(CatalogInfo, String)> {
+        let set = self.snapshot();
+        set.browse_catalogs().iter().map(|c| {
+            let addon = &set.addons[c.addon];
+            let name = addon.display_name.as_ref().filter(|n| !n.trim().is_empty()).unwrap_or(&addon.manifest.name);
+            let mut row = info(&set, c);
+            row.title = c.name().to_owned();
+            (row, name.clone())
+        }).collect()
     }
     fn catalog_page(&self, key: &str, skip: u32, genre: Option<&str>) -> Fetch<MetaPreview> {
         let set = self.snapshot();

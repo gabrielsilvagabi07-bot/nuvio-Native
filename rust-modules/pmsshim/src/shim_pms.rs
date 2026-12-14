@@ -6463,15 +6463,15 @@ impl Shim {
         stored_ok
     }
 
-    /// The raw Home-eligible list (hold-aware, NO preference lens): what Live TV
-    /// reads its `tv` catalogues from, so hiding a catalogue on Home hides only its
-    /// Home shelf — never its channels.
-    pub(crate) fn catalog_list_raw(&self) -> Vec<CatalogInfo> {
+    /// Keep TV independent of Home visibility, even during profile switches.
+    pub(crate) fn catalog_list_raw(&self) -> Vec<(CatalogInfo, String)> {
         let hold = self.hold_snapshot();
         if hold.in_flight {
-            return hold.override_catalogs.as_ref().map(|s| s.home.clone()).unwrap_or_default();
+            return hold.override_catalogs.as_ref().map(|s| {
+                s.browse.iter().cloned().map(crate::shim_backend::tv_fallback).collect()
+            }).unwrap_or_default();
         }
-        self.backend.catalogs()
+        self.backend.tv_candidates()
     }
 
     /// A raw Home list with one profile's preferences applied: the one door

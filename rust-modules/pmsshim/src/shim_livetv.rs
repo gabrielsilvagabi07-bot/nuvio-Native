@@ -350,6 +350,12 @@ fn clean_name(raw: &str) -> String {
     if stripped.is_empty() { trimmed.to_owned() } else { stripped.to_owned() }
 }
 
+fn live_catalog_type(kind: &str) -> bool {
+    matches!(kind.trim().to_ascii_lowercase().as_str(),
+        "tv" | "channel" | "channels" | "sport" | "sports" | "live" | "livetv" |
+        "live_tv" | "live-tv" | "live tv" | "iptv")
+}
+
 /// The channels the installed addons offer, in catalog order, deduplicated by item id and
 /// numbered from [`FIRST_VCN`]. Catalogs are read through the shim's shared catalog cache
 /// (`Shim::catalog_range`), so Home's own fills warm this and a first read waits at most
@@ -370,12 +376,12 @@ fn entries(shim: &Arc<Shim>) -> Vec<Entry> {
     let catalogs: Vec<_> = shim
         .catalog_list_raw()
         .into_iter()
-        .filter(|c| matches!(c.type_.as_str(), "tv" | "channel" | "sport"))
+        .filter(|(c, _)| live_catalog_type(&c.type_))
         .take(MAX_SOURCE_CATALOGS)
         .collect();
     let mut seen = HashSet::new();
     let mut out: Vec<Entry> = Vec::new();
-    for catalog in catalogs {
+    for (catalog, source) in catalogs {
         if out.len() >= MAX_CHANNELS {
             break;
         }
@@ -400,7 +406,7 @@ fn entries(shim: &Arc<Shim>) -> Vec<Entry> {
                 type_: catalog.type_.clone(),
                 imported_url: None,
                 group: Some(catalog.title.clone()),
-                source_label: catalog.key.split('/').next().map(str::to_owned),
+                source_label: Some(source.clone()),
             });
         }
     }
@@ -2156,7 +2162,9 @@ mod tests {
             }
             refresh_live(&shim, "testsession");
             let seq = 100 + tick;
-            let hits_before = origin.segment_hits.load(AtomicOrdering::SeqCst);
+            // Other segments prefetch concurrently, so the global hit counter can
+            // advance during a cache hit. Inspect this sequence before reading it.
+            let prefetched = cached_plain(&shim, "testsession", seq);
             let req = request("GET", &format!("/livetv/seg/testsession/{seq}.ts"), &[]);
             let answer = segment(&shim, &req, "testsession", &format!("{seq}.ts"));
             assert_eq!(answer.status, 200, "tick {tick} seq {seq}");
@@ -2165,12 +2173,8 @@ mod tests {
             // 0..6 (behind the batch's wavefront) legitimately miss and fill the cache;
             // from tick 6 the consumer reaches prefetched ground and never goes back.
             if tick >= 6 {
-                assert_eq!(
-                    origin.segment_hits.load(AtomicOrdering::SeqCst),
-                    hits_before,
-                    "tick {tick}: the paced read at seq {seq} went to the origin instead \
-                     of the prefetched cache"
-                );
+                assert_eq!(prefetched.as_deref(), Some(&body),
+                    "tick {tick}: seq {seq} missing from the prefetched cache");
             }
             origin.published.fetch_add(1, AtomicOrdering::SeqCst);
             std::thread::sleep(Duration::from_millis(200));
@@ -2230,10 +2234,13 @@ mod tests {
 
     impl crate::shim_backend::Backend for LiveAddon {
         fn catalogs(&self) -> Vec<CatalogInfo> {
+            vec![] // showInHome: false
+        }
+        fn all_catalogs(&self) -> Vec<CatalogInfo> {
             vec![
                 CatalogInfo {
                     key: "a/tv/live".into(),
-                    title: "Live".into(),
+                    title: "Live · TV Brasil".into(),
                     type_: "tv".into(),
                     genres: vec![],
                 },
@@ -2418,6 +2425,37 @@ mod tests {
     }
 
     #[test]
+    fn live_manifest_hidden_from_home_still_supplies_the_tv_tab() {
+        use crate::shim_backend::{AddonBackend, Backend};
+        let mut set = plx_stremio::addons::AddonSet::defaults();
+        set.addons.truncate(1);
+        set.addons[0].manifest = serde_json::from_str(r#"{
+            "id":"org.example.live","version":"1.0.0","name":"TV Brasil",
+            "types":["tv"],"resources":["catalog","stream"],
+            "catalogs":[{"id":"open","type":"tv","name":"Canais Abertos","showInHome":false}]
+        }"#).unwrap();
+        set.addons[0].display_name = None;
+        let backend = AddonBackend::new(set.clone());
+        assert!(backend.catalogs().is_empty());
+        let rows = backend.tv_candidates();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.title, "Canais Abertos");
+        assert_eq!(rows[0].1, "TV Brasil");
+        set.addons[0].disabled = true;
+        assert!(AddonBackend::new(set).tv_candidates().is_empty());
+    }
+
+    #[test]
+    fn live_manifest_aliases_do_not_include_vod() {
+        for kind in ["TV", "Live TV", "LiveTV", "IPTV", "sports", "channel", "live"] {
+            assert!(live_catalog_type(kind));
+        }
+        for kind in ["movie", "series", "other", "tvshow"] {
+            assert!(!live_catalog_type(kind));
+        }
+    }
+
+    #[test]
     fn a_tv_addon_catalog_becomes_channels_with_a_current_airing() {
         let shim = shim();
         let path = "/tv.plex.providers.epg.nuvio:1/lineups/dvr/channels";
@@ -2429,6 +2467,8 @@ mod tests {
         assert_eq!(channels[2]["title"], "Sports One", "a sport-typed catalog is a channel source too");
         assert_eq!(channels[0]["vcn"], "1", "the lineup is numbered from one");
         assert_eq!(channels[0]["gridKey"], "nuvio-1");
+        assert_eq!(channels[0]["sourceLabel"], "TV Brasil");
+        assert_eq!(channels[0]["group"], "Live");
         assert_eq!(channels[0]["title"], "Channel One", "the badge is stripped");
         assert_eq!(channels[1]["vcn"], "2");
 
