@@ -1523,6 +1523,7 @@ pub enum ContentReq {
     /// page's facts line read. A request, not a write from the screen's step, as the track picks
     /// are. Starts nothing.
     SelectVersion { sid: plx_plex::plex::ServerId, rk: String, media: plx_plex::plex::MediaId },
+    LivePreview { sid: plx_plex::plex::ServerId, dvr: String, channel: String, title: String },
     /// Start a hero preview. Does not push the player route.
     PreviewStart {
         sid: plx_plex::plex::ServerId,

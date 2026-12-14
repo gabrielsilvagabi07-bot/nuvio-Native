@@ -266,7 +266,8 @@ pub fn place_exported(mt: &MainThread, eng: &mut Engine, hooks: &NativeHooks) {
     if (hooks.feed.sink)().window_mode() != plx_os::tv::sink::VP_EXPORTED { return; }
     let (w, h) = FEED_SHARED.video_raster();
     let src = if w > 0 && h > 0 { (w, h) } else { (1920, 1080) };
-    let rv = unsafe { (hooks.feed.sink)().place_window(mt, src.0, src.1, 0, 0, 1920, 1080) };
+    let (x, y, width, height) = feed_destination(plx_base::live_preview_active());
+    let rv = unsafe { (hooks.feed.sink)().place_window(mt, src.0, src.1, x, y, width, height) };
     eng.placed_src = src;
     FEED_SHARED.dg_place_rv.store(rv, Relaxed);
     FEED_SHARED.dg_placed_w.store(src.0, Relaxed);
@@ -819,6 +820,16 @@ pub fn tick_load(feed: &mut FeedResources, mt: &MainThread, now: u32,
         FEED_SHARED.load_completed.store(true, Relaxed);
         // when it completed, so the panel can say how long we have been waiting for a frame since
         FEED_SHARED.dg_load_at.store(now, Relaxed);
+        // Starfish volume is local to the loaded pipeline. Never start an audible
+        // channel on focus, including when firmware refuses the mute command.
+        if plx_base::live_preview_active() && !no_audio
+            && unsafe { (hooks.feed.sink)().set_volume(mt, 0) } == 0
+        {
+            if !FEED_SHARED.load_failed.swap(true, Release) {
+                log("live preview: sink refused mute");
+            }
+            return notice;
+        }
         log("SMP loadCompleted");
         eng.stage = Stage::Playing;
         // webOS 5+: place the exported window HERE, the instant Load reports success — which is
@@ -1574,7 +1585,8 @@ pub fn tick_presentation(feed: &mut FeedResources, mt: &MainThread,
             if rv != -1 {
                 // -1 = client-side isJsonError reject; else accepted
                 eng.video_info_sent = true;
-                unsafe { (hooks.feed.sink)().plane_start(mt, 0, 0, 1920, 1080) };
+                let (x, y, w, h) = feed_destination(plx_base::live_preview_active());
+                unsafe { (hooks.feed.sink)().plane_start(mt, x.into(), y.into(), w.into(), h.into()) };
                 eng.stage = Stage::Streaming;
                 eng.bound_at_frames = Some(FEED_SHARED.frames.load(Relaxed));
                 // A displayed count taken before this point was taken against an unconnected plane.
@@ -2023,4 +2035,16 @@ mod progressive_begin_tests {
         assert_eq!(rebuffer_rule(HoldRoute::SegmentedHls, true), Some(RebufferRule::SegmentedHls));
         assert_eq!(rebuffer_rule(HoldRoute::SegmentedHls, false), Some(RebufferRule::SegmentedHls), "HLS is as it was");
     }
+}
+
+fn feed_destination(live_preview: bool) -> (i32, i32, i32, i32) {
+    if live_preview { (1180, 336, 600, 338) } else { (0, 0, 1920, 1080) }
+}
+
+#[test]
+fn live_preview_uses_only_the_channel_panel() {
+    assert_eq!(feed_destination(false), (0, 0, 1920, 1080));
+    let (x, y, w, h) = feed_destination(true);
+    assert!(x > 960 && y > 0 && x + w <= 1920 && y + h <= 1080);
+    assert!((w * 9 - h * 16).abs() <= 8);
 }

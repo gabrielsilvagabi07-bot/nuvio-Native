@@ -12082,6 +12082,11 @@ pub fn request_live(
     channel: &str,
     title: &str,
 ) -> bool {
+    request_live_mode(ps, meta, caps, sid, dvr, channel, title, false)
+}
+
+pub fn request_live_mode(ps: &mut PlaybackSession, meta: &mut plx_data::stores::metadata::MetadataStore,
+    caps: std::sync::Arc<plx_os::devcaps::Caps>, sid: ServerId, dvr: &str, channel: &str, title: &str, preview: bool) -> bool {
     if !ps.backends().feed { return false; }
     request_play_inner(
         ps,
@@ -12089,13 +12094,13 @@ pub fn request_live(
         caps,
         PlaybackRequest {
             sid,
-            rk: String::new(),
+            rk: String::new(), // Live channels must bypass the VOD decision endpoint.
             part: String::new(),
             vcodec: String::new(),
             acodec: String::new(),
             title: title.to_owned(),
             ctx: String::new(),
-            preview: false,
+            preview,
             live: Some(LiveTune { dvr: dvr.to_owned(), channel: channel.to_owned() }),
             version: None,
             show_rk: String::new(),
@@ -12426,6 +12431,7 @@ fn request_play_with_queue(
     // would have produced a `playback.failed` with no `playback.requested` before it: a funnel that
     // under-counts exactly the failure it exists to measure. It is after the empty-request guard
     // above, so a press that resolves to nothing is not an attempt.
+    plx_base::set_live_preview(request.preview && request.live.is_some());
     let trace_generation = if request.preview {
         // No attempt, but a failure latch of its own, reset here as `requested` resets the film's.
         crate::player::report::preview_requested();

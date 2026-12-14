@@ -52,6 +52,7 @@ pub(crate) fn content_command_label(request: &ContentReq) -> &'static str {
         ContentReq::Push(_) => "content:Push", ContentReq::Present(_) => "content:Present",
         ContentReq::Back => "content:Back", ContentReq::Play { .. } => "content:Play",
         ContentReq::SelectVersion { .. } => "content:SelectVersion",
+        ContentReq::LivePreview { .. } => "content:LivePreview",
         ContentReq::PreviewStart { .. } => "content:PreviewStart", ContentReq::PreviewStop => "content:PreviewStop",
         // Fork Nuvio: the two-timer reveal.
         ContentReq::PreviewReveal => "content:PreviewReveal",
@@ -769,6 +770,20 @@ fn content_command(app: &mut ScreenCommandApp<'_, '_>, source: MachineId, reques
                     super::playback::Origin::Here,
                     if crate::dev::scenarios::detailplay_forces_headless_hud() { HUD_HEADLESS_MS } else { HUD_LINGER_MS },
                     Some(ret), &mut app.pages, &mut app.bridge);
+            }
+            ContentReq::LivePreview { sid, dvr, channel, title } => {
+                use plx_media::player::preview;
+                if !cfg!(feature="play-feed") || !matches!(preview::request_start(sid, &format!("tv/{dvr}/{channel}"), now), preview::Start::Accepted) {
+                    return AppCommandOutcome::Refused;
+                }
+                app.theme_music.stop_immediate();
+                if !plx_media::route::request_live_mode(&mut app.player.session, app.bridge.metadata_mut(),
+                    super::playback::start_caps(), sid, &dvr, &channel, &title, true) {
+                    preview::note_admission_refused();
+                    return AppCommandOutcome::Refused;
+                }
+                PREVIEW_HOST.with(|h| h.set(Some(instance)));
+                preview::note_reveal();
             }
             ContentReq::PreviewStart { sid, rk, part, vcodec, acodec, title } => {
                 app.theme_music.stop_immediate();

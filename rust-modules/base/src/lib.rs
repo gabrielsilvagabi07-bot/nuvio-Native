@@ -45,3 +45,8 @@ pub mod testnet; // the accepts for a loopback test server: the one that fixes t
 pub mod testscratch; // per-process scratch directories a test binary removes when it exits
 #[cfg(any(test, feature = "test-support"))]
 pub mod testrace; // N threads released by one barrier, joined with a deadline: the shared-state race test
+
+// Shared by the route owner and the TV video sink. Only the playback owner writes it.
+static LIVE_PREVIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn live_preview_active() -> bool { LIVE_PREVIEW.load(std::sync::atomic::Ordering::Acquire) }
+pub fn set_live_preview(active: bool) { LIVE_PREVIEW.store(active, std::sync::atomic::Ordering::Release); }

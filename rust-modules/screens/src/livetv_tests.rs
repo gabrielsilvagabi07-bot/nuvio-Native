@@ -1853,11 +1853,11 @@ fn the_canon_carries_the_filter() {
     assert_ne!(canon(&screen), on_now);
 }
 
-/// **The grid's geometry** (SPEC-6): six 250 x 375 posters to a row on the 280 pitch from y 244, and the next row under the focused row's
+/// **The grid's geometry** (SPEC-6): four 230 x 375 posters to a row on the 260 pitch from y 244, and the next row under the focused row's
 /// label band. The board draws that at y 735 (619 + the 92 label block + 24); the shipped grids' two-line band is
 /// `caption_policy::BAND_TWO_LINES` (112, the label block and its air), so the row stands at 731, as the Library's does: the one band, not a Browse copy of it.
 #[test]
-fn the_grid_is_six_posters_a_row_on_the_280_pitch_from_244_and_the_next_row_peeks_under_the_label_band() {
+fn the_grid_leaves_room_for_preview_and_the_next_row_peeks_under_the_label_band() {
     let _guards = browse_guards();
     let lineup: Vec<Channel> = (0..14).map(|n| airing(&n.to_string(), &format!("C{n}"), 5, 60)).collect();
     let (store, mut screen) = browse_over(lineup);
@@ -1869,18 +1869,21 @@ fn the_grid_is_six_posters_a_row_on_the_280_pitch_from_244_and_the_next_row_peek
     for frame in 1..=90 {
         step(&mut screen, view, None, &ScreenEvent::Tick(Tick { ms: frame * 16, dt_us: 16_667 }));
     }
-    let row: Vec<Rect> = elems[..7].iter().map(|e| at(&screen, None, *e)).collect();
-    for (i, rect) in row[..6].iter().enumerate() {
-        assert!(near(rect.x, 96.0 + 280.0 * i as f32) && near(rect.y, 244.0) && near(rect.w, 250.0) && near(rect.h, 375.0), "{i}: {rect:?}");
+    for (i, &elem) in elems.iter().enumerate() {
+        assert_eq!(screen.preview_index(Some(elem)), Some(browse_set(&screen).picks[i].channel));
     }
-    assert!(near(row[6].x, 96.0) && row[6].y > 244.0, "the seventh poster begins the next row: {:?}", row[6]);
+    let row: Vec<Rect> = elems[..5].iter().map(|e| at(&screen, None, *e)).collect();
+    for (i, rect) in row[..4].iter().enumerate() {
+        assert!(near(rect.x, 96.0 + 260.0 * i as f32) && near(rect.y, 244.0) && near(rect.w, 230.0) && near(rect.h, 375.0), "{i}: {rect:?}");
+    }
+    assert!(near(row[4].x, 96.0) && row[4].y > 244.0, "the fifth poster begins the next row: {:?}", row[4]);
     // with the first poster focused the next row stands 24 under the label band
     let first = elems[0];
     step(&mut screen, view, Some(first), &ScreenEvent::FocusMoved { from: None, to: FocusKey { entry: ENTRY, elem: first }, by: By::Dir });
     for frame in 1..=90 {
         step(&mut screen, view, Some(first), &ScreenEvent::Tick(Tick { ms: 2000 + frame * 16, dt_us: 16_667 }));
     }
-    let next = at(&screen, Some(first), elems[6]);
+    let next = at(&screen, Some(first), elems[4]);
     assert!(near(next.y, 619.0 + plx_ui::caption_policy::BAND_TWO_LINES), "the next row starts {} (619 + the shipped two-line band)", next.y);
 }
 
@@ -1895,8 +1898,8 @@ fn the_grid_moves_along_and_between_rows_and_up_from_the_first_row_reaches_the_h
     let go = |screen: &LiveTvScreen, from: u32, dir: Dir| move_from(screen, view, from, dir);
     assert_eq!(go(&screen, elems[0], Dir::Right), Some(elems[1]));
     assert_eq!(go(&screen, elems[1], Dir::Left), Some(elems[0]));
-    assert_eq!(go(&screen, elems[0], Dir::Down), Some(elems[6]), "a row down, the same column");
-    assert_eq!(go(&screen, elems[6], Dir::Up), Some(elems[0]));
+    assert_eq!(go(&screen, elems[0], Dir::Down), Some(elems[4]), "a row down, the same column");
+    assert_eq!(go(&screen, elems[4], Dir::Up), Some(elems[0]));
     assert_eq!(go(&screen, elems[0], Dir::Up), None, "the grid's own edge: the link decides");
     let mut links = Vec::new();
     Screen::<TestHost>::links(&screen, &mut links);
@@ -1915,7 +1918,7 @@ fn the_grid_moves_along_and_between_rows_and_up_from_the_first_row_reaches_the_h
         step(&mut screen, view, None, &ScreenEvent::Tick(Tick { ms: frame * 16, dt_us: 16_667 }));
     }
     let at_rest = header(&screen);
-    let second = elems[6];
+    let second = elems[4];
     step(&mut screen, view, Some(second), &ScreenEvent::FocusMoved { from: None, to: FocusKey { entry: ENTRY, elem: second }, by: By::Dir });
     for frame in 1..=90 {
         step(&mut screen, view, Some(second), &ScreenEvent::Tick(Tick { ms: 2000 + frame * 16, dt_us: 16_667 }));
@@ -1929,7 +1932,7 @@ fn the_grid_moves_along_and_between_rows_and_up_from_the_first_row_reaches_the_h
 /// Scroll Browse's grid to the second row: focus its first card and let the page settle.
 fn scrolled_to_second_row(screen: &mut LiveTvScreen, view: LiveTvView<'_>) -> Vec<u32> {
     let elems = browse_set(screen).elems.clone();
-    let second = elems[6];
+    let second = elems[4];
     step(screen, view, Some(second), &ScreenEvent::FocusMoved { from: None, to: FocusKey { entry: ENTRY, elem: second }, by: By::Dir });
     for frame in 1..=120 {
         step(screen, view, Some(second), &ScreenEvent::Tick(Tick { ms: frame * 16, dt_us: 16_667 }));
@@ -1938,7 +1941,7 @@ fn scrolled_to_second_row(screen: &mut LiveTvScreen, view: LiveTvView<'_>) -> Ve
     elems
 }
 
-/// A Browse lineup of fourteen channels on air: three rows of the six-wide grid.
+/// A Browse lineup of fourteen channels on air: four rows of the four-wide grid.
 fn browse_fourteen() -> (LiveTvStore, LiveTvScreen) {
     browse_over((0..14).map(|n| airing(&n.to_string(), &format!("C{n}"), 5, 60)).collect())
 }
@@ -2182,4 +2185,37 @@ fn channel_list_preserves_lineup_order_and_filters_by_category() {
     Screen::<TestHost>::links(&screen, &mut links);
     assert!(links.contains(&Link { from: HEAD_GROUP, dir: Dir::Down, to: LIST_GROUP }));
     assert_eq!(move_from(&screen, view, FIRST_CARD_ELEM, Dir::Down), Some(FIRST_CARD_ELEM + 4));
+}
+
+#[test]
+fn hold_toggles_a_channel_and_filters_without_playing() {
+    let (store, mut screen) = seeded();
+    let view = store.view();
+    choose(&mut screen, view, LIST_ELEM);
+    let hold = ScreenEvent::PressHold(PressId(9));
+    let (handled, _) = step_handled(&mut screen, view, Some(FIRST_CARD_ELEM + 2), &hold);
+    assert_eq!(handled, Handled::Yes);
+    assert!(screen.page.favorites.contains(&favorite_key(&view.channels[1])));
+    choose(&mut screen, view, CATEGORY_ELEM);
+    assert_eq!(screen.page.list, [1]);
+    step(&mut screen, view, Some(FIRST_CARD_ELEM + 2), &hold);
+    assert!(screen.page.favorites.is_empty());
+    assert_eq!(screen.page.list, [0, 1, 2]);
+}
+
+#[test]
+fn favorites_survive_reopen_and_removal() {
+    let root = plx_base::testscratch::process_dir("live-stars");
+    let reopen = |change| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (reply, result) = std::sync::mpsc::channel();
+        tx.send((change, reply)).unwrap();
+        drop(tx);
+        save_favorites(root.clone(), rx);
+        result.recv().unwrap()
+    };
+    assert!(reopen(Some("tv1".into())).contains("tv1"));
+    assert!(reopen(None).contains("tv1"));
+    assert!(reopen(Some("tv1".into())).is_empty());
+    assert!(reopen(None).is_empty());
 }

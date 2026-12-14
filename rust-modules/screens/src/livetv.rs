@@ -132,20 +132,24 @@ fn filter_label(filter: Filter) -> &'static str {
     }
 }
 
-/// **Browse's grid**: six columns of the programme poster (250 x 375 with the programme's art fit) on the Library's 280 pitch, from
+/// **Browse's grid**: four programme posters with space for the live preview, from
 /// the grid's top (244, 40 under the row). Its rows REST as the Library's and the Watchlist's do: the focused row stands where the
 /// first does and the next peeks under it (`GridSpec::resting`).
 fn browse_spec() -> GridSpec {
-    GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(plx_ui::cards::GRID_COLS, BROWSE_STYLE, MARGIN_X)
+    GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(4, BROWSE_STYLE, MARGIN_X)
 }
 // Fork Nuvio: one-column channel list, with the stack's virtualized grid and focus engine.
-fn list_spec() -> GridSpec {
-    let style = RowStyle { w: 620.0, h: 90.0, ..RowStyle::CHANNEL };
+fn list_spec(scope: Scope) -> GridSpec {
+    if matches!(scope, Scope::Browse(_)) {
+        let tile = RowStyle { w: 230., h: 146., gap: BROWSE_GAP, ..RowStyle::CHANNEL };
+        return GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(4, tile, MARGIN_X);
+    }
+    let style = RowStyle { w: 980.0, h: 90.0, ..RowStyle::CHANNEL };
     GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(1, style, MARGIN_X)
 }
 
-/// The grid's card: On now's poster (`RowStyle::PROGRAMME`) at the Library's 280 pitch.
-const BROWSE_STYLE: RowStyle = RowStyle { gap: BROWSE_GAP, ..RowStyle::PROGRAMME };
+/// The grid's card: On now's poster (`RowStyle::PROGRAMME`) on a 260 pitch.
+const BROWSE_STYLE: RowStyle = RowStyle { w: 230.0, gap: BROWSE_GAP, ..RowStyle::PROGRAMME };
 /// The air between two posters: 280 less the poster.
 const BROWSE_GAP: f32 = 30.0;
 const STATUS_FRAME: Rect = Rect { x: MARGIN_X, y: plx_ui::page_header::GRID_TOP, w: SCR_W - 2.0 * MARGIN_X, h: SCR_H - plx_ui::page_header::GRID_TOP - MARGIN_Y };
@@ -555,7 +559,59 @@ fn field_edit(event: &InputKind<u32>) -> Option<TextEdit> {
     }
 }
 
+type Favorites = std::collections::BTreeSet<String>;
+const FAVORITES_GROUP: &str = "\0favorites";
+
+fn favorite_key(c: &Channel) -> String {
+    // Add-on virtual numbers change when a catalog is reordered.
+    if c.channel.starts_with("nuvio-") {
+        format!("{:?}", (&c.source_label, &c.name))
+    } else {
+        format!("{:?}", (c.sid.raw(), &c.dvr, &c.channel))
+    }
+}
+
+fn favorite_label() -> &'static str {
+    if plx_os::i18n::current().language() == plx_os::i18n::Language::Pt { "★ Favoritos" } else { "★ Favorites" }
+}
+
+// One ordered queue across screen lifetimes. A re-open observes all preceding toggles.
+type FavoriteRequest = (Option<String>, std::sync::mpsc::Sender<Favorites>);
+fn save_favorites(root: std::path::PathBuf, rx: std::sync::mpsc::Receiver<FavoriteRequest>) {
+    let path = root.join("live-stars.json");
+    let tmp = root.join("live-stars.tmp");
+    let mut stars: Favorites = std::fs::read(&path).ok()
+        .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+    for (change, reply) in rx {
+        if let Some(key) = change {
+            if !stars.remove(&key) { stars.insert(key); }
+            if let Ok(data) = serde_json::to_vec(&stars) {
+                if std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+                    eprintln!("Live TV favorites could not be saved");
+                }
+            }
+        }
+        let _ = reply.send(stars.clone());
+    }
+}
+
+fn favorite_request(change: Option<String>, reply: &std::sync::mpsc::Sender<Favorites>) {
+    if cfg!(test) { return; }
+    static WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<FavoriteRequest>> = std::sync::OnceLock::new();
+    let sender = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<FavoriteRequest>();
+        let _ = std::thread::Builder::new().name("live-stars".into()).spawn(move || {
+            save_favorites(plx_base::paths::nuvio_data_dir(), rx);
+        });
+        tx
+    });
+    let _ = sender.send((change, reply.clone()));
+}
+
 struct Page {
+    favorites: Favorites,
+    star_tx: std::sync::mpsc::Sender<Favorites>,
+    star_rx: std::sync::mpsc::Receiver<Favorites>,
     entry: EntryId,
     /// Which page shows ([`Scope`]).
     scope: Scope,
@@ -642,17 +698,25 @@ impl Page {
         // a rebuilt board keeps the page the reader was on
         let query = self.search_edit.as_ref().map_or(self.search.as_str(), |draft| draft.text());
         let query = query.trim().to_lowercase();
-        let list = self.scope == Scope::List;
+        // Add-ons may supply a complete lineup without any EPG metadata.
+        let bare_cards = browse == Some(Filter::OnNow) && self.airings.is_empty();
+        let list = self.scope == Scope::List || bare_cards;
         self.categories = view.channels.iter().filter_map(|channel| channel.group.as_deref())
             .filter(|group| !group.is_empty()).collect::<std::collections::BTreeSet<_>>()
             .into_iter().map(str::to_owned).collect();
+        if !self.favorites.is_empty() {
+            self.categories.insert(0, FAVORITES_GROUP.into());
+        }
         if self.category.as_ref().is_some_and(|category| !self.categories.contains(category)) {
             self.category = None;
         }
         let filtering = (list || self.scope == Scope::WhatsOn) && (!query.is_empty() || self.category.is_some());
         let matches = |index: &usize| {
             let channel = &view.channels[*index];
-            self.category.as_deref().is_none_or(|category| channel.group.as_deref() == Some(category))
+            self.category.as_deref().is_none_or(|category| match category {
+                FAVORITES_GROUP => self.favorites.contains(&favorite_key(channel)),
+                _ => channel.group.as_deref() == Some(category),
+            })
                 && (query.is_empty() || channel.name.to_lowercase().contains(&query)
                     || channel.vcn.contains(&query)
                     || channel.group.as_deref().is_some_and(|group| group.to_lowercase().contains(&query))
@@ -676,7 +740,7 @@ impl Page {
                 _ => Mode::Loading,
             },
             // Browse without a clock is still loading: what is on now cannot be told
-            LiveTvStatus::Ready if browse.is_some() => match (browse, instant, day) {
+            LiveTvStatus::Ready if browse.is_some() && !bare_cards => match (browse, instant, day) {
                 (Some(filter), Some(now), Some(day_end)) => Mode::browse(Browse::build(view.channels, filter, now, day_end, &mut self.idents)),
                 _ => Mode::Loading,
             },
@@ -761,7 +825,7 @@ impl Page {
     fn first_row_pitch(&self) -> f32 {
         match self.mode.head() {
             Some(Sec::Browse) => browse_spec().pitch(),
-            Some(Sec::List) => list_spec().pitch(),
+            Some(Sec::List) => list_spec(self.scope).pitch(),
             head => head.and_then(Sec::style).map_or(0.0, RowStyle::pitch_fixed),
         }
     }
@@ -849,7 +913,7 @@ impl Page {
                 let slot = right.len();
                 right.push(HeaderItem {
                     label: msg::browse_livetv_category().into(),
-                    value: Some(category.map_or_else(|| msg::browse_livetv_all_categories().into(), str::to_owned)),
+                    value: Some(category.map_or_else(|| msg::browse_livetv_all_categories().into(), |c| if c == FAVORITES_GROUP { favorite_label().into() } else { c.to_owned() })),
                     a11y: Some("category"),
                     focusable: true,
                     ..Default::default()
@@ -939,7 +1003,7 @@ enum Row {
     Now,
 }
 
-struct Cards<'a> { view: LiveTvView<'a>, order: &'a [usize], row: Row, wall: Option<Wall> }
+struct Cards<'a> { favorites: &'a Favorites, view: LiveTvView<'a>, order: &'a [usize], row: Row, wall: Option<Wall> }
 impl Cards<'_> {
     /// The lineup index of card `i`, in the shelf's own order.
     fn index(&self, i: usize) -> Option<usize> {
@@ -996,14 +1060,19 @@ impl<H: LiveTvLike> CardSource<H> for Cards<'_> {
     }
     fn label(&self, i: usize) -> TileLabel {
         let Some((_, channel)) = self.channel(i) else { return TileLabel::default() };
-        match self.row {
+        let mut label = match self.row {
             // "On now: <programme>" over when it started and how long is left; a channel with no
             // programme (every Channels plate) is its name alone.
             Row::Plates => captions::recent_channel_label(channel, self.wall),
             // The programme over its channel, number first ("Ch 2009 · Station · 42m left").
             Row::Now => airing_caption(channel.airings.now_title().to_owned(), channel,
                 self.wall.and_then(|w| fmt::left(channel.airings.begins_at(), channel.airings.ends_at(), w))),
+        };
+        if self.favorites.contains(&favorite_key(channel)) {
+            let title = label.title.as_ref().and_then(|t| t.to_str().ok()).unwrap_or(&channel.name);
+            label.title = std::ffi::CString::new(format!("★ {title}")).ok();
         }
+        label
     }
 
     fn subject(&self, i: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -1149,7 +1218,7 @@ impl<H: LiveTvLike> StackPage<H> for Page {
         let browse = SectionSpec::new(Sec::Browse, Kind::Grid { spec: browse_spec() }, Sec::Browse.group()).named("browse");
         out.push(if self.mode.head() == Some(Sec::Browse) { browse.seated(plx_ui::page_regions::CONTENT_HEAD_SEAT) } else { browse });
         if self.mode == Mode::List {
-            out.push(SectionSpec::new(Sec::List, Kind::Grid { spec: list_spec() }, LIST_GROUP)
+            out.push(SectionSpec::new(Sec::List, Kind::Grid { spec: list_spec(self.scope) }, LIST_GROUP)
                 .named("list").seated(plx_ui::page_regions::CONTENT_HEAD_SEAT));
         }
         // Each row is its own section, with its own style: a shelf keeps its style from the body it was made
@@ -1184,7 +1253,7 @@ impl<H: LiveTvLike> StackPage<H> for Page {
             };
         }
         let (order, row) = match k { Sec::Recent => (&self.recent, Row::Plates), Sec::Now => (&self.airings, Row::Now), Sec::Channels => (&self.rest, Row::Plates), Sec::List => (&self.list, Row::Plates), _ => return None };
-        self.mode.has(k).then(|| Source::Shelf(Cards { view: H::livetv(cx), order, row, wall: H::wall(cx) }))
+        self.mode.has(k).then(|| Source::Shelf(Cards { favorites: &self.favorites, view: H::livetv(cx), order, row, wall: H::wall(cx) }))
     }
     fn card_has_menu(&self, _cx: &Cx<'_, H>, _k: Sec, _elem: &u32) -> bool { false }
     fn caption_policy(&self, _cx: &Cx<'_, H>, k: Sec) -> Option<plx_ui::caption_policy::CaptionPolicy> {
@@ -1332,6 +1401,9 @@ impl<H: LiveTvLike> StackPage<H> for Page {
 }
 
 pub struct LiveTvScreen {
+    preview_target: Option<(plx_plex::plex::ServerId, String, String)>,
+    preview_delay: f32,
+    preview_sent: bool,
     page: Page,
     stack: Stack<Sec>,
     /// The page's own ground: the page's backdrop and the colour the tucked chrome's top fade lays over it.
@@ -1368,8 +1440,11 @@ impl LiveTvScreen {
     pub const SHAPE: &'static str = "LiveTvScreen{entry:u32,status:u32,scope:u32,filter:u32,channels:[{sid:u32,rk:str}],airings:[u32],recent:[u32],guide:Option<(page:u32,window:u64,ahead:bool)>,stack:Stack{scroll:{pos:f32,vel:f32},target:f32,sections:[Shelf{row,pop},Shelf{row,pop},Shelf{row,pop},Grid{bands,pop}]},handoff:Handoff{tucked:bool,chrome:f32,capsule:f32},left:Option<(u32,str,str)>}";
 
     pub fn new(entry: EntryId) -> Self {
+        let (star_tx, star_rx) = std::sync::mpsc::channel();
+        favorite_request(None, &star_tx);
         Self {
             page: Page {
+                favorites: Favorites::new(), star_tx, star_rx,
                 entry,
                 scope: Scope::WhatsOn,
                 playlist: PlaylistImport::Idle,
@@ -1400,6 +1475,7 @@ impl LiveTvScreen {
             seat: None,
             own_enters: 0,
             stale_enters: 0,
+            preview_target: None, preview_delay: 0., preview_sent: false,
             left: None,
             reached: 0,
         }
@@ -1643,7 +1719,33 @@ impl LiveTvScreen {
         }
     }
 
+    fn preview_matches(&self, ch: &Channel) -> bool {
+        self.preview_target.as_ref().is_some_and(|(sid,dvr,id)| *sid == ch.sid && *dvr == ch.dvr && *id == ch.channel)
+    }
+
+    fn live_preview_visible(&self, ch: &Channel) -> bool {
+        self.preview_sent && self.preview_matches(ch) && plx_base::live_preview_active() && plx_media::player::preview::view().picture
+    }
+
     fn tick<H: LiveTvLike>(&mut self, t: Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let focus = cx.focus.current.filter(|key| key.entry == self.page.entry).map(|key| key.elem);
+        let view = H::livetv(cx);
+        let target = focus.filter(|elem| *elem >= FIRST_CARD_ELEM).and_then(|elem| self.preview_index(Some(elem))).and_then(|i| view.channels.get(i));
+        if !target.map_or(self.preview_target.is_none(), |ch| self.preview_matches(ch)) {
+            if self.preview_sent { fx.push(Fx::App(AppFx::Content(ContentReq::PreviewStop))); }
+            self.preview_sent = false;
+            self.preview_delay = 0.65;
+            self.preview_target = target.map(|ch| (ch.sid,ch.dvr.clone(),ch.channel.clone()));
+        }
+        if let Some(ch) = target.filter(|_| !self.preview_sent) {
+            self.preview_delay -= t.dt();
+            if self.preview_delay <= 0. && !plx_media::player::preview::occupies() {
+                self.preview_sent = true;
+                fx.push(Fx::App(AppFx::Content(ContentReq::LivePreview {
+                    sid: ch.sid, dvr: ch.dvr.clone(), channel: ch.channel.clone(), title: ch.name.clone(),
+                })));
+            }
+        }
         self.page.header_row(cx.measure).step(self.page.entry, cx.focus.current, &mut self.page.header_capsules, &mut self.page.header_pop, t.dt());
         self.page.header_swap.get_mut().step(t.dt());
         self.page.handoff.step(t.dt(), self.stack.scroll(), self.stack.target(), self.page.first_row_pitch(), false);
@@ -1792,7 +1894,77 @@ impl LiveTvScreen {
         self.page.header_row(f.measure).draw_opener_with(p, self.stack.scroll(), self.page.header_pop.scale_with(0, f.press), FILTER_ELEM, &self.page.header_swap.borrow());
     }
 
-    /// The page's top edge once the chrome has tucked away (the Watchlist's).
+    fn preview_index(&self, focus: Option<u32>) -> Option<usize> {
+        if let Some(set) = self.page.mode.browse_set() {
+            set.picks.get(focus.and_then(|e| set.index.get(&e).copied()).unwrap_or(0)).map(|pick| pick.channel)
+        } else if self.page.mode == Mode::List {
+            focus.and_then(|e| e.checked_sub(FIRST_CARD_ELEM)).map(|e| e as usize / 2).or_else(|| self.page.list.first().copied())
+        } else { None }
+    }
+
+    /// The panel reserves the right side of the two virtualized grids. The
+    /// horizontal shelves and guide retain the full safe area.
+    fn draw_tv_panel<H: LiveTvLike>(&self, f: &mut DrawFrame<'_, '_, H>) {
+        use plx_ui::{label::HAlign, text_view::TextView, widgets};
+        let focus = f.focus.current.filter(|key| key.entry == self.page.entry).map(|key| key.elem);
+        let idx = self.preview_index(focus);
+        let Some(ch) = idx.and_then(|i| H::livetv(f.cx).channels.get(i)) else { return };
+        let p = f.painter.alpha(f.page_alpha);
+        let pt = plx_os::i18n::current().language().tag().starts_with("pt");
+        let panel = Rect::new(1152.0, 244.0, 656.0, 748.0);
+        widgets::panel_ground(p, panel, 28.0, None, widgets::Ground::Menu);
+        let line = |text: &str, y, size, ink| {
+            TextView::new(text, size, ink).with_measure(f.measure).max_lines(1)
+                .draw(p, Rect::new(1180.0, y, 600.0, 0.0));
+        };
+        let pill = |text: &str, rect: Rect, fill, ink| {
+            p.rrect(rect, rect.h * 0.5, rect.h * 0.5, fill);
+            TextView::new(text, 22, ink).bold().with_measure(f.measure).h(HAlign::Center).max_lines(1)
+                .draw(p, Rect::new(rect.x, rect.y + (rect.h - f.measure.cap_h(22)) * 0.5, rect.w, 0.0));
+        };
+        pill(if pt { "AO VIVO" } else { "LIVE" }, Rect::new(1180.0, 271.0, 120.0, 40.0), theme::DANGER, theme::ACCENT_INK);
+        TextView::new(if pt { "Pré-visualização" } else { "Preview" }, 25, theme::TEXT_PRIMARY)
+            .bold().with_measure(f.measure).draw(p, Rect::new(1320.0, 282.0, 450.0, 0.0));
+        let viewport = Rect::new(1180.0, 336.0, 600.0, 337.5);
+        if self.live_preview_visible(ch) {
+            p.clip(viewport);
+            plx_gfx::gfx::frame_clear_through();
+            p.clip_clear();
+        } else {
+            let face = channel_tile::Face { sid: ch.sid.raw(), logo: &ch.thumb, number: "", name: &ch.name };
+            let art = Art::Channel { sid: face.sid, logo: face.logo, number: "", name: face.name };
+            channel_tile::draw(p, viewport, viewport, 20.0, 0.0, &face, widgets::resolve_card_art(p, viewport, &art));
+        }
+        let favorite = self.page.favorites.contains(&favorite_key(ch));
+        TextView::new(&ch.name, 30, theme::TEXT_PRIMARY).bold().with_measure(f.measure).max_lines(1)
+            .draw(p, Rect::new(1180.0, 699.0, 544.0, 0.0));
+        TextView::new(if favorite { "★" } else { "☆" }, 32, if favorite { theme::ACCENT } else { theme::TEXT_SECONDARY })
+            .with_measure(f.measure).draw(p, Rect::new(1734.0, 699.0, 46.0, 0.0));
+        let source = ch.source_label.as_deref().or(ch.group.as_deref()).unwrap_or("");
+        line(&format!("{}   {}", ch.vcn, source), 740.0, 22, theme::TEXT_SECONDARY);
+        let clock = |at| H::wall(f.cx).and_then(|w| fmt::clock_face(at, i64::from(w.utc_offset_s))).unwrap_or_default();
+        let playable = focus.is_some_and(|e| {
+            if let Some(set) = self.page.mode.browse_set() {
+                set.index.get(&e).and_then(|&i| set.picks.get(i)).is_some_and(|pick| {
+                    H::instant(f.cx).is_some_and(|now| matches!(browse::stand(pick.begins_at, pick.ends_at, now), browse::Stand::OnAir { .. }))
+                })
+            } else { (FIRST_CARD_ELEM..GUIDE_FIRST_ELEM).contains(&e) }
+        });
+        if let Some(i) = ch.airings.on_air_at() {
+            let now = &ch.airings.all()[i];
+            line(&format!("{}   {}", clock(now.begins_at), now.title), 788.0, 24, theme::TEXT_PRIMARY);
+            if let Some(next) = ch.airings.all().get(i + 1) {
+                line(&format!("{}   {}   {}", if pt { "A seguir" } else { "Next" }, clock(next.begins_at), next.title), 824.0, 22, theme::TEXT_SECONDARY);
+            }
+        } else {
+            line(if pt { "Programação não informada" } else { "Schedule unavailable" }, 788.0, 24, theme::TEXT_SECONDARY);
+        }
+        if playable {
+            line(if pt { "Segure OK para alterar os favoritos" } else { "Hold OK to toggle favorites" }, 876.0, 21, theme::TEXT_SECONDARY);
+            pill(if pt { "OK   Assistir em Tela Cheia" } else { "OK   Watch full screen" }, Rect::new(1180.0, 916.0, 600.0, 52.0), theme::ACCENT, theme::ACCENT_INK);
+        }
+    }
+
     fn draw_chrome<H: LiveTvLike>(&self, f: &mut DrawFrame<'_, '_, H>) {
         let tuck = self.page.handoff.tuck();
         if tuck <= 0.0 {
@@ -1868,7 +2040,7 @@ impl<H: LiveTvLike> Machine<H> for LiveTvScreen {
             self.reseat(held, cx, fx);
         }
         match ev {
-            ScreenEvent::WillLeave(_) | ScreenEvent::Unmount => self.release(fx),
+            ScreenEvent::WillLeave(_) | ScreenEvent::Unmount => { self.preview_sent = false; self.preview_target = None; self.release(fx); },
             _ => self.reach(fx),
         }
         let card = match self.stack.on(&self.page, ev, cx, fx) {
@@ -1885,6 +2057,12 @@ impl<H: LiveTvLike> Machine<H> for LiveTvScreen {
         }
         match ev {
             ScreenEvent::Tick(t) => {
+                if let Some(stars) = self.page.star_rx.try_iter().last() {
+                    self.page.favorites = stars;
+                    self.page.synced = None;
+                    self.resync(cx);
+                    fx.invalidate(Provenance::Input);
+                }
                 self.poll_playlist(fx);
                 self.tick(*t, cx, fx);
                 self.follow_seat(fx);
@@ -1978,6 +2156,28 @@ impl<H: LiveTvLike> Machine<H> for LiveTvScreen {
                     Handled::Yes
                 } else if self.commit(*elem, cx, fx) { Handled::Yes } else { self.activate(*elem, fx) }
             },
+            ScreenEvent::PressHold(_) => {
+                let Some(key) = cx.focus.current.filter(|key| key.entry == self.page.entry) else { return Handled::No };
+                let elem = key.elem;
+                let index = if let Some(board) = self.page.board() {
+                    board.grid.locate(elem).map(|cell| cell.row)
+                } else if let Some(set) = self.page.mode.browse_set() {
+                    set.index.get(&elem).and_then(|i| set.picks.get(*i)).map(|pick| pick.channel)
+                } else {
+                    elem.checked_sub(FIRST_CARD_ELEM).map(|offset| offset as usize / 2)
+                };
+                let view = H::livetv(cx);
+                let Some(channel) = index.and_then(|i| view.channels.get(i)) else { return Handled::No };
+                let id = favorite_key(channel);
+                favorite_request(Some(id.clone()), &self.page.star_tx);
+                if !self.page.favorites.remove(&id) { self.page.favorites.insert(id); }
+                let filtered = self.page.category.as_deref() == Some(FAVORITES_GROUP);
+                self.page.synced = None;
+                self.resync(cx);
+                if filtered { self.seat_first(fx); }
+                fx.invalidate(Provenance::Input);
+                Handled::Yes
+            }
             ScreenEvent::PressCommit(_) => {
                 if let Some(CardEvent::Activate(elem)) = card {
                     if let Some(out) = self.press(elem, cx) {
@@ -2035,6 +2235,7 @@ impl<H: LiveTvLike> Screen<H> for LiveTvScreen {
         let p = f.painter.alpha(f.page_alpha);
         self.ground.draw(p, Rect::FULL);
         self.stack.view(&self.page).paint(f);
+        self.draw_tv_panel(f);
         self.draw_chrome(f);
     }
     fn held_step_ms(&self) -> Option<u32> {

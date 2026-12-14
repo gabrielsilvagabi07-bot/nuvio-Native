@@ -384,10 +384,11 @@ static int acb_start_impl(long x, long y, long w, long h, int strict, long *disp
     if (displayTask) *displayTask = 0;
     if (playingTask) *playingTask = 0;
     if (!g_acb) return 0;
-    int display = acb.setDisplayWindow(g_acb, x, y, w, h, 1, &g_taskId);
-    if (elogf) { fprintf(elogf, "acb display fullscreen=1 rv=%d task=%ld\n", display, g_taskId); fflush(elogf); }
+    int fullscreen = (x == 0 && y == 0);
+    int display = acb.setDisplayWindow(g_acb, x, y, w, h, fullscreen, &g_taskId);
+    if (elogf) { fprintf(elogf, "acb display fullscreen=%d rv=%d task=%ld\n", fullscreen, display, g_taskId); fflush(elogf); }
     if (display == 1 && displayTask) *displayTask = g_taskId;
-    if (strict && display != 1) return 0;
+    if ((strict || !fullscreen) && display != 1) return 0;
     int playing = acb.setState(g_acb, APPSTATE_FOREGROUND, PLAYSTATE_PLAYING, &g_taskId);
     if (elogf) { fprintf(elogf, "acb playing rv=%d task=%ld\n", playing, g_taskId); fflush(elogf); }
     if (playing == 1 && playingTask) *playingTask = g_taskId;
