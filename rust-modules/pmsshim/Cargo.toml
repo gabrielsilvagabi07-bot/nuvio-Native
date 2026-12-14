@@ -18,6 +18,8 @@ path = "src/bin/serve.rs"
 # the shim's speculative fetch/probe workers yield to the frame thread through
 # plx_base::task::yield_to_frame_thread — the same shared mechanism the poster workers use.
 plx_base = { path = "../base" }
+# Fork Nuvio: reuse the pure IPTV and XMLTV parsers at the shim ingestion boundary.
+plx_data = { path = "../data" }
 plx_net = { path = "../net" }
 # the app's bounded artwork cache (`plx_os::imgcache`) stores a cropped title logo
 # once instead of re-decoding the same PNG on every photo request. This repo's platform seam is
@@ -31,6 +33,7 @@ plx_playback_contract = { path = "../playback-contract" }
 # redb file, never in a second on-disk format.
 plx_nuvio_store = { path = "../nuvio-store" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 serde_json = { version = "1", default-features = false, features = ["alloc", "std"] }
 # gunzip of addon subtitle downloads (already in the tree through `image`'s png decoder).
 flate2 = "1"
@@ -52,6 +55,7 @@ cbc = { version = "0.1", features = ["alloc"] }
 workspace = true
 
 [dev-dependencies]
+plx_base = { path = "../base", features = ["test-support"] }
 # pin the generator/parser contract — the MPD `dash_manifest` emits must be the one
 # `plx_nuvio_dash::parse_manifest` accepts, with the same two tracks and ranges. Production never
 # parses here (the Feed demuxer does); this dependency exists only for that regression test.

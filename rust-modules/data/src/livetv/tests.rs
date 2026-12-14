@@ -28,7 +28,7 @@ fn take(stores: &mut Stores) -> (Job<LiveTvReq>, LiveTvPort) {
 }
 fn guide(numbers: &[&str], end: i64) -> Guide {
     Guide { dvr: "7".into(), provider: "tv.plex.providers.epg.xmltv:7".into(), refresh_at: end, retry_cd: 0, strikes: 0, until: 0, far_at: 0, channels: numbers.iter()
-        .map(|number| LiveChannel { dvr: "7".into(), channel: format!("C{number}"), vcn: number.to_string(),
+        .map(|number| LiveChannel { group: None, source_label: None, dvr: "7".into(), channel: format!("C{number}"), vcn: number.to_string(),
             name: "Channel".into(), thumb: "/logo".into(),
             airings: Airings::of(vec![LiveAiring { thumb: "/show".into(), ..LiveAiring::new("Show", 0, end) }], 0) }).collect() }
 }
@@ -686,6 +686,7 @@ fn a_failed_first_grid_read_under_a_reach_leaves_the_far_read_due() {
 #[test]
 fn single_server_identifies_a_sole_provider_and_returns_none_for_empty_unset_or_multi_server() {
     let ch = |sid: ServerId, id: &str| Channel {
+        group: None, source_label: None,
         sid,
         dvr: "1".into(),
         channel: id.into(),

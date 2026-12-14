@@ -10,7 +10,7 @@ fn sid(n: u16) -> ServerId { ServerId::from_raw(n) }
 
 fn channel(server: u16, number: &str) -> Channel {
     Channel { sid: sid(server), dvr: "7".into(), channel: format!("C{number}"), vcn: number.into(),
-        name: format!("Channel {number}"), thumb: String::new(), airings: Airings::default() }
+        name: format!("Channel {number}"), thumb: String::new(), group: None, source_label: None, airings: Airings::default() }
 }
 fn key(server: u16, number: &str) -> RecentKey {
     RecentKey { sid: sid(server), dvr: "7".into(), channel: format!("C{number}") }

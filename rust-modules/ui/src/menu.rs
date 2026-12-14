@@ -398,6 +398,7 @@ pub struct MenuCore {
     mount: Mount,
     class: Class,
     motion: PanelMotion,
+    solid_surface: bool,
 }
 
 /// `size` over `pill`, clear of `clear_y` when there is one.
@@ -453,7 +454,7 @@ impl MenuCore {
                 Mount::Video { anchor, placement, shade, tallest: need_h, side: std::cell::Cell::new(popover::Side::Above) }
             }
         };
-        Self { mount, class, motion }
+        Self { mount, class, motion, solid_surface: false }
     }
 
     /// **What the menu stands on: the ONE derivation**, by an exhaustive `match` on the mount (a fifth host
@@ -591,7 +592,11 @@ impl MenuCore {
             Mount::Grows { glass, .. } => {
                 let m = glass.content_painter_on(f.painter.alpha(f.nav_page_alpha), 0.0);
                 if let Some(ground) = ground {
-                    glass.panel(m, shown, RADIUS, f.underlay, ground);
+                    if self.solid_surface {
+                        glass.solid_panel(m, shown, RADIUS, theme::MENU_SOLID_FILL);
+                    } else {
+                        glass.panel(m, shown, RADIUS, f.underlay, ground);
+                    }
                 }
                 glass.morph_rows(m, shown, RADIUS, |m| self.motion.draw_rows(m, natural, table, f.measure));
             }
@@ -608,7 +613,11 @@ impl MenuCore {
                 };
                 match ground {
                     Some(ground) => {
-                        panel_ground(p, shown, RADIUS, f.underlay, ground);
+                        if self.solid_surface {
+                            p.rrect(shown, RADIUS, RADIUS, theme::MENU_SOLID_FILL);
+                        } else {
+                            panel_ground(p, shown, RADIUS, f.underlay, ground);
+                        }
                         self.motion.draw_rows(p, natural, table, f.measure);
                     }
                     None => self.motion.draw(p, natural, RADIUS, table, f.measure),
@@ -723,6 +732,11 @@ impl<P: Copy, Id: PartialEq + Clone, A: Clone> Menu<P, Id, A> {
             glass.frost_face(crate::popover_glass::CLEAR_FROST_FACE);
         }
         self
+    }
+
+    /// Select the opaque menu material without resetting the mounted panel or its focus.
+    pub fn set_solid_surface(&mut self, solid: bool) {
+        self.core.solid_surface = solid;
     }
 
     // ---- what is derived ------------------------------------------------------------------------

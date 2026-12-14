@@ -42,6 +42,7 @@ const COOL_150: [f32; 4] = rgb8(0xdb, 0xe0, 0xeb);
 const COOL_200: [f32; 4] = rgb8(0xcd, 0xd3, 0xdd);
 const COOL_300: [f32; 4] = rgb8(0xb8, 0xbf, 0xcc);
 const COOL_400: [f32; 4] = rgb8(0x94, 0x99, 0xa3);
+const BLUE_200: [f32; 4] = rgb8(0xb7, 0xcd, 0xed);
 const COOL_825: [f32; 4] = rgb8(0x22, 0x27, 0x2d);
 const COOL_850: [f32; 4] = rgb8(0x1f, 0x21, 0x29);
 const COOL_900: [f32; 4] = rgb8(0x14, 0x17, 0x1c);
@@ -565,6 +566,10 @@ pub const PLANE_COVER: [f32; 4] = SURFACE_APP;
 pub use plx_gfx::gfx::tokens::CLEAR_RGB;
 /// Opaque menu panel / fade mask / badge knockout interior.
 pub const SURFACE_PANEL: [f32; 4] = NEUTRAL_650;
+/// Opaque material for menus with frosted glass disabled.
+pub const MENU_SOLID_FILL: [f32; 4] = rgb8(0x12, 0x13, 0x16);
+/// Playback metadata when colored descriptions are enabled.
+pub const STREAM_DESCRIPTION_INK: [f32; 4] = BLUE_200;
 /// Near-opaque sheet/card gradient — top stop. [`SURFACE_PANEL`]'s own stop at .985, so the sheet
 /// and its opaque twin are one material rather than two greys a hair apart.
 pub const PANEL_TOP: [f32; 4] = with_a(NEUTRAL_650, 0.985);

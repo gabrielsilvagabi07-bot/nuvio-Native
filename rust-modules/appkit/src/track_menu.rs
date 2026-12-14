@@ -545,6 +545,7 @@ impl std::ops::DerefMut for TrackMenuState {
 pub struct TrackCore {
     tab: c_int, // 0=Audio, 1=Subtitles
     external_order: Vec<i64>,
+    external_sources: std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
     audio_rows: usize,
     searching_external_audio: bool,
     active_audio: c_int, // index into the playing item's audio list
@@ -809,10 +810,24 @@ impl TrackCore {
     /// index into the playing item's audio list of the chosen audio track
     pub fn on_audio_tab(&self) -> bool { self.tab == 0 }
 
-    pub fn order_external_audio(&mut self, tracks: Vec<i64>, searching: bool) {
-        if self.external_order != tracks || self.searching_external_audio != searching {
+    pub fn order_external_audio(
+        &mut self,
+        tracks: Vec<i64>,
+        sources: std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
+        searching: bool,
+    ) {
+        if self.external_order != tracks || self.external_sources != sources || self.searching_external_audio != searching {
             self.external_order = tracks;
+            self.external_sources = sources;
             self.searching_external_audio = searching;
+            self.audio_rows = usize::MAX;
+        }
+    }
+
+    /// A failed poll leaves the donor descriptions already loaded for the current Part intact.
+    pub fn stop_external_audio_search(&mut self) {
+        if self.searching_external_audio {
+            self.searching_external_audio = false;
             self.audio_rows = usize::MAX;
         }
     }
@@ -1424,7 +1439,8 @@ impl TrackCore {
         let marks: Vec<AudioMark> = audio.iter().map(|s| audio_mark(ps, s)).collect();
         let names = plx_media::player::SHARED.track_names.lock().unwrap();
         let route = AudioRoute {
-            dsp, marks: &marks, external_order: &self.external_order, searching: self.searching_external_audio,
+            dsp, marks: &marks, external_order: &self.external_order,
+            external_sources: &self.external_sources, searching: self.searching_external_audio,
         };
         let mut page = track_rows::audio_page(&self.cx(self.mode_readout()), audio, &names, Some(&route));
         drop(names);
@@ -1648,6 +1664,7 @@ impl TrackMenuState {
         let core = TrackCore {
             tab,
             external_order: Vec::new(),
+            external_sources: Default::default(),
             audio_rows: 0,
             searching_external_audio: false,
             active_audio: 0,
@@ -5483,6 +5500,7 @@ mod focus_tests {
         let core = TrackCore {
             tab: 0,
             external_order: Vec::new(),
+            external_sources: Default::default(),
             audio_rows: 0,
             searching_external_audio: false,
             active_audio: 0,

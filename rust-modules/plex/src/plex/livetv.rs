@@ -29,6 +29,8 @@ pub fn is_live_tv_pin(machine_id: &str, key: i64) -> bool {
 /// One channel as a Live TV row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveChannel {
+    pub group: Option<String>,
+    pub source_label: Option<String>,
     /// The DVR that tunes it — the `{dvr}` of `/livetv/dvrs/{dvr}/channels/{channel}/tune`.
     pub dvr: String,
     /// The guide's channel id, the `{channel}` of the tune (`"C101.242.ersatztv.org"`).
@@ -486,6 +488,7 @@ pub fn lineup(dvr: &Dvr, channels: &[EpgChannel], airings: &[Metadata], now: i64
         .filter(|ch| is_path_id(&ch.grid_key))
         .map(|ch| LiveChannel { dvr: dvr.key.clone(), channel: ch.grid_key.clone(),
             vcn: ch.vcn.clone(), name: channel_name(ch), thumb: ch.thumb.clone(),
+            group: ch.group.clone(), source_label: ch.source_label.clone(),
             airings: Airings::default() }).collect();
     update_airings(&mut rows, airings, now);
     rows.sort_by(|a, b| vcn_order(&a.vcn, &b.vcn));
@@ -511,13 +514,42 @@ pub fn vcn_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// asked for: per channel they become its [`Airings`] at `now`, the aired ones, the one on and the later ones in one
 /// start-ordered list.
 pub fn update_airings(rows: &mut [LiveChannel], airings: &[Metadata], now: i64) {
-    for ch in rows {
-        let mine = airings.iter().filter_map(|m| m.media.iter().find(|media| {
-            if media.channel_identifier.is_empty() { media.channel_vcn == ch.vcn }
-            else { media.channel_identifier == ch.channel }
-        }).map(|media| LiveAiring { title: airing_label(m).to_owned(), begins_at: media.begins_at, ends_at: media.ends_at,
-            thumb: programme_art(m).unwrap_or(&ch.thumb).clone(), summary: m.summary.clone() }));
-        ch.airings = Airings::of(mine.collect(), now);
+    use std::collections::HashMap;
+
+    // Fork Nuvio: index a large guide once. Preserve the first matching Media
+    // entry per programme, including the legacy channel-number fallback.
+    let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_number: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, channel) in rows.iter().enumerate() {
+        by_id.entry(&channel.channel).or_default().push(idx);
+        by_number.entry(&channel.vcn).or_default().push(idx);
+    }
+    let mut programmes = vec![Vec::new(); rows.len()];
+    let mut last_match = vec![None; rows.len()];
+    for (programme_idx, programme) in airings.iter().enumerate() {
+        for media in &programme.media {
+            let channels = if media.channel_identifier.is_empty() {
+                by_number.get(media.channel_vcn.as_str())
+            } else {
+                by_id.get(media.channel_identifier.as_str())
+            };
+            for &idx in channels.into_iter().flatten() {
+                if last_match[idx] == Some(programme_idx) {
+                    continue;
+                }
+                last_match[idx] = Some(programme_idx);
+                programmes[idx].push(LiveAiring {
+                    title: airing_label(programme).to_owned(),
+                    begins_at: media.begins_at,
+                    ends_at: media.ends_at,
+                    thumb: programme_art(programme).unwrap_or(&rows[idx].thumb).clone(),
+                    summary: programme.summary.clone(),
+                });
+            }
+        }
+    }
+    for (channel, programme) in rows.iter_mut().zip(programmes) {
+        channel.airings = Airings::of(programme, now);
     }
 }
 

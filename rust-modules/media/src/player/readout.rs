@@ -126,7 +126,7 @@ pub struct PlayerReadout {
     /// (or no ASS/SSA track is selected). Not a feed fact and not reset by a session reset: the
     /// registries it was read from outlive an engine, and the next tick delivers it afresh.
     subtitle_takes_colour: Option<bool>,
-    // Fork Rofocale11: hand the menu sync status as a session fact, without registry IO.
+    // Fork Nuvio: hand the menu sync status as a session fact, without registry IO.
     subtitle_sync: super::subtitle_sync::Status,
 }
 

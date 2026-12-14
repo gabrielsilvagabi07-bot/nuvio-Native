@@ -4016,6 +4016,7 @@ pub(crate) mod step_ladder_tests {
         let _g = plx_base::testlock::serial();
         const BEGIN: i64 = 1_795_640_400;
         let channel = plx_data::livetv::Channel {
+            group: None, source_label: None,
             sid: plx_plex::plex::ServerId::from_raw(0), dvr: "7".into(), channel: "C101.242.ersatztv.org".into(),
             vcn: "101".into(), name: "Family Channel".into(), thumb: String::new(),
             airings: plx_data::livetv::Airings::on_then(plx_data::livetv::LiveAiring::new("Family Show", BEGIN, BEGIN + 3_600), Vec::new()),

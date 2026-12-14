@@ -198,6 +198,10 @@ pub struct DvrDevice {
 /// sure to reach.
 #[derive(Deserialize, Default, Clone, Debug)]
 pub struct EpgChannel {
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(rename = "sourceLabel", default)]
+    pub source_label: Option<String>,
     #[serde(rename = "gridKey", default, deserialize_with = "de_str")]
     pub grid_key: String,
     #[serde(default, deserialize_with = "de_str")]

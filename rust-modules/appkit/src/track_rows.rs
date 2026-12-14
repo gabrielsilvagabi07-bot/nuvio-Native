@@ -117,6 +117,7 @@ pub struct AudioRoute<'a> {
     pub marks: &'a [AudioMark],
     // Fork Nuvio: external tracks arrive asynchronously, in the source picker's order.
     pub external_order: &'a [i64],
+    pub external_sources: &'a std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
     pub searching: bool,
 }
 
@@ -183,23 +184,60 @@ pub fn audio_page(cx: &TrackCx<'_>, audio: &[Stream], names: &TrackNames, route:
     for i in 0..audio.len() {
         let mark = route.and_then(|r| r.marks.get(i).copied()).unwrap_or_default();
         let row = audio_track_row(audio, i, checked == Some(i), names, |sub| audio_line(sub, mark));
-        if route.is_some() && plx_data::metadata::audio_ordinal(audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE {
-            external_rows.push((i, row));
+        if let Some(route) = route.filter(|_| {
+            plx_data::metadata::audio_ordinal(audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE
+        }) {
+            let source = route.external_sources.get(&audio[i].id);
+            let mut row = row.server_detail();
+            if let Some(quality) = source.map(|s| s.quality.as_str()).filter(|quality| !quality.is_empty()) {
+                if !row.detail.contains(quality) {
+                    row.detail = if row.detail.is_empty() {
+                        quality.to_owned()
+                    } else {
+                        format!("{quality} · {}", row.detail)
+                    };
+                }
+            }
+            let row = if source.is_some_and(|source| source.cached) {
+                row.badge(Badge::Text("⚡".into()))
+            } else {
+                row
+            };
+            external_rows.push((i, source, row));
         } else {
             sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
         }
     }
     let mut form = Form::new().section(sec);
     if let Some(route) = route {
-        if route.searching || !external_rows.is_empty() {
-            let mut external = FormSection::new(msg::widgets_tracks_external_audio());
-            if route.searching {
-                external = external.note(msg::widgets_tracks_external_audio_searching());
-            }
-            external_rows.sort_by_key(|(i, _)| {
-                route.external_order.iter().position(|id| *id == audio[*i].id).unwrap_or(usize::MAX)
+        if route.searching {
+            form = form.section(FormSection::new("").note(msg::widgets_tracks_external_audio_searching()));
+        }
+        // Fork Nuvio: preserve donor rank within each addon and order the groups by their
+        // highest-ranked member. The choice retains its index in the original audio list.
+        let rank: std::collections::HashMap<_, _> = route.external_order.iter().enumerate()
+            .map(|(order, id)| (*id, order)).collect();
+        external_rows.sort_by_key(|(i, _, _)| rank.get(&audio[*i].id).copied().unwrap_or(usize::MAX));
+        let mut groups = Vec::<(&str, &str, Vec<(usize, Row)>)>::new();
+        for (i, source, row) in external_rows {
+            let (key, label) = source.map_or(("", ""), |s| {
+                let key = if s.addon_id.is_empty() { s.addon.as_str() } else { s.addon_id.as_str() };
+                (key, s.addon.as_str())
             });
-            for (i, row) in external_rows {
+            if let Some((_, _, rows)) = groups.iter_mut().find(|(group, _, _)| *group == key) {
+                rows.push((i, row));
+            } else {
+                groups.push((key, label, vec![(i, row)]));
+            }
+        }
+        for (_, label, rows) in groups {
+            let heading = msg::widgets_tracks_external_audio();
+            let mut external = if label.is_empty() {
+                FormSection::new(heading)
+            } else {
+                FormSection::from_head(Section::new(format!("{heading} · {label}")).server_header())
+            };
+            for (i, row) in rows {
                 external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
             }
             form = form.section(external);
@@ -530,5 +568,61 @@ pub(crate) fn in_lang_label(t: &SubTrack) -> String {
         }
     } else {
         t.kind.fallback_label().to_string()
+    }
+}
+
+#[cfg(test)]
+mod external_audio_tests {
+    use super::*;
+    use plx_plex::plex::nuvio::AlternateAudioSource;
+    use plx_ui::form::FormTable;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn external_tracks_are_grouped_without_changing_their_selection_ids() {
+        let first_handle = i64::from(plx_base::local_server::AUDIO_HANDLE_BASE);
+        let audio_id = |index| plx_base::local_server::AUDIO_STREAM_ID_OFFSET + index;
+        let external = |index| Stream {
+            id: audio_id(index),
+            index,
+            lang: "por".into(),
+            title: "1080p · FenixFlix".into(),
+            ..Default::default()
+        };
+        let audio = [
+            Stream { id: 1, lang: "fre".into(), default: true, ..Default::default() },
+            external(first_handle),
+            external(first_handle + 1),
+            external(first_handle + 2),
+        ];
+        let source = |addon_id: &str, addon: &str, cached| AlternateAudioSource {
+            addon_id: addon_id.into(), addon: addon.into(), quality: "1080p".into(), cached,
+        };
+        let sources = BTreeMap::from([
+            (audio[1].id, source("fenix", "FenixFlix", true)),
+            (audio[2].id, source("other", "Other", false)),
+            (audio[3].id, source("fenix", "FenixFlix", false)),
+        ]);
+        let page = audio_page(
+            &TrackCx::Playing { audio: Some(3), sub: SubState::Off },
+            &audio,
+            &TrackNames::default(),
+            Some(&AudioRoute {
+                dsp: Dsp::Hidden,
+                marks: &[],
+                external_order: &[audio[1].id, audio[2].id, audio[3].id],
+                external_sources: &sources,
+                searching: false,
+            }),
+        );
+        let mut table = FormTable::new(plx_ui::table_screen::BAND_BASE);
+        table.set(page.form, page.initial.as_ref());
+        assert_eq!(table.table.sections.len(), 3);
+        assert!(table.table.sections[1].header.ends_with(" · FenixFlix"));
+        assert!(table.table.sections[2].header.ends_with(" · Other"));
+        assert_eq!(table.table.sections[1].rows[0].badges[0].text(), "⚡");
+        assert!(table.table.sections[1].rows[1].checked);
+        assert!(table.index_of(&TrackRow::Audio(3)).unwrap() < table.index_of(&TrackRow::Audio(2)).unwrap());
+        assert_eq!(table.selected_id(), Some(&TrackRow::Audio(3)));
     }
 }

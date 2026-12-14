@@ -73,6 +73,8 @@ pub(crate) fn home_rows_settings(
     let saved = match edit {
         Some(HomeRowsEdit::PosterBadges { imdb, watched }) => shim.set_poster_badges(imdb, watched),
         Some(HomeRowsEdit::SourceFormatter { mode, template }) => shim.account.set_source_formatter(mode, template),
+        Some(HomeRowsEdit::SourceFilter { mode, pattern }) => shim.account.set_source_filter(mode, pattern),
+        Some(HomeRowsEdit::SourceAppearance { colored, glass }) => shim.account.set_source_appearance(colored, glass),
         Some(HomeRowsEdit::ExternalAudioLanguage(language)) => shim.account.set_external_audio_language(language),
         Some(HomeRowsEdit::Limit(limit)) => shim.set_home_row_limit(limit),
         Some(HomeRowsEdit::Visibility { key, visible }) => shim.set_home_row_visible(key, visible),
@@ -83,7 +85,14 @@ pub(crate) fn home_rows_settings(
     }
     let (limit, rows) = shim.home_rows_settings();
     let (imdb_poster, watched_poster) = shim.account.poster_badges();
-    Some(HomeRowsView { imdb_poster, watched_poster, source_formatter: shim.account.source_formatter().0, source_template: shim.account.source_formatter().1, limit, rows, external_audio_language: shim.account.external_audio_language() })
+    let (source_formatter, source_template) = shim.account.source_formatter();
+    let (source_filter_mode, source_filter_pattern) = shim.account.source_filter();
+    let (source_colored, source_glass) = shim.account.source_appearance();
+    Some(HomeRowsView {
+        imdb_poster, watched_poster, source_formatter, source_template, source_filter_mode,
+        source_filter_pattern, source_colored, source_glass, limit, rows,
+        external_audio_language: shim.account.external_audio_language(),
+    })
 }
 
 /// the shim bumps this only when an account pull actually merged a resume point.

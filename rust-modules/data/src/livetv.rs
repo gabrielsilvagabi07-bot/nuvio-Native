@@ -29,6 +29,8 @@ pub enum LiveTvStatus { Loading, Ready, Empty, Failed }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
+    pub group: Option<String>,
+    pub source_label: Option<String>,
     pub sid: ServerId,
     pub dvr: String,
     pub channel: String,
@@ -45,7 +47,8 @@ pub struct Channel {
 impl Channel {
     fn of(sid: ServerId, ch: &LiveChannel) -> Self {
         Self { sid, dvr: ch.dvr.clone(), channel: ch.channel.clone(), vcn: ch.vcn.clone(),
-            name: ch.name.clone(), thumb: ch.thumb.clone(), airings: ch.airings.clone() }
+            name: ch.name.clone(), thumb: ch.thumb.clone(),
+            group: ch.group.clone(), source_label: ch.source_label.clone(), airings: ch.airings.clone() }
     }
 }
 
@@ -665,6 +668,7 @@ impl LiveTvState {
                         vcn: ch.vcn.clone(),
                         name: ch.name.clone(),
                         thumb: ch.thumb.clone(),
+                        group: ch.group.clone(), source_label: ch.source_label.clone(),
                         airings: ch.airings.clone(),
                     };
                     if let Some(guide) = s.guides.iter_mut().find(|g| g.dvr == ch.dvr) {
@@ -845,3 +849,5 @@ fn read(client: &impl LiveTvIo, req: &LiveTvReq) -> Option<ReadResult> {
 mod tests;
 #[cfg(test)]
 mod recent_tests;
+
+pub mod iptv;

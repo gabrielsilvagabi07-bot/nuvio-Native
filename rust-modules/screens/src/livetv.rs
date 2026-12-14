@@ -47,12 +47,13 @@
 //! instant ([`LiveTvLike::instant`]); a zone the platform cannot read costs the board its clock words (ruler labels,
 //! programme times, the chip), not its programmes.
 use std::collections::HashMap;
+use std::sync::mpsc;
 use plx_data::livetv::{Channel, LiveTvStatus, LiveTvView};
 use plx_plex::plex::livetv::{window_start, WINDOW_SECONDS, WINDOW_STEP_SECONDS};
 use plx_data::stores::{StoreCmd, StoreId};
 use plx_data::stores::livetv::LiveTvCmd;
 use plx_machine::machine::{Canon, Cx, Delivery, Edge, Effects, Enter, EntryId, FocusKey, FocusTarget,
-    Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, Tick};
+    Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, TextEdit, Tick, InstanceId, MachineId};
 use plx_machine::present::Provenance;
 use plx_ui::cards::{heading_ink_drop, CardEvent, CardSource, GridSpec, Kind, RowStyle, SectionSpec, Stack, StackEvent, StackPage, TileLabel};
 use plx_ui::consts::*;
@@ -68,7 +69,7 @@ use plx_ui::fmt::{self, AiringPhase, Wall};
 use plx_ui::tile::Resume;
 use plx_ui::widgets::{AmbientWash, Art, PageGround, StatusKind, StatusOverlay};
 use plx_ui::{Env, Rect};
-use crate::registry::{captions, tile_facts, AppFx, AppMsg, ContentPanel, ContentReq, HomeReq, HomeTab, LiveTvLike, PlayIntent};
+use crate::registry::{captions, tile_facts, AppFx, AppMsg, ContentPanel, ContentReq, HomeReq, HomeTab, LiveTvLike, PlayIntent, PreferenceCmd};
 
 pub(crate) mod browse;
 mod idents;
@@ -88,12 +89,17 @@ const STATUS_GROUP: GroupId = GroupId(3);
 const CHANNELS_GROUP: GroupId = GroupId(4);
 const GUIDE_GROUP: GroupId = GroupId(5);
 const BROWSE_GROUP: GroupId = GroupId(6);
-/// The scope row's three stops: What's on, the Guide, Browse; and Browse's filter control, the row's last stop, which
-/// is on the row only while Browse shows.
+const LIST_GROUP: GroupId = GroupId(7);
+/// Scope controls and the contextual actions in the Live TV header.
 const WHATS_ON_ELEM: u32 = 2;
 const GUIDE_ELEM: u32 = 3;
 const BROWSE_ELEM: u32 = 4;
 const FILTER_ELEM: u32 = 5;
+// Fork Nuvio: importing a playlist is available from every Live TV mode.
+const IMPORT_ELEM: u32 = 6;
+const SEARCH_ELEM: u32 = 7;
+const LIST_ELEM: u32 = 8;
+const CATEGORY_ELEM: u32 = 9;
 /// The Guide board's first element: above every card (`FIRST_CARD_ELEM` + two a channel), below the bar's.
 const GUIDE_FIRST_ELEM: u32 = 0x0010_0000;
 /// Browse's first card element: above the Guide's cells, below the accessibility namespaces' floor
@@ -132,6 +138,12 @@ fn filter_label(filter: Filter) -> &'static str {
 fn browse_spec() -> GridSpec {
     GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(plx_ui::cards::GRID_COLS, BROWSE_STYLE, MARGIN_X)
 }
+// Fork Nuvio: one-column channel list, with the stack's virtualized grid and focus engine.
+fn list_spec() -> GridSpec {
+    let style = RowStyle { w: 620.0, h: 90.0, ..RowStyle::CHANNEL };
+    GridSpec::resting(plx_ui::page_header::GRID_TOP).columns(1, style, MARGIN_X)
+}
+
 /// The grid's card: On now's poster (`RowStyle::PROGRAMME`) at the Library's 280 pitch.
 const BROWSE_STYLE: RowStyle = RowStyle { gap: BROWSE_GAP, ..RowStyle::PROGRAMME };
 /// The air between two posters: 280 less the poster.
@@ -139,7 +151,7 @@ const BROWSE_GAP: f32 = 30.0;
 const STATUS_FRAME: Rect = Rect { x: MARGIN_X, y: plx_ui::page_header::GRID_TOP, w: SCR_W - 2.0 * MARGIN_X, h: SCR_H - plx_ui::page_header::GRID_TOP - MARGIN_Y };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sec { Head, Guide, Browse, Recent, Now, Channels, Status }
+enum Sec { Head, Guide, Browse, List, Recent, Now, Channels, Status }
 
 impl Sec {
     /// The focus group the section's cards (or its retry read-out) stand in.
@@ -148,6 +160,7 @@ impl Sec {
             Sec::Head => HEAD_GROUP,
             Sec::Guide => GUIDE_GROUP,
             Sec::Browse => BROWSE_GROUP,
+            Sec::List => LIST_GROUP,
             Sec::Recent => RECENT_GROUP,
             Sec::Now => NOW_GROUP,
             Sec::Channels => CHANNELS_GROUP,
@@ -160,27 +173,27 @@ impl Sec {
         match self {
             Sec::Recent | Sec::Channels => Some(&PLATE_STYLE),
             Sec::Now => Some(&NOW_STYLE),
-            Sec::Head | Sec::Guide | Sec::Browse | Sec::Status => None,
+            Sec::Head | Sec::Guide | Sec::Browse | Sec::List | Sec::Status => None,
         }
     }
 }
 
-/// **Which of Live TV's three pages shows**: the scope row's selection, the one explicit state a press on the row
+/// **Which Live TV page shows**: the scope row's selection, the one explicit state a press on the row
 /// changes (`LiveTvScreen::commit`). It is the screen's, not the store's: leaving the page and coming back
 /// keeps it, a fresh page opens on What's on. **Browse carries its filter**, so the filter exists exactly while Browse
 /// does and no other scope can hold a filter that disagrees with the one on show; the filter control's menu replaces
 /// it through [`LiveTvScreen::pick_filter`], the one place it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scope { WhatsOn, Guide, Browse(Filter) }
+enum Scope { WhatsOn, Guide, Browse(Filter), List }
 
 impl Scope {
     /// The row's stops, left to right. Browse's is the filter it opens on (the default); a press on it while Browse is
     /// already showing keeps the filter in force ([`same_page`](Self::same_page)).
-    const ALL: [Scope; 3] = [Scope::WhatsOn, Scope::Guide, Scope::Browse(Filter::OnNow)];
+    const ALL: [Scope; 4] = [Scope::WhatsOn, Scope::Guide, Scope::Browse(Filter::OnNow), Scope::List];
 
     /// The stop's element.
     const fn elem(self) -> u32 {
-        match self { Scope::WhatsOn => WHATS_ON_ELEM, Scope::Guide => GUIDE_ELEM, Scope::Browse(_) => BROWSE_ELEM }
+        match self { Scope::WhatsOn => WHATS_ON_ELEM, Scope::Guide => GUIDE_ELEM, Scope::Browse(_) => BROWSE_ELEM, Scope::List => LIST_ELEM }
     }
 
     fn of_elem(elem: u32) -> Option<Scope> {
@@ -194,17 +207,17 @@ impl Scope {
 
     /// The stop's accessibility name (`livetv.header.whats_on`).
     const fn name(self) -> &'static str {
-        match self { Scope::WhatsOn => "whats_on", Scope::Guide => "guide", Scope::Browse(_) => "browse" }
+        match self { Scope::WhatsOn => "whats_on", Scope::Guide => "guide", Scope::Browse(_) => "browse", Scope::List => "list" }
     }
 
     /// The canon's discriminant of the page, and of its filter (`0` for a scope with none).
     const fn code(self) -> (u32, u32) {
-        match self { Scope::WhatsOn => (0, 0), Scope::Guide => (1, 0), Scope::Browse(filter) => (2, filter.code()) }
+        match self { Scope::WhatsOn => (0, 0), Scope::Guide => (1, 0), Scope::Browse(filter) => (2, filter.code()), Scope::List => (3, 0) }
     }
 
     /// Browse's filter, while Browse shows.
     const fn filter(self) -> Option<Filter> {
-        match self { Scope::Browse(filter) => Some(filter), Scope::WhatsOn | Scope::Guide => None }
+        match self { Scope::Browse(filter) => Some(filter), Scope::WhatsOn | Scope::Guide | Scope::List => None }
     }
 }
 
@@ -235,6 +248,7 @@ enum Mode {
     NowChannels,
     /// Nothing recent and nothing on: the lineup as its Channels shelf, the page's only row.
     ChannelsOnly,
+    List,
     /// The Guide's board under the scope row ([`Scope::Guide`] with a lineup and a clock to lay it against), which
     /// holds its window ([`Window`]) and the page of rows showing.
     Guide(Board),
@@ -274,6 +288,7 @@ impl Mode {
             Mode::RecentNowChannels => &[Sec::Recent, Sec::Now, Sec::Channels],
             Mode::NowChannels => &[Sec::Now, Sec::Channels],
             Mode::ChannelsOnly => &[Sec::Channels],
+            Mode::List => &[Sec::List],
             Mode::Guide(_) => &[Sec::Guide],
             Mode::Browse(_) => &[Sec::Browse],
             // the read-out is the status section's; the row above it is all there is to reach
@@ -496,10 +511,60 @@ impl time_grid::Content for Faces<'_> {
 /// Guide's window start or Browse's end of the local day. What's on has none, so it does not rebuild every thirty minutes.
 type SyncKey = (u32, Scope, Option<i64>);
 
+#[derive(Default)]
+enum PlaylistImport {
+    #[default]
+    Idle,
+    Editing(plx_ui::text_buffer::TextBuffer),
+    Pending(mpsc::Receiver<Result<usize, String>>),
+    Imported(usize),
+    Failed,
+}
+
+impl PlaylistImport {
+    fn caption(&self) -> Option<&'static str> {
+        use plx_os::i18n::msg;
+        match self {
+            Self::Idle => None,
+            Self::Editing(_) => Some(msg::browse_livetv_import_edit()),
+            Self::Pending(_) => Some(msg::browse_livetv_import_working()),
+            Self::Imported(_) => Some(msg::browse_livetv_import_done()),
+            Self::Failed => Some(msg::browse_livetv_import_failed()),
+        }
+    }
+
+    fn preview(&self) -> Option<String> {
+        match self {
+            // A URL can contain credentials. Keep it outside the accessibility labels
+            // and diagnostics, showing feedback on the amount of input entered.
+            Self::Editing(input) if !input.text().is_empty() => Some("•".repeat(input.text().chars().count().min(24))),
+            Self::Imported(count) => Some(plx_os::i18n::current().number(*count as i64)),
+            _ => None,
+        }
+    }
+}
+
+fn field_edit(event: &InputKind<u32>) -> Option<TextEdit> {
+    match event {
+        InputKind::Text(edit) => Some(edit.clone()),
+        InputKind::Key { key: Key::Left, edge, .. } if *edge != Edge::Up => Some(TextEdit::Left),
+        InputKind::Key { key: Key::Right, edge, .. } if *edge != Edge::Up => Some(TextEdit::Right),
+        InputKind::Key { sym, edge, .. } if *edge != Edge::Up && *sym == SDLK_BACKSPACE => Some(TextEdit::Backspace),
+        InputKind::Key { sym, edge, .. } if *edge != Edge::Up && *sym == SDLK_CLEAR => Some(TextEdit::Clear),
+        _ => None,
+    }
+}
+
 struct Page {
     entry: EntryId,
     /// Which page shows ([`Scope`]).
     scope: Scope,
+    playlist: PlaylistImport,
+    search: String,
+    search_edit: Option<plx_ui::text_buffer::TextBuffer>,
+    categories: Vec<String>,
+    category: Option<String>,
+    list: Vec<usize>,
     /// How many times a sync or a page turn changed what the sections read: mixed into the stack's revision, so a
     /// page the board turned is laid out again.
     epoch: u32,
@@ -575,6 +640,30 @@ impl Page {
         // it is in the Channels shelf.
         self.rest = (0..view.channels.len()).filter(|i| view.channels[*i].airings.on_air().is_none() && !self.recent.contains(i)).collect();
         // a rebuilt board keeps the page the reader was on
+        let query = self.search_edit.as_ref().map_or(self.search.as_str(), |draft| draft.text());
+        let query = query.trim().to_lowercase();
+        let list = self.scope == Scope::List;
+        self.categories = view.channels.iter().filter_map(|channel| channel.group.as_deref())
+            .filter(|group| !group.is_empty()).collect::<std::collections::BTreeSet<_>>()
+            .into_iter().map(str::to_owned).collect();
+        if self.category.as_ref().is_some_and(|category| !self.categories.contains(category)) {
+            self.category = None;
+        }
+        let filtering = (list || self.scope == Scope::WhatsOn) && (!query.is_empty() || self.category.is_some());
+        let matches = |index: &usize| {
+            let channel = &view.channels[*index];
+            self.category.as_deref().is_none_or(|category| channel.group.as_deref() == Some(category))
+                && (query.is_empty() || channel.name.to_lowercase().contains(&query)
+                    || channel.vcn.contains(&query)
+                    || channel.group.as_deref().is_some_and(|group| group.to_lowercase().contains(&query))
+                    || channel.source_label.as_deref().is_some_and(|source| source.to_lowercase().contains(&query)))
+        };
+        if filtering {
+            self.airings.retain(matches);
+            self.recent.retain(matches);
+            self.rest.retain(matches);
+        }
+        self.list = if list { (0..view.channels.len()).filter(matches).collect() } else { Vec::new() };
         let page = self.board().map_or(0, |board| board.grid.page());
         self.mode = match view.status {
             LiveTvStatus::Loading => Mode::Loading,
@@ -591,6 +680,7 @@ impl Page {
                 (Some(filter), Some(now), Some(day_end)) => Mode::browse(Browse::build(view.channels, filter, now, day_end, &mut self.idents)),
                 _ => Mode::Loading,
             },
+            LiveTvStatus::Ready if list => if self.list.is_empty() { Mode::Empty } else { Mode::List },
             LiveTvStatus::Ready => Mode::of(!self.recent.is_empty(), !self.airings.is_empty(), !self.rest.is_empty()),
         };
         self.content = self.mode.rows().iter().map(|k| k.group()).collect();
@@ -671,22 +761,33 @@ impl Page {
     fn first_row_pitch(&self) -> f32 {
         match self.mode.head() {
             Some(Sec::Browse) => browse_spec().pitch(),
+            Some(Sec::List) => list_spec().pitch(),
             head => head.and_then(Sec::style).map_or(0.0, RowStyle::pitch_fixed),
         }
     }
 
     /// How many stops the scope row has: the scopes, and Browse's filter control after them while it shows.
     fn head_stops(&self) -> usize {
-        Scope::ALL.len() + usize::from(self.browsing())
+        Scope::ALL.len() + usize::from(self.browsing()) + usize::from(self.category_available()) + 2
     }
 
     /// The `n`-th stop of the scope row, left to right.
     fn head_elem(&self, n: usize) -> Option<u32> {
-        Scope::ALL.get(n).map(|scope| scope.elem()).or_else(|| (n == Scope::ALL.len() && self.browsing()).then_some(FILTER_ELEM))
+        match n {
+            n if n == self.head_stops() - 1 => Some(IMPORT_ELEM),
+            n if n == self.head_stops() - 2 => Some(SEARCH_ELEM),
+            n if self.category_available() && n == self.head_stops() - 3 => Some(CATEGORY_ELEM),
+            n if self.browsing() && n == Scope::ALL.len() => Some(FILTER_ELEM),
+            n => Scope::ALL.get(n).map(|scope| scope.elem()),
+        }
     }
 
     /// Is Browse showing? Its scope row carries the filter control as its last stop. The row rides the page here as on every
     /// page (the Library's: it scrolls away with the grid and the top chrome tucks through the one `Handoff`).
+    fn category_available(&self) -> bool {
+        matches!(self.scope, Scope::WhatsOn | Scope::List) && !self.categories.is_empty()
+    }
+
     fn browsing(&self) -> bool {
         self.mode.browse_set().is_some()
     }
@@ -717,10 +818,14 @@ impl Page {
     fn header_row(&self, measure: &dyn plx_machine::machine::Measure) -> std::rc::Rc<HeaderRow> {
         use std::hash::{Hash, Hasher};
         let readout = self.readout();
+        let import_caption = self.playlist.caption();
+        let category = self.category_available().then_some(self.category.as_deref());
+        let import_preview = self.playlist.preview();
+        let search = self.search_edit.as_ref().map_or_else(|| self.search.clone(), |draft| draft.with_insertion_marker("|"));
         // one row per locale, scope (and filter), whether the filter control stands on it and its read-out: the chosen scope wears the selected plate
         let key = {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            (std::ptr::from_ref(plx_os::i18n::current()) as usize, self.scope.code(), self.browsing(), &readout).hash(&mut hash);
+            (std::ptr::from_ref(plx_os::i18n::current()) as usize, self.scope.code(), self.browsing(), &readout, import_caption, &import_preview, &search, category).hash(&mut hash);
             hash.finish()
         };
         self.header_rows.get_replacing(key, || {
@@ -730,6 +835,7 @@ impl Page {
                 item(Scope::WhatsOn, msg::browse_livetv_whats_on()),
                 item(Scope::Guide, msg::browse_livetv_guide()),
                 item(Scope::Browse(Filter::OnNow), msg::browse_livetv_browse()),
+                item(Scope::List, msg::browse_livetv_list()),
             ];
             // Browse's filter is the row's last stop, drawn as the Library's sort control, with the count before it
             let mut right = Vec::new();
@@ -739,12 +845,49 @@ impl Page {
                 }
                 right.push(HeaderItem { a11y: Some("filter"), ..HeaderItem::sort_control(msg::browse_library_filter(), filter_label(filter)) });
             }
+            let category_slot = category.map(|category| {
+                let slot = right.len();
+                right.push(HeaderItem {
+                    label: msg::browse_livetv_category().into(),
+                    value: Some(category.map_or_else(|| msg::browse_livetv_all_categories().into(), str::to_owned)),
+                    a11y: Some("category"),
+                    focusable: true,
+                    ..Default::default()
+                });
+                slot
+            });
+            let search_slot = right.len();
+            right.push(HeaderItem {
+                label: msg::browse_livetv_search().into(),
+                value: (!search.is_empty()).then_some(search),
+                a11y: Some("search_channels"),
+                focusable: true,
+                ..Default::default()
+            });
+            let import_slot = right.len();
+            right.push(HeaderItem {
+                label: msg::browse_livetv_import().into(),
+                a11y: Some("import_m3u"),
+                focusable: true,
+                ..Default::default()
+            });
+            if let Some(caption) = import_caption {
+                right.push(HeaderItem {
+                    label: caption.into(),
+                    value: import_preview,
+                    readout: true,
+                    ..Default::default()
+                });
+            }
             let page = PageHeader::new(PageHeaderSpec { left, right, ..Default::default() }, &[], measure);
             let layout = page.layout(SCR_W, measure);
-            // the n-th laid-out left item is the n-th scope; the one focusable right item is the filter
+            // The native header supports the optional filter and the playlist action.
             let stops = layout.items.iter().enumerate()
                 .filter_map(|(index, rect)| match rect.slot {
                     plx_ui::page_header::Slot::Left(n) => Scope::ALL.get(n).map(|scope| (scope.elem(), index)),
+                    plx_ui::page_header::Slot::Right(n) if Some(n) == category_slot && rect.focusable => Some((CATEGORY_ELEM, index)),
+                    plx_ui::page_header::Slot::Right(n) if n == search_slot && rect.focusable => Some((SEARCH_ELEM, index)),
+                    plx_ui::page_header::Slot::Right(n) if n == import_slot && rect.focusable => Some((IMPORT_ELEM, index)),
                     plx_ui::page_header::Slot::Right(_) if rect.focusable => Some((FILTER_ELEM, index)),
                     _ => None,
                 })
@@ -993,7 +1136,7 @@ impl<H: LiveTvLike> StackPage<H> for Page {
         // What's on's first shelf under the air its heading keeps.
         let head = if guide {
             time_grid::RULER_Y
-        } else if self.browsing() {
+        } else if self.browsing() || self.mode == Mode::List {
             // Browse's grid begins at the grid's top, the row above it
             plx_ui::page_header::GRID_TOP
         } else {
@@ -1005,6 +1148,10 @@ impl<H: LiveTvLike> StackPage<H> for Page {
         // Browse's grid: the programmes the filter shows, under the row, a row at a time; the first row of the content when it shows
         let browse = SectionSpec::new(Sec::Browse, Kind::Grid { spec: browse_spec() }, Sec::Browse.group()).named("browse");
         out.push(if self.mode.head() == Some(Sec::Browse) { browse.seated(plx_ui::page_regions::CONTENT_HEAD_SEAT) } else { browse });
+        if self.mode == Mode::List {
+            out.push(SectionSpec::new(Sec::List, Kind::Grid { spec: list_spec() }, LIST_GROUP)
+                .named("list").seated(plx_ui::page_regions::CONTENT_HEAD_SEAT));
+        }
         // Each row is its own section, with its own style: a shelf keeps its style from the body it was made
         // with, so a key never stands for two row styles. The head of the content is seated by its own rule
         // (`CONTENT_HEAD_SEAT`): the first row there is.
@@ -1028,7 +1175,7 @@ impl<H: LiveTvLike> StackPage<H> for Page {
     /// The air under a shelf is the room of the heading of the shelf below, which that shelf's own reveal brings
     /// on: focusing a shelf scrolls for its tiles and open label band only.
     fn reveal_foot(&self, _k: Sec) -> bool { false }
-    fn fallback(&self, _cx: &Cx<'_, H>, out: &mut Vec<Sec>) { out.extend([Sec::Guide, Sec::Browse, Sec::Recent, Sec::Now, Sec::Channels, Sec::Status, Sec::Head]); }
+    fn fallback(&self, _cx: &Cx<'_, H>, out: &mut Vec<Sec>) { out.extend([Sec::Guide, Sec::List, Sec::Browse, Sec::Recent, Sec::Now, Sec::Channels, Sec::Status, Sec::Head]); }
     fn cards<'a>(&'a self, cx: &'a Cx<'_, H>, k: Sec) -> Option<Source<'a>> {
         if k == Sec::Browse {
             return match &self.mode {
@@ -1036,15 +1183,15 @@ impl<H: LiveTvLike> StackPage<H> for Page {
                 _ => None,
             };
         }
-        let (order, row) = match k { Sec::Recent => (&self.recent, Row::Plates), Sec::Now => (&self.airings, Row::Now), Sec::Channels => (&self.rest, Row::Plates), _ => return None };
+        let (order, row) = match k { Sec::Recent => (&self.recent, Row::Plates), Sec::Now => (&self.airings, Row::Now), Sec::Channels => (&self.rest, Row::Plates), Sec::List => (&self.list, Row::Plates), _ => return None };
         self.mode.has(k).then(|| Source::Shelf(Cards { view: H::livetv(cx), order, row, wall: H::wall(cx) }))
     }
     fn card_has_menu(&self, _cx: &Cx<'_, H>, _k: Sec, _elem: &u32) -> bool { false }
     fn caption_policy(&self, _cx: &Cx<'_, H>, k: Sec) -> Option<plx_ui::caption_policy::CaptionPolicy> {
-        matches!(k, Sec::Recent | Sec::Now | Sec::Channels | Sec::Browse).then(captions::live_tv_policy)
+        matches!(k, Sec::Recent | Sec::Now | Sec::Channels | Sec::Browse | Sec::List).then(captions::live_tv_policy)
     }
     fn elem_of(&self, k: Sec) -> Option<u32> { (k == Sec::Status).then_some(RETRY_ELEM) }
-    /// The scope row has its three stops, and Browse's filter control after them; the Guide its board's cells, the status
+    /// The scope row has its view and action controls; the Guide its board's cells, the status
     /// read-out its retry.
     fn plain_len(&self, k: Sec) -> usize {
         match k {
@@ -1062,7 +1209,13 @@ impl<H: LiveTvLike> StackPage<H> for Page {
     }
     fn plain_name(&self, k: Sec, i: usize) -> Option<&'static str> {
         match k {
-            Sec::Head => Scope::ALL.get(i).map(|scope| scope.name()).or_else(|| (i == Scope::ALL.len() && self.browsing()).then_some("filter")),
+            Sec::Head => match self.head_elem(i)? {
+                IMPORT_ELEM => Some("import_m3u"),
+                SEARCH_ELEM => Some("search_channels"),
+                CATEGORY_ELEM => Some("category"),
+                FILTER_ELEM => Some("filter"),
+                elem => Scope::of_elem(elem).map(Scope::name),
+            },
             Sec::Status => (i == 0).then_some("retry"),
             _ => None,
         }
@@ -1219,6 +1372,12 @@ impl LiveTvScreen {
             page: Page {
                 entry,
                 scope: Scope::WhatsOn,
+                playlist: PlaylistImport::Idle,
+                search: String::new(),
+                search_edit: None,
+                categories: Vec::new(),
+                category: None,
+                list: Vec::new(),
                 epoch: 0,
                 channels: Vec::new(),
                 airings: Vec::new(),
@@ -1278,6 +1437,33 @@ impl LiveTvScreen {
     /// row stays under focus, the page under it is rebuilt), a Guide cell tunes its channel where it tunes. `false`
     /// for any other element.
     fn commit<H: LiveTvLike>(&mut self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> bool {
+        if elem == CATEGORY_ELEM && self.page.category_available() {
+            let categories = &self.page.categories;
+            let index = self.page.category.as_ref().and_then(|current| categories.iter().position(|name| name == current));
+            self.page.category = categories.get(index.map_or(0, |index| index + 1)).cloned();
+            self.page.synced = None;
+            self.resync(cx);
+            fx.invalidate(Provenance::Input);
+            return true;
+        }
+        if elem == SEARCH_ELEM {
+            if self.page.scope != Scope::List { self.page.scope = Scope::WhatsOn; }
+            let query = self.page.search.clone();
+            let caret = query.len();
+            self.page.search_edit = Some(plx_ui::text_buffer::TextBuffer::new(query, caret));
+            self.resync(cx);
+            Self::set_keyboard(true, fx);
+            fx.invalidate(Provenance::Input);
+            return true;
+        }
+        if elem == IMPORT_ELEM {
+            if !matches!(self.page.playlist, PlaylistImport::Pending(_) | PlaylistImport::Editing(_)) {
+                self.page.playlist = PlaylistImport::Editing(plx_ui::text_buffer::TextBuffer::new(String::new(), 0));
+                Self::set_keyboard(true, fx);
+                fx.invalidate(Provenance::Input);
+            }
+            return true;
+        }
         if elem == FILTER_ELEM && self.page.browsing() {
             if let Some(filter) = self.page.scope.filter() {
                 if let Some(pill) = self.page.filter_pill(cx.measure) {
@@ -1310,6 +1496,71 @@ impl LiveTvScreen {
             fx.invalidate(Provenance::Input);
         }
         true
+    }
+
+    fn set_keyboard<H: LiveTvLike>(up: bool, fx: &mut Effects<'_, H>) {
+        fx.push(Fx::Deliver(MachineId::Instance(InstanceId(0)), Delivery::Keyboard { up }));
+    }
+
+    fn edit_search<H: LiveTvLike>(&mut self, event: &InputKind<u32>, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> bool {
+        let Some(draft) = self.page.search_edit.as_mut() else { return false };
+        if let Some(edit) = field_edit(event) {
+            let mut next = draft.clone();
+            next.edit(&edit);
+            if next.text().chars().count() <= 32 { *draft = next; }
+        } else if matches!(event, InputKind::Key { key: Key::Ok, edge: Edge::Down, .. } | InputKind::SystemKeyboard(false)) {
+            self.page.search = draft.text().trim().to_owned();
+            self.page.search_edit = None;
+            Self::set_keyboard(false, fx);
+        } else if matches!(event, InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) {
+            self.page.search_edit = None;
+            Self::set_keyboard(false, fx);
+        } else {
+            return matches!(event, InputKind::Key { .. });
+        }
+        self.page.synced = None;
+        self.resync(cx);
+        fx.invalidate(Provenance::Input);
+        true
+    }
+
+    fn edit_playlist<H: LiveTvLike>(&mut self, event: &InputKind<u32>, fx: &mut Effects<'_, H>) -> bool {
+        let PlaylistImport::Editing(input) = &mut self.page.playlist else { return false };
+        if let Some(edit) = field_edit(event) {
+            let mut next = input.clone();
+            next.edit(&edit);
+            if next.text().len() <= 4096 { *input = next; }
+        } else if matches!(event, InputKind::Key { key: Key::Ok, edge: Edge::Down, .. }) {
+            let url = input.text().trim().to_owned();
+            Self::set_keyboard(false, fx);
+            if url.is_empty() {
+                self.page.playlist = PlaylistImport::Idle;
+            } else {
+                let (reply, receipt) = mpsc::channel();
+                self.page.playlist = PlaylistImport::Pending(receipt);
+                fx.push(Fx::App(AppFx::Preferences(PreferenceCmd::ImportLivePlaylist { url, reply })));
+            }
+        } else if matches!(event, InputKind::SystemKeyboard(false) | InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) {
+            self.page.playlist = PlaylistImport::Idle;
+            Self::set_keyboard(false, fx);
+        } else {
+            return matches!(event, InputKind::Key { .. });
+        }
+        fx.invalidate(Provenance::Input);
+        true
+    }
+
+    fn poll_playlist<H: LiveTvLike>(&mut self, fx: &mut Effects<'_, H>) {
+        let PlaylistImport::Pending(receipt) = &self.page.playlist else { return };
+        match receipt.try_recv() {
+            Ok(Ok(count)) => {
+                self.page.playlist = PlaylistImport::Imported(count);
+                fx.push(Fx::App(AppFx::Store(StoreId::LiveTv, StoreCmd::LiveTv(LiveTvCmd::Retry))));
+            }
+            Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => self.page.playlist = PlaylistImport::Failed,
+            Err(mpsc::TryRecvError::Empty) => return,
+        }
+        fx.invalidate(Provenance::Input);
     }
 
     /// Follow the store, the clock and the zone: [`Page::sync`] with what the frame holds.
@@ -1585,6 +1836,19 @@ impl<H: LiveTvLike> Machine<H> for LiveTvScreen {
     type Ev = ScreenEvent<H>;
 
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
+        if let ScreenEvent::Input(input) = ev {
+            if self.edit_search(&input.kind, cx, fx) || self.edit_playlist(&input.kind, fx) { return Handled::Yes; }
+        }
+        if matches!(ev, ScreenEvent::WillLeave(_) | ScreenEvent::Unmount) {
+            if self.page.search_edit.take().is_some() {
+                Self::set_keyboard(false, fx);
+                self.page.synced = None;
+            }
+            if matches!(self.page.playlist, PlaylistImport::Editing(_)) {
+                Self::set_keyboard(false, fx);
+                self.page.playlist = PlaylistImport::Idle;
+            }
+        }
         let held = self.held(cx);
         let rebuilt = match ev {
             ScreenEvent::Tick(_) | ScreenEvent::Enter(Enter::Fresh { .. }) => self.resync(cx),
@@ -1621,6 +1885,7 @@ impl<H: LiveTvLike> Machine<H> for LiveTvScreen {
         }
         match ev {
             ScreenEvent::Tick(t) => {
+                self.poll_playlist(fx);
                 self.tick(*t, cx, fx);
                 self.follow_seat(fx);
                 Handled::Yes

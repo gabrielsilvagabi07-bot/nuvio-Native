@@ -30,6 +30,69 @@ pub fn parse(text: &str) -> Result<Template, String> {
     Ok(template)
 }
 
+/// A persisted filter accepts either a pattern or a portable JSON rule.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FilterRule {
+    pub(crate) mode: String,
+    pub(crate) pattern: String,
+}
+
+impl FilterRule {
+    pub(crate) fn read(mode: String, input: String, current_mode: &str) -> Option<Self> {
+        if input.len() > 4096 {
+            return None;
+        }
+        let mut rule = if mode == "import" {
+            if input.trim_start().starts_with('{') {
+                serde_json::from_str::<Self>(&input).ok()?
+            } else {
+                let mode = if current_mode == "off" { "prefer" } else { current_mode };
+                Self { mode: mode.into(), pattern: input }
+            }
+        } else {
+            Self { mode, pattern: input }
+        };
+        if !matches!(rule.mode.as_str(), "off" | "require" | "prefer") {
+            return None;
+        }
+        if rule.pattern.is_empty() {
+            rule.mode = "off".into();
+        } else {
+            compile_filter(&rule.pattern)?;
+        }
+        Some(rule)
+    }
+}
+
+fn compile_filter(pattern: &str) -> Option<regex::Regex> {
+    if pattern.len() > 4096 {
+        return None;
+    }
+    regex::RegexBuilder::new(pattern)
+        .size_limit(256 * 1024)
+        .dfa_size_limit(256 * 1024)
+        .build()
+        .ok()
+}
+
+/// Retain each stream's server-issued ID across filtering and stable preference ordering.
+pub(crate) fn filter_ranked(streams: &mut Vec<(usize, Classified)>, mode: &str, pattern: &str) {
+    if pattern.is_empty() || !matches!(mode, "require" | "prefer") {
+        return;
+    }
+    let Some(regex) = compile_filter(pattern) else { return };
+    let matches = |source: &Classified| {
+        [source.stream.name.as_deref(), source.stream.title.as_deref(), source.stream.description.as_deref()]
+            .into_iter().flatten().any(|text| regex.is_match(text))
+    };
+    if mode == "require" {
+        streams.retain(|(_, source)| matches(source));
+    } else {
+        streams.sort_by_cached_key(|(_, source)| !matches(source));
+    }
+}
+
 fn render(text: &str, values: &[(&str, String)]) -> String {
     let mut result = String::new();
     let mut rest = text;
@@ -94,6 +157,29 @@ Audio PT
         };
         let info = shim_media::classify(&stream, None);
         Classified { stream, info, index: 0, url: "https://example.invalid/film.mkv".into() }
+    }
+
+    #[test]
+    fn imported_filter_validates_mode_pattern_and_clear() {
+        let rule = FilterRule::read("import".into(), r#"{"mode":"prefer","pattern":"PT-?BR|Dublado"}"#.into(), "off").unwrap();
+        assert_eq!(rule.mode, "prefer");
+        assert_eq!(rule.pattern, "PT-?BR|Dublado");
+        assert!(FilterRule::read("require".into(), "[".into(), "off").is_none());
+        assert_eq!(FilterRule::read("require".into(), String::new(), "off").unwrap().mode, "off");
+    }
+
+    #[test]
+    fn filter_keeps_server_indices_and_stably_prefers_matches() {
+        let row = |id, name: &str| {
+            let mut source = source();
+            source.stream.name = Some(name.into());
+            (id, source)
+        };
+        let mut rows = vec![row(11, "EN"), row(9, "PTBR"), row(8, "Dublado"), row(10, "EN")];
+        filter_ranked(&mut rows, "prefer", "PT-?BR|Dublado");
+        assert_eq!(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [9, 8, 11, 10]);
+        filter_ranked(&mut rows, "require", "PT-?BR|Dublado");
+        assert_eq!(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [9, 8]);
     }
 
     #[test]

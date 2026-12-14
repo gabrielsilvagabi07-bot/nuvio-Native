@@ -131,3 +131,10 @@ path = "fuzz_targets/owp_party.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "livetv_import"
+path = "fuzz_targets/livetv_import.rs"
+test = false
+doc = false
+bench = false

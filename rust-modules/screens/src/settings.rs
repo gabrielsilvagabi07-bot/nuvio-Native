@@ -511,6 +511,7 @@ fn mount_page(
         SettingsPage::Diagnostics => Box::new(diagnostics::DiagnosticsPage::new(entry)),
         // Fork Nuvio: the Addons page is mounted from its own root row, like Diagnostics.
         SettingsPage::Addons => Box::new(addons::AddonsPage::new(entry)),
+        SettingsPage::NuvioSources => Box::new(addons::AddonsPage::new_sources(entry)),
         // Fork Nuvio: Home catalogues, from its own root row in Libraries above Under posters.
         SettingsPage::HomeCatalogues => Box::new(home_catalogues::HomeCataloguesPage::new(entry)),
         // Fork Nuvio: profile management, reached from its own Settings root row.
@@ -1110,6 +1111,7 @@ enum RootId {
     Diagnostics,
     // Fork Nuvio: the Addons root row opens the fork's addon enable/disable page.
     Addons,
+    NuvioSources,
     // Fork Nuvio: the Home catalogues root row opens the catalogue show/hide + order page.
     HomeCatalogues,
     // Fork Nuvio: the Profiles root row opens the Nuvio profile manager.
@@ -1139,6 +1141,7 @@ impl FormId for RootId {
             RootId::Diagnostics => 12,
             // Fork Nuvio: upstream took 13 for LibraryOrder; fork rows live past its range.
             RootId::Addons => 20,
+            RootId::NuvioSources => 23,
             // Fork Nuvio: another forward key, past the Addons row.
             RootId::NuvioProfiles => 21,
             // Fork Nuvio: another forward key, past the Profiles row.
@@ -1163,6 +1166,7 @@ impl FormId for RootId {
             RootId::Privacy => "privacy",
             RootId::Diagnostics => "diagnostics",
             RootId::Addons => "addons",
+            RootId::NuvioSources => "nuvio_sources",
             RootId::HomeCatalogues => "home_catalogues",
             RootId::NuvioProfiles => "nuvio_profiles",
             RootId::Legal => "legal",
@@ -1344,6 +1348,7 @@ fn sentence_for(id: Option<&RootId>) -> Cow<'static, str> {
         Some(RootId::Diagnostics) => Cow::Borrowed(msg::settings_diagnostics_detail()),
         // Fork Nuvio: the Addons row states what the page it opens is for.
         Some(RootId::Addons) => Cow::Borrowed(msg::settings_addons_detail()),
+        Some(RootId::NuvioSources) => Cow::Borrowed(msg::settings_sources_title()),
         // Fork Nuvio: the Home catalogues row states what its page does.
         Some(RootId::HomeCatalogues) => Cow::Borrowed(msg::settings_home_catalogues_detail()),
         // Fork Nuvio: "Change profile" alone did not say what the page offers. The fork-owned
@@ -1365,12 +1370,7 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
     //
     // The Libraries section is Libraries and its first row is Favorite libraries: the switch governs
     // the whole app — Home's shelves, the top tab strip and the Library's Sources picker.
-    // Fork Nuvio: Favorite libraries and Library order are not offered — the fork's shim serves
-    // exactly two synthetic sections (Movies, TV Shows) from its one in-process server, so there
-    // is no set of real Plex libraries to choose among or to order (that copy still names the
-    // viewer's servers). The pages, pins and order machinery stay dormant underneath, both
-    // sections favourite in shim order; the choice that is real in the fork — addon catalogues —
-    // lives in Home catalogues and the Library header's Catalogs selector.
+    // Fork Nuvio: expose the library controls so viewers can recover a hidden Live TV tab.
     // Fork Nuvio: Account stands first on the signed-in root — who is watching (the Nuvio
     // profiles row) comes before what the libraries show. Its heading reuses the shipped
     // settings.account.title word, already localized in every language, so no new string is
@@ -1386,8 +1386,7 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
         );
     let libraries = FormSection::new(plx_os::i18n::msg::settings_libraries_section())
         .visible(signed_in)
-        .item_if(
-            false,
+        .item(
             RootId::Favourites,
             RowKind::Nav(SettingsPage::Favourites),
             Action::Door,
@@ -1395,8 +1394,7 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
                 .value(plx_os::i18n::msg::settings_libraries_count(inputs.library_count))
                 .chevron(true),
         )
-        .item_if(
-            false,
+        .item(
             RootId::LibraryOrder,
             RowKind::Nav(SettingsPage::LibraryOrder),
             Action::Door,
@@ -1449,6 +1447,12 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
             RowKind::Nav(SettingsPage::Addons),
             Action::Door,
             Row::new(plx_os::i18n::msg::settings_addons_title()).chevron(true),
+        )
+        .item(
+            RootId::NuvioSources,
+            RowKind::Nav(SettingsPage::NuvioSources),
+            Action::Door,
+            Row::new(plx_os::i18n::msg::settings_sources_title()).chevron(true),
         );
     let system = FormSection::new(plx_os::i18n::msg::settings_system_section())
         .item(

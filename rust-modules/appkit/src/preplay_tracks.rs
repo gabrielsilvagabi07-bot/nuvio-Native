@@ -193,6 +193,11 @@ fn pick_row(id: &TrackRow) -> Option<PickRow> {
         TrackRow::OpenOther => PickRow::OpenOther,
         TrackRow::OpenLang(lang) => PickRow::OpenLang(lang),
         TrackRow::Boost
+        // Fork Nuvio: offset and sync require a running playback session.
+        | TrackRow::AudioOffset(_)
+        | TrackRow::AudioOffsetStep
+        | TrackRow::AudioOffsetAuto
+        | TrackRow::SubtitleSync
         | TrackRow::Loudness
         | TrackRow::SubForcedOnly
         | TrackRow::Timing

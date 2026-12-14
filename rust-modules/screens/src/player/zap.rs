@@ -334,7 +334,8 @@ mod tests {
     fn ch(n: &str) -> Channel {
         Channel { sid: plx_plex::plex::ServerId::UNSET, dvr: "7".into(), channel: format!("C{n}"), vcn: n.into(),
             name: format!("Station {n}"), thumb: String::new(),
-            airings: plx_data::livetv::Airings::of(vec![plx_data::livetv::LiveAiring::new(format!("Show {n}"), 0, 0)], 0) }
+            group: None, source_label: None,
+        airings: plx_data::livetv::Airings::of(vec![plx_data::livetv::LiveAiring::new(format!("Show {n}"), 0, 0)], 0) }
     }
 
     fn lineup() -> Vec<Channel> { ["101", "102", "103", "104"].map(ch).to_vec() }

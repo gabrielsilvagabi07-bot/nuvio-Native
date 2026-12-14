@@ -71,6 +71,7 @@ pub enum SettingsPage {
     // Fork Nuvio: Settings > Addons lists the installed Nuvio addons with per-addon switches.
     // It is pushed from a root row of its own, like Diagnostics, and shares its family plumbing.
     Addons,
+    NuvioSources,
     // Fork Nuvio: Settings > Home catalogues — which addon catalogues stand on Home and in
     // what order (`settings_home_catalogues`), modelled on Library order's move mode over
     // the shim's per-profile catalogue preferences.
@@ -167,6 +168,7 @@ impl SettingsPage {
             | SettingsPage::Picker(_)
             | SettingsPage::Diagnostics
             | SettingsPage::Addons
+            | SettingsPage::NuvioSources
             // Fork Nuvio: Home catalogues is pushed from the Libraries section like Under posters.
             | SettingsPage::HomeCatalogues
             | SettingsPage::NuvioProfiles
@@ -240,6 +242,7 @@ impl ScreenArg for SettingsPage {
             SettingsPage::Diagnostics => 121,
             // Fork Nuvio: upstream took 122 for LibraryOrder; use forward ids past its range.
             SettingsPage::Addons => 124,
+            SettingsPage::NuvioSources => 128,
             // Fork Nuvio: forward id, never reuse an upstream page's number.
             SettingsPage::NuvioProfiles => 125,
             // Fork Nuvio: the avatar picker's own forward id.
@@ -293,6 +296,7 @@ impl LogicalState for SettingsPage {
             | SettingsPage::HudGallery
             | SettingsPage::Diagnostics
             | SettingsPage::Addons
+            | SettingsPage::NuvioSources
             // Fork Nuvio: Home catalogues carries no payload either.
             | SettingsPage::HomeCatalogues
             | SettingsPage::NuvioProfiles
@@ -331,6 +335,7 @@ impl LogicalState for SettingsPage {
             SettingsPage::HudPreview(..) => "hud-preview",
             SettingsPage::Diagnostics => "diagnostics",
             SettingsPage::Addons => "addons",
+            SettingsPage::NuvioSources => "nuvio-sources",
             SettingsPage::HomeCatalogues => "home-catalogues",
             SettingsPage::NuvioProfiles => "nuvio-profiles",
             SettingsPage::NuvioAvatarPicker(_) => "nuvio-avatar-picker",
@@ -529,6 +534,7 @@ mod tests {
             SettingsPage::PlayerHud,
             SettingsPage::Diagnostics,
             SettingsPage::Addons,
+            SettingsPage::NuvioSources,
             SettingsPage::HomeCatalogues,
             SettingsPage::NuvioProfiles,
             SettingsPage::NuvioAvatarPicker(1),

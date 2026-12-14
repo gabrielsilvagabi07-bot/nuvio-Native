@@ -990,7 +990,7 @@ pub(crate) fn commit_track(
         // live first, persisted after, nothing republished on completion (`route::select_subtitle_size`)
         TrackCommit::SubtitleSize(size) => plx_media::route::select_subtitle_size(size, None),
         TrackCommit::SubtitlePosition(position) => plx_media::route::select_subtitle_position(position, None),
-        // Fork Rofocale11: dispatch alignment after the menu commits, outside the screen step.
+        // Fork Nuvio: dispatch alignment after the menu commits, outside the screen step.
         TrackCommit::SubtitleSync { stream_id, undo } => {
             if undo {
                 plx_media::player::sidecar::undo_sync(ps, stream_id);

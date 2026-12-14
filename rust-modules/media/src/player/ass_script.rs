@@ -71,7 +71,7 @@ impl ScriptIndex {
         Self::parse_observing(raw, |_, _, _| {})
     }
 
-    // Fork Rofocale11: share the renderer's interpretation of ASS times with subtitle alignment.
+    // Fork Nuvio: share the renderer's interpretation of ASS times with subtitle alignment.
     fn parse_observing(
         raw: &Arc<[u8]>, mut observe: impl FnMut(i64, i64, &str),
     ) -> Option<Self> {

@@ -14,7 +14,7 @@
 //! not of the number.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aes::Aes128;
@@ -178,6 +178,130 @@ fn window_start(now: i64) -> i64 {
     now - now.rem_euclid(WINDOW_STEP_SECONDS)
 }
 
+// Fork Nuvio: playlist snapshots live in the existing install store. Keep network I/O
+// in the caller's worker and publish only after parsing and persistence succeed.
+const PLAYLIST_KEY: &str = "live-tv:imported-playlist";
+const IMPORT_BYTES: usize = 16 * 1024 * 1024;
+const PLAYLIST_LIMIT: usize = 16;
+const IMPORTED_CHANNEL_LIMIT: usize = 20_000;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ImportedPlaylist {
+    #[serde(default)]
+    lists: BTreeMap<String, PlaylistSnapshot>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct PlaylistSnapshot {
+    channels: Vec<plx_data::livetv::iptv::Channel>,
+    guide: HashMap<String, Vec<plx_data::epg::EpgProgramme>>,
+}
+
+fn import_text(url: &str) -> Result<String, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Use uma URL HTTP ou HTTPS".into());
+    }
+    let response = plx_net::net::https_get_public_bounded(url, IMPORT_BYTES)
+        .map_err(|_| "Não foi possível conectar à fonte".to_string())?;
+    if !response.ok() {
+        return Err(format!("A fonte retornou HTTP {}", response.status));
+    }
+    String::from_utf8(response.body).map_err(|_| "A fonte precisa estar em UTF-8".into())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PlaylistInput {
+    M3u { url: String, epg: Option<String> },
+    Xtream { server: String, username: String, password: String, epg: Option<String> },
+}
+
+fn load_playlist(input: &str) -> Result<(String, plx_data::livetv::iptv::Playlist), String> {
+    use plx_data::livetv::iptv::{parse_m3u, parse_xtream, xtream_request_urls};
+    let input = input.trim();
+    let source = if input.starts_with('{') {
+        serde_json::from_str(input).map_err(|_| "Configuração de fonte inválida".to_string())?
+    } else {
+        PlaylistInput::M3u { url: input.to_owned(), epg: None }
+    };
+    match source {
+        PlaylistInput::M3u { url, epg } => {
+            let mut playlist = parse_m3u(&import_text(&url)?, &url)
+                .map_err(|err| err.to_string())?;
+            if epg.is_some() {
+                playlist.epg_url = epg;
+            }
+            Ok((format!("{:016x}", fnv1a(url.as_bytes())), playlist))
+        }
+        PlaylistInput::Xtream { server, username, password, epg } => {
+            let (streams, categories) = xtream_request_urls(&server, &username, &password)
+                .map_err(|err| err.to_string())?;
+            let streams = import_text(&streams)?;
+            let categories = import_text(&categories).unwrap_or_else(|_| "[]".into());
+            let mut playlist = parse_xtream(&streams, &categories, &server, &username, &password)
+                .map_err(|err| err.to_string())?;
+            if epg.is_some() {
+                playlist.epg_url = epg;
+            }
+            let id = format!("{server}\0{username}");
+            Ok((format!("{:016x}", fnv1a(id.as_bytes())), playlist))
+        }
+    }
+}
+
+pub fn import_playlist(shim: &Shim, input: &str) -> Result<usize, String> {
+    let store = shim.store().ok_or_else(|| "Armazenamento indisponível".to_string())?;
+    let (source_id, playlist) = load_playlist(input)?;
+    let mut snapshot = PlaylistSnapshot {
+        channels: playlist.channels,
+        guide: HashMap::new(),
+    };
+    if let Some(epg_url) = playlist.epg_url {
+        if let Ok(text) = import_text(&epg_url) {
+            if let Ok(guide) = plx_data::epg::parse_xmltv(&text) {
+                let start = now() - 86400;
+                let end = start + 8 * 86400;
+                for channel in &snapshot.channels {
+                    let name = channel.tvg_name.as_deref().or(Some(&channel.name));
+                    if let Some(key) = guide.channel_id(channel.tvg_id.as_deref(), name) {
+                        snapshot.guide.insert(channel.id.clone(), guide.window(key, start, end).cloned().collect());
+                    }
+                }
+            }
+        }
+    }
+    let count = snapshot.channels.len();
+    let mut current = imported_state(shim).lock().unwrap_or_else(|err| err.into_inner());
+    let mut lists = current.lists.clone();
+    if let Some(previous) = lists.get(&source_id).filter(|_| snapshot.guide.is_empty()) {
+        snapshot.guide.clone_from(&previous.guide);
+    }
+    lists.insert(source_id, snapshot);
+    if lists.len() > PLAYLIST_LIMIT || lists.values().map(|list| list.channels.len()).sum::<usize>() > IMPORTED_CHANNEL_LIMIT {
+        return Err("Limite de listas ou canais atingido".into());
+    }
+    let snapshot = ImportedPlaylist { lists };
+    let bytes = serde_json::to_vec(&snapshot).map_err(|_| "Não foi possível preparar a lista".to_string())?;
+    store.put(plx_nuvio_store::Table::InstallPrefs, PLAYLIST_KEY, &bytes)
+        .map_err(|_| "Não foi possível salvar a lista".to_string())?;
+    *current = Arc::new(snapshot);
+    Ok(count)
+}
+
+fn imported_state(shim: &Shim) -> &Mutex<Arc<ImportedPlaylist>> {
+    shim.imported_live.get_or_init(|| {
+        let saved = shim.store()
+            .and_then(|store| store.get(plx_nuvio_store::Table::InstallPrefs, PLAYLIST_KEY))
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Mutex::new(Arc::new(saved))
+    })
+}
+
+fn imported_playlist(shim: &Shim) -> Arc<ImportedPlaylist> {
+    Arc::clone(&imported_state(shim).lock().unwrap_or_else(|err| err.into_inner()))
+}
+
 /// One channel: one addon catalog item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
@@ -189,12 +313,18 @@ struct Entry {
     /// at `/stream/<type>/<id>`, so a catalog this shim treats as channels must carry the type
     /// its addon declared, not the shim's word for it.
     type_: String,
+    imported_url: Option<String>,
+    group: Option<String>,
+    source_label: Option<String>,
 }
 
 impl Entry {
     /// The guide's channel id, which is also the tune's `{channel}` segment: path-safe by
     /// construction because it is derived from the number.
     fn grid_key(&self) -> String {
+        if self.imported_url.is_some() {
+            return format!("playlist-{}", self.session_id());
+        }
         format!("nuvio-{}", self.vcn)
     }
 
@@ -268,9 +398,26 @@ fn entries(shim: &Arc<Shim>) -> Vec<Entry> {
                 name: clean_name(&meta.name),
                 thumb: meta.poster.unwrap_or_default(),
                 type_: catalog.type_.clone(),
+                imported_url: None,
+                group: Some(catalog.title.clone()),
+                source_label: catalog.key.split('/').next().map(str::to_owned),
             });
         }
     }
+    // Fork Nuvio: add imported channels after the addon lineup, preserving its numbers.
+    let imported = imported_playlist(shim);
+    out.extend(imported.lists.iter().flat_map(|(source, list)| {
+        list.channels.iter().map(move |channel| Entry {
+        id: format!("playlist:{source}:{}", channel.id),
+        vcn: String::new(),
+        name: channel.name.clone(),
+        thumb: channel.logo.clone().unwrap_or_default(),
+        type_: "tv".into(),
+        imported_url: Some(channel.stream_url.clone()),
+        group: channel.group.clone(),
+        source_label: Some("M3U".into()),
+        })
+    }));
     for (i, entry) in out.iter_mut().enumerate() {
         entry.vcn = (FIRST_VCN + i).to_string();
     }
@@ -595,7 +742,10 @@ fn ensure_playlist_walk(shim: &Arc<Shim>, session: &str) -> WalkOutcome {
         return WalkOutcome::Refused;
     };
     let started = Instant::now();
-    let candidates = streams_with(shim, &entry.type_, &entry.id);
+    let candidates = match entry.imported_url {
+        Some(url) => vec![(url, Vec::new())],
+        None => streams_with(shim, &entry.type_, &entry.id),
+    };
     plx_base::eventlog::log(&format!(
         "livetv: playlist walk session={session} item={} candidates={}",
         entry.id,
@@ -983,6 +1133,7 @@ pub(crate) fn channels(shim: &Arc<Shim>) -> Response {
             json!({
                 "id": e.grid_key(), "gridKey": e.grid_key(), "vcn": e.vcn,
                 "thumb": e.thumb, "title": e.name, "callSign": e.name,
+                "group": e.group, "sourceLabel": e.source_label,
             })
         })
         .collect();
@@ -1005,22 +1156,29 @@ pub(crate) fn grid(shim: &Arc<Shim>, req: &Request) -> Response {
     let start = window_start(at);
     let until = bound(req, "beginsAt").unwrap_or(start + WINDOW_STEP_SECONDS * 3);
     let floor = bound(req, "endsAt").unwrap_or(start);
-    let metadata: Vec<Value> = entries(shim)
-        .iter()
-        .filter_map(|e| {
-            let (begins, ends) = (start, start + AIRING_SECONDS);
-            (ends >= floor && begins <= until).then(|| {
-                json!({
-                    "ratingKey": e.id, "type": "movie", "title": e.name,
-                    "thumb": e.thumb, "summary": "",
-                    "Media": [{
-                        "channelVcn": e.vcn, "channelIdentifier": e.grid_key(),
-                        "protocol": "livetv", "beginsAt": begins, "endsAt": ends, "onAir": true,
-                    }],
-                })
+    let imported = imported_playlist(shim);
+    let mut metadata = Vec::new();
+    for entry in entries(shim) {
+        let airing = |title: &str, summary: &str, begins: i64, ends: i64| {
+            json!({
+                "ratingKey": entry.id, "type": "movie", "title": title,
+                "thumb": entry.thumb, "summary": summary,
+                "Media": [{
+                    "channelVcn": entry.vcn, "channelIdentifier": entry.grid_key(),
+                    "protocol": "livetv", "beginsAt": begins, "endsAt": ends,
+                    "onAir": begins <= at && at < ends,
+                }],
             })
-        })
-        .collect();
+        };
+        if let Some((source, id)) = entry.id.strip_prefix("playlist:").and_then(|key| key.split_once(':')) {
+            if let Some(programmes) = imported.lists.get(source).and_then(|list| list.guide.get(id)) {
+                metadata.extend(programmes.iter().filter(|p| p.end > floor && p.start < until)
+                    .map(|p| airing(&p.title, p.description.as_deref().unwrap_or(""), p.start, p.end)));
+            }
+        } else if start + AIRING_SECONDS >= floor && start <= until {
+            metadata.push(airing(&entry.name, "", start, start + AIRING_SECONDS));
+        }
+    }
     Response::json(&container(json!({ "Metadata": metadata })))
 }
 
@@ -2371,7 +2529,7 @@ mod tests {
 
     #[test]
     fn a_channel_number_is_path_safe_and_a_session_is_its_item_hash() {
-        let entry = Entry { id: "nuvio_sport_cdn_ch_xx_tv-2-sport-dk".into(), vcn: "104".into(), name: "Tv 2 Sport".into(), thumb: String::new(), type_: "tv".into() };
+        let entry = Entry { id: "nuvio_sport_cdn_ch_xx_tv-2-sport-dk".into(), vcn: "104".into(), name: "Tv 2 Sport".into(), thumb: String::new(), type_: "tv".into(), imported_url: None, group: None, source_label: None };
         assert_eq!(entry.grid_key(), "nuvio-104");
         assert!(Entry::session_id(&entry).bytes().all(|b| b.is_ascii_hexdigit()));
         let same = Entry { vcn: "7".into(), ..entry.clone() };
@@ -2594,3 +2752,7 @@ mod tests {
         assert!(err.contains("overflow"), "{err}");
     }
 }
+
+#[cfg(test)]
+#[path = "shim_livetv_import_tests.rs"]
+mod import_tests;

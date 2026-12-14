@@ -900,16 +900,13 @@ fn the_root_row_reads_server_order_unless_a_saved_order_is_in_effect() {
     assert_eq!(root_value(DirectorySnapshot::default().view()), msg::library_order_value_server(), "no libraries yet");
 }
 
-// Fork Nuvio: the root no longer lists Favorite libraries or Library order — the fork's shim
-// serves two synthetic sections from one server, so there are no real libraries to favourite
-// or order. The page and its record stay dormant underneath (see root_form).
 #[test]
-fn the_fork_root_hides_favorite_libraries_and_library_order_but_keeps_under_posters() {
+fn the_fork_root_offers_favorite_libraries_and_library_order() {
     let _g = plx_base::testlock::serial();
     let mut form = FormTable::<RootId, Action, SettingsPage>::page(super::super::super::registry::BAND);
     form.set(root_form(&super::super::text_fit_tests::base_root_inputs()), None);
-    assert_eq!(form.index_of(&RootId::Favourites), None, "Favorite libraries is not offered");
-    assert_eq!(form.index_of(&RootId::LibraryOrder), None, "Library order is not offered");
+    assert!(form.index_of(&RootId::Favourites).is_some());
+    assert!(form.index_of(&RootId::LibraryOrder).is_some());
     assert!(form.index_of(&RootId::UnderPosters).is_some(), "Under posters stays");
     assert_eq!(sentence_for(Some(&RootId::LibraryOrder)), plx_os::i18n::msg::library_order_row_detail());
 }

@@ -74,6 +74,8 @@ TARGETS = {
     "ws_frame": ("ws", 20000),
     "owp_json": ("owp", 70000),
     "owp_party": ("owp", 4096),
+    # Fork Nuvio: malformed M3U, Xtream JSON and XMLTV imports.
+    "livetv_import": ("livetv", 65536),
 }
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -385,8 +387,22 @@ def write_seeds():
     for name, data in {"zeros": bytes(64), "ramp": bytes(range(256)), "steps": bytes([0, 1] + [0, 0, 2, 1, 3, 0] * 20)}.items():
         put(seeds / "owp_party", name, data)
 
+    # Fork Nuvio: each seed's leading byte selects the parser. Xtream uses a NUL between its replies.
+    put(seeds / "livetv_import", "m3u", b'\x00#EXTM3U x-tvg-url="../epg.xml"\r\n'
+        b'#EXTINF:-1 tvg-id="news" group-title="News, World",News #1\r\n../news.m3u8\r\n')
+    put(seeds / "livetv_import", "xtream", b'\x01[{"stream_id":1,"name":"News","category_id":"1",'
+        b'"epg_channel_id":"news"}]\x00[{"category_id":1,"category_name":"News"}]')
+    put(seeds / "livetv_import", "xmltv", b'\x02<tv><channel id="news"><display-name>News</display-name>'
+        b'</channel><programme channel="news" start="20261214233000 -0300" stop="20261215004500 -0300">'
+        b'<title>News &amp; Weather</title></programme></tv>')
+
     words = schema_words()
     dicts = seeds / "dict"
+    put(dicts, "livetv.dict", dict_entries([
+        "#EXTM3U", "#EXTINF", "x-tvg-url", "tvg-id", "tvg-name", "group-title",
+        "https://", ".m3u8", "stream_id", "category_id", "epg_channel_id",
+        "<tv>", "<channel", "<programme", "<title>", "start=", "stop=", "&amp;",
+    ]))
     put(dicts, "hud.dict", dict_entries(words) + '"PK\\x03\\x04"\n"PK\\x01\\x02"\n"PK\\x05\\x06"\n"manifest.json"\n"hud.json"\n"assets/"\n')
     put(dicts, "zip.dict", '"PK\\x03\\x04"\n"PK\\x01\\x02"\n"PK\\x05\\x06"\n"manifest.json"\n"hud.json"\n"assets/"\n"\\x00\\x00"\n"\\xff\\xff\\xff\\xff"\n')
     put(dicts, "svg.dict", dict_entries([

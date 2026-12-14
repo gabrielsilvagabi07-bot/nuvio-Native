@@ -23,15 +23,31 @@ pub fn seeders_fact(seeders: Option<u32>) -> Option<String> {
     seeders.filter(|n| *n > 0).map(|n| format!("\u{25b2} {n}"))
 }
 
-/// [`stream_row`] with the source named on it or not. A row on its OWN addon's page omits it —
-/// the page's title band already says whose streams these are.
-pub fn stream_row_with(choice: &plx_plex::plex::nuvio::StreamChoice, addon: bool) -> Row {
+/// Compact source row, with the add-on name omitted when the surrounding page already names it.
+pub fn stream_row_with(choice: &plx_plex::plex::nuvio::StreamChoice, show_addon: bool) -> Row {
+    source_row(choice, show_addon, false)
+}
+
+/// A detailed pre-play card. On a single add-on page the heading provides the add-on name.
+pub fn playback_card(
+    choice: &plx_plex::plex::nuvio::StreamChoice,
+    show_addon: bool,
+    colored_descriptions: bool,
+) -> Row {
+    let mut row = source_row(choice, show_addon, true);
+    row.detail_ink = colored_descriptions.then_some(plx_ui::theme::STREAM_DESCRIPTION_INK);
+    row
+}
+
+fn source_row(choice: &plx_plex::plex::nuvio::StreamChoice, addon: bool, multiline: bool) -> Row {
     if let Some(title) = choice.formatted_title.as_deref() {
         return Row::new(title).server_label()
             .detail(choice.formatted_detail.clone().unwrap_or_default()).server_detail();
     }
     let mut facts = Vec::new();
     if !choice.transport.is_empty() { facts.push(choice.transport.clone()); }
+    if !choice.container.is_empty() { facts.push(choice.container.to_uppercase()); }
+    if choice.cached { facts.push(plx_os::i18n::msg::browse_streams_filter_cached().to_owned()); }
     // A P2P stream LEADS with its seeder count: whether anybody is still seeding decides whether
     // the stream plays at all.
     if let Some(fact) = seeders_fact(choice.seeders) {
@@ -40,13 +56,27 @@ pub fn stream_row_with(choice: &plx_plex::plex::nuvio::StreamChoice, addon: bool
     if let Some(codec) = &choice.video_codec { facts.push(codec.to_uppercase()); }
     if choice.hdr.contains("DolbyVision") { facts.push("Dolby Vision".into()); }
     else if choice.hdr != "None" && !choice.hdr.is_empty() { facts.push(choice.hdr.clone()); }
-    if let Some(codec) = &choice.audio_codec { facts.push(codec.to_uppercase()); }
-    if let Some(size) = choice.size_bytes { facts.push(format!("{:.1} GB", size as f64 / 1_000_000_000.0)); }
-    if let Some(rate) = choice.bitrate_kbps { facts.push(format!("{:.1} Mbps", rate as f64 / 1000.0)); }
+    let mut metadata = Vec::new();
+    if let Some(codec) = &choice.audio_codec { metadata.push(codec.to_uppercase()); }
+    if let Some(size) = choice.size_bytes { metadata.push(format!("{:.1} GB", size as f64 / 1_000_000_000.0)); }
+    if let Some(rate) = choice.bitrate_kbps { metadata.push(format!("{:.1} Mbps", rate as f64 / 1000.0)); }
     if addon {
-        if let Some(addon) = &choice.addon { facts.push(addon.clone()); }
+        if let Some(addon) = &choice.addon { metadata.push(addon.clone()); }
     }
-    Row::new(&choice.label).server_label().detail(facts.join(" · ")).server_detail()
+    if !choice.languages.is_empty() { metadata.push(choice.languages.join(" / ")); }
+    let filename = choice.filename.as_deref().filter(|name| !name.is_empty());
+    let detail = if multiline {
+        [
+            (!facts.is_empty()).then(|| facts.join(" · ")),
+            (!metadata.is_empty()).then(|| metadata.join(" · ")),
+            filename.map(str::to_owned),
+        ].into_iter().flatten().collect::<Vec<_>>().join("\n")
+    } else {
+        facts.extend(metadata);
+        facts.extend(filename.map(str::to_owned));
+        facts.join(" · ")
+    };
+    Row::new(&choice.label).server_label().detail(detail).server_detail()
 }
 
 /// A stream's addon, as the picker groups by it: the shim's `addon_name`, or the fallback word
@@ -693,5 +723,158 @@ mod tests {
             }
         }
         plx_ui::table::assert_no_fit_failures(&out);
+    }
+}
+
+/// Combinable constraints over the credential-free facts returned by the shim.
+/// A missing cache or language flag does not become a positive match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamFilter {
+    Mp4,
+    Cached,
+    Portuguese,
+    Uhd,
+    FullHd,
+}
+
+impl StreamFilter {
+    pub const ALL: [Self; 5] = [Self::Mp4, Self::Cached, Self::Portuguese, Self::Uhd, Self::FullHd];
+
+    pub fn label(self) -> &'static str {
+        use plx_os::i18n::msg;
+        match self {
+            Self::Mp4 => msg::browse_streams_filter_mp4(),
+            Self::Cached => msg::browse_streams_filter_cached(),
+            Self::Portuguese => msg::browse_streams_filter_portuguese(),
+            Self::Uhd => "4K",
+            Self::FullHd => "1080p",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamFilters(u8);
+
+impl StreamFilters {
+    pub fn active(self, filter: StreamFilter) -> bool {
+        self.0 & filter.bit() != 0
+    }
+
+    pub fn toggle(&mut self, filter: StreamFilter) {
+        self.0 ^= filter.bit();
+    }
+
+    pub fn mask(self) -> u8 {
+        self.0
+    }
+
+    pub fn matches(self, stream: &plx_plex::plex::nuvio::StreamChoice) -> bool {
+        use StreamFilter::*;
+        if self.active(Mp4) && !stream.container.eq_ignore_ascii_case("mp4") {
+            return false;
+        }
+        if self.active(Cached) && !stream.cached {
+            return false;
+        }
+        if self.active(Portuguese) && !stream.languages.iter().any(|language| {
+            let language = language.trim().to_lowercase();
+            let primary = language.split(['-', '_']).next().unwrap_or_default();
+            matches!(primary, "pt" | "por" | "portuguese" | "português")
+        }) {
+            return false;
+        }
+        if !self.active(Uhd) && !self.active(FullHd) {
+            return true;
+        }
+        let height = stream.height.or_else(|| {
+            let label = stream.label.to_ascii_lowercase();
+            if label.contains("2160p") || label.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s == "4k") {
+                Some(2160)
+            } else if label.contains("1080p") {
+                Some(1080)
+            } else {
+                None
+            }
+        });
+        (self.active(Uhd) && height.is_some_and(|h| h >= 2160))
+            || (self.active(FullHd) && height == Some(1080))
+    }
+}
+
+#[cfg(test)]
+mod stream_filter_tests {
+    use super::{StreamFilter::*, StreamFilters};
+    use plx_plex::plex::nuvio::StreamChoice;
+
+    #[test]
+    fn playback_card_keeps_filename_and_metadata_separately_and_honors_color_setting() {
+        let choice = StreamChoice {
+            label: "1080p".into(),
+            addon: Some("Example".into()),
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+            languages: vec!["pt-BR".into()],
+            filename: Some("example.mp4".into()),
+            ..Default::default()
+        };
+        let row = super::playback_card(&choice, true, true);
+        assert_eq!(row.detail.lines().collect::<Vec<_>>(), [
+            "MP4 · H264", "AAC · Example · pt-BR", "example.mp4"
+        ]);
+        assert!(row.detail_ink.is_some());
+        let neutral = super::playback_card(&choice, false, false);
+        assert_eq!(neutral.detail_ink, None);
+        assert!(!neutral.detail.contains("Example"));
+    }
+
+    #[test]
+    fn playback_card_preserves_formatted_lines() {
+        let choice = StreamChoice {
+            formatted_title: Some("Custom title".into()),
+            formatted_detail: Some("Line 1\nLine 2".into()),
+            ..Default::default()
+        };
+        let row = super::playback_card(&choice, false, false);
+        assert_eq!(row.label, "Custom title");
+        assert_eq!(row.detail, "Line 1\nLine 2");
+    }
+
+    #[test]
+    fn containers_cache_and_language_combine_without_changing_stream_identity() {
+        let mut filters = StreamFilters::default();
+        for flag in [Mp4, Cached, Portuguese] {
+            filters.toggle(flag);
+        }
+        let choice = StreamChoice {
+            index: 42,
+            container: "MP4".into(),
+            cached: true,
+            languages: vec!["pt-BR".into()],
+            ..Default::default()
+        };
+        let missing = StreamChoice { index: 17, cached: false, ..choice.clone() };
+        let passed: Vec<_> = [missing, choice].iter().filter(|s| filters.matches(s)).map(|s| s.index).collect();
+        assert_eq!(passed, [42]);
+    }
+
+    #[test]
+    fn resolutions_form_one_group_and_other_constraints_still_apply() {
+        let mut filters = StreamFilters::default();
+        for flag in [Uhd, FullHd, Cached] {
+            filters.toggle(flag);
+        }
+        let uhd = StreamChoice { label: "4K DV".into(), cached: true, ..Default::default() };
+        let hd = StreamChoice { height: Some(1080), ..uhd.clone() };
+        let low = StreamChoice { height: Some(720), ..uhd.clone() };
+        let uncached = StreamChoice { cached: false, ..hd.clone() };
+        assert!(filters.matches(&hd));
+        assert!(filters.matches(&uhd));
+        assert!(!filters.matches(&low));
+        assert!(!filters.matches(&uncached));
     }
 }

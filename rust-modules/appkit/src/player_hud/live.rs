@@ -211,6 +211,8 @@ mod tests {
 
     fn channel(begin_min: i64, end_min: i64) -> Channel {
         Channel {
+            group: None,
+            source_label: None,
             sid: plx_plex::plex::ServerId::from_raw(0),
             dvr: "7".into(),
             channel: "C101".into(),

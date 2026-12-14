@@ -290,6 +290,10 @@ pub struct HomeRowsView {
     pub watched_poster: bool,
     pub source_formatter: String,
     pub source_template: String,
+    pub source_filter_mode: String,
+    pub source_filter_pattern: String,
+    pub source_colored: bool,
+    pub source_glass: bool,
     pub external_audio_language: String,
     pub limit: Option<usize>,
     pub rows: Vec<(String, String, bool)>,
@@ -298,12 +302,15 @@ pub struct HomeRowsView {
 pub enum HomeRowsEdit {
     PosterBadges { imdb: bool, watched: bool },
     SourceFormatter { mode: String, template: String },
+    SourceFilter { mode: String, pattern: String },
+    SourceAppearance { colored: bool, glass: bool },
     ExternalAudioLanguage(String),
     Limit(Option<usize>),
     Visibility { key: String, visible: bool },
 }
 
 pub enum PreferenceCmd {
+    ImportLivePlaylist { url: String, reply: std::sync::mpsc::Sender<Result<usize, String>> },
     // Fork Nuvio: the shared Settings runner reads and writes the Home catalog choices off-frame.
     HomeRows {
         edit: Option<HomeRowsEdit>,
@@ -2173,6 +2180,7 @@ pub mod word {
     pub const DIAGNOSTICS: &str = "diagnostics";
     // Fork Nuvio: the Settings > Addons page's route/heartbeat word (`SettingsPage::Addons`).
     pub const ADDONS: &str = "addons";
+    pub const NUVIO_SOURCES: &str = "nuvio-sources";
     // Fork Nuvio: Settings > Home catalogues' route/heartbeat word.
     pub const HOME_CATALOGUES: &str = "home-catalogues";
     // Fork Nuvio: Settings > Profiles' route/heartbeat word.
@@ -4074,6 +4082,7 @@ mod a11y_coverage_tests {
                 SettingsPage::Diagnostics => Covered("Settings::Diagnostics", || surface(SettingsPage::Diagnostics)),
                 // Fork Nuvio: the Addons page is mounted like any other Settings page.
                 SettingsPage::Addons => Covered("Settings::Addons", || surface(SettingsPage::Addons)),
+                SettingsPage::NuvioSources => Covered("Settings::NuvioSources", || surface(SettingsPage::NuvioSources)),
                 // Fork Nuvio: Home catalogues likewise.
                 SettingsPage::HomeCatalogues => Covered("Settings::HomeCatalogues", || surface(SettingsPage::HomeCatalogues)),
                 SettingsPage::NuvioProfiles => Covered("Settings::NuvioProfiles", || surface(SettingsPage::NuvioProfiles)),
@@ -4127,6 +4136,7 @@ mod a11y_coverage_tests {
                 SettingsPage::Picker(PickerKind::Quality),
                 SettingsPage::Diagnostics,
                 SettingsPage::Addons,
+                SettingsPage::NuvioSources,
                 SettingsPage::HomeCatalogues,
                 SettingsPage::NuvioProfiles,
                 SettingsPage::NuvioAvatarPicker(1),

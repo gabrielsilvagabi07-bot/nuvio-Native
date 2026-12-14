@@ -99,7 +99,7 @@ fn step_handled(s: &mut LiveTvScreen, view: LiveTvView<'_>, focus: Option<u32>, 
 }
 
 fn channel(vcn: &str, name: &str) -> Channel {
-    Channel { sid: plx_plex::plex::ServerId::UNSET, dvr: "7".into(), channel: format!("C{vcn}"),
+    Channel { group: None, source_label: None, sid: plx_plex::plex::ServerId::UNSET, dvr: "7".into(), channel: format!("C{vcn}"),
         vcn: vcn.into(), name: name.into(), thumb: format!("/logos/{vcn}.jpg"),
         airings: Airings::on_then(LiveAiring { thumb: format!("/programmes/{vcn}.jpg"), ..LiveAiring::new("Family Show", 20, 100) }, Vec::new()) }
 }
@@ -1681,8 +1681,8 @@ fn a_filter_with_no_programme_reads_out_and_leaves_the_control_the_only_stop() {
     assert!(matches!(screen.page.mode, Mode::BrowseNone(_)));
     assert_eq!(screen.page.readout().as_deref(), Some("0 of 1"));
     let context = cx(view, Some(FILTER_ELEM));
-    assert_eq!(StackPage::<TestHost>::plain_len(&screen.page, Sec::Head), 4, "the three scopes and the filter control");
-    assert_eq!(StackPage::<TestHost>::plain_elem(&screen.page, Sec::Head, 3), Some(FILTER_ELEM));
+    assert_eq!(StackPage::<TestHost>::plain_len(&screen.page, Sec::Head), 7, "four views plus filter, search, and playlist import");
+    assert_eq!(StackPage::<TestHost>::plain_elem(&screen.page, Sec::Head, 4), Some(FILTER_ELEM));
     assert!(StackPage::<TestHost>::cards(&screen.page, &context, Sec::Browse).is_none(), "no grid");
     assert_eq!(
         StackPage::<TestHost>::seat_override(&screen.page, &context, Sec::Head, plx_ui::screen::Placed { rect: Rect::FULL, rest_rect: Rect::FULL, clip: Rect::FULL, index: None }),
@@ -1903,8 +1903,11 @@ fn the_grid_moves_along_and_between_rows_and_up_from_the_first_row_reaches_the_h
     assert!(links.contains(&Link { from: HEAD_GROUP, dir: Dir::Down, to: BROWSE_GROUP }));
     // the header row's own walk: the scopes, then the filter control as its last stop
     assert_eq!(move_from(&screen, view, GUIDE_ELEM, Dir::Right), Some(BROWSE_ELEM));
-    assert_eq!(move_from(&screen, view, BROWSE_ELEM, Dir::Right), Some(FILTER_ELEM));
-    assert_eq!(move_from(&screen, view, FILTER_ELEM, Dir::Right), None);
+    assert_eq!(move_from(&screen, view, BROWSE_ELEM, Dir::Right), Some(LIST_ELEM));
+    assert_eq!(move_from(&screen, view, LIST_ELEM, Dir::Right), Some(FILTER_ELEM));
+    assert_eq!(move_from(&screen, view, FILTER_ELEM, Dir::Right), Some(SEARCH_ELEM));
+    assert_eq!(move_from(&screen, view, SEARCH_ELEM, Dir::Right), Some(IMPORT_ELEM));
+    assert_eq!(move_from(&screen, view, IMPORT_ELEM, Dir::Right), None);
     // the grid scrolls a row and the header row goes up with it
     let header = |screen: &LiveTvScreen| Focusable::<TestHost>::place(screen, &FILTER_ELEM, &cx(view, None), At::Drawn).expect("the control is placed").rect;
     for frame in 1..=60 {
@@ -2100,4 +2103,82 @@ fn the_header_row_is_drawn_where_its_control_is_placed_at_a_scroll() {
     for ((text, y_top), (_, y_now)) in runs_top.iter().zip(&runs_now) {
         assert!((y_now - y_top - (placed_now - placed_top)).abs() < 0.5, "{text:?} is drawn {} from where it stood, the control is placed {}", y_now - y_top, placed_now - placed_top);
     }
+}
+
+#[test]
+fn playlist_import_uses_native_keyboard_and_reloads_the_lineup_after_success() {
+    let (store, mut screen) = seeded();
+    let view = store.view();
+    let out = step(&mut screen, view, Some(IMPORT_ELEM), &ScreenEvent::Activate(IMPORT_ELEM));
+    assert!(out.iter().any(|event| matches!(event.fx, Fx::Deliver(_, Delivery::Keyboard { up: true }))));
+
+    let PlaylistImport::Editing(buffer) = &mut screen.page.playlist else { panic!("expected URL editor"); };
+    *buffer = plx_ui::text_buffer::TextBuffer::new("https://example.test/list.m3u".into(), 0);
+    let out = step(&mut screen, view, Some(IMPORT_ELEM), &ScreenEvent::Input(InputEvent {
+        at: Tick::default(),
+        source: plx_machine::machine::Source::Script,
+        kind: InputKind::Key { key: Key::Ok, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false },
+    }));
+    let reply = out.into_iter().find_map(|event| match event.fx {
+        Fx::App(AppFx::Preferences(PreferenceCmd::ImportLivePlaylist { url, reply })) => {
+            assert_eq!(url, "https://example.test/list.m3u");
+            Some(reply)
+        }
+        _ => None,
+    }).expect("playlist import effect");
+    reply.send(Ok(2)).unwrap();
+
+    let out = step(&mut screen, view, Some(IMPORT_ELEM), &ScreenEvent::Tick(Tick::default()));
+    assert!(out.iter().any(|event| matches!(event.fx, Fx::App(AppFx::Store(StoreId::LiveTv, StoreCmd::LiveTv(LiveTvCmd::Retry))))));
+    assert!(matches!(screen.page.playlist, PlaylistImport::Imported(2)));
+}
+
+#[test]
+fn channel_search_filters_the_lineup_by_name_or_virtual_number() {
+    let (store, mut screen) = seeded();
+    screen.page.search = "cArToOn".into();
+    screen.page.synced = None;
+    assert!(screen.page.sync(store.view(), Some(NOW), Some(0)));
+    assert_eq!(screen.page.airings, vec![1]);
+    assert!(screen.page.rest.is_empty());
+
+    screen.page.search = "103".into();
+    screen.page.synced = None;
+    assert!(screen.page.sync(store.view(), Some(NOW), Some(0)));
+    assert!(screen.page.airings.is_empty());
+    assert_eq!(screen.page.rest, vec![2]);
+
+    screen.page.search = "no such channel".into();
+    screen.page.synced = None;
+    assert!(screen.page.sync(store.view(), Some(NOW), Some(0)));
+    assert_eq!(screen.page.mode, Mode::Empty);
+}
+
+#[test]
+fn channel_list_preserves_lineup_order_and_filters_by_category() {
+    let (mut store, mut screen) = seeded();
+    let grouped = |number: &str, title: &str, group: &str| Channel {
+        group: Some(group.into()),
+        ..channel(number, title)
+    };
+    store.install_for_test(vec![
+        grouped("101", "A", "News"),
+        grouped("102", "B", "Music"),
+        grouped("103", "C", "News"),
+    ]);
+    let view = store.view();
+    step(&mut screen, view, Some(LIST_ELEM), &ScreenEvent::PressCommit(PressId(3)));
+    assert_eq!(screen.page.mode, Mode::List);
+    assert_eq!(screen.page.list, [0, 1, 2]);
+    assert_eq!(screen.page.categories, ["Music", "News"]);
+
+    step(&mut screen, view, Some(CATEGORY_ELEM), &ScreenEvent::PressCommit(PressId(4)));
+    assert_eq!(screen.page.list, [1]);
+    step(&mut screen, view, Some(CATEGORY_ELEM), &ScreenEvent::PressCommit(PressId(5)));
+    assert_eq!(screen.page.list, [0, 2]);
+
+    let mut links = Vec::new();
+    Screen::<TestHost>::links(&screen, &mut links);
+    assert!(links.contains(&Link { from: HEAD_GROUP, dir: Dir::Down, to: LIST_GROUP }));
+    assert_eq!(move_from(&screen, view, FIRST_CARD_ELEM, Dir::Down), Some(FIRST_CARD_ELEM + 4));
 }

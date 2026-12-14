@@ -2500,6 +2500,7 @@ fn ok_on_a_live_tv_channel_tunes_it_and_holding_it_opens_no_item_menu() {
     let mut state = plx_data::pms::PmsState::default();
     let adapter = std::sync::Arc::new(plx_data::pms::PmsAdapter::default());
     let channel = plx_data::livetv::Channel {
+            group: None, source_label: None,
         sid: plx_plex::plex::ServerId::UNSET,
         dvr: "7".into(),
         channel: "C101.242.ersatztv.org".into(),
@@ -8197,6 +8198,7 @@ fn recent_channels_row_draws_channel_plates_live_caption_and_places_at_bottom_by
     plx_data::pms::seed_for_test(&mut state, &adapter, 2, plx_data::pms::HubState::Ready);
     let snapshot = plx_data::pms::hubs_snapshot(&state);
     let channel = plx_data::livetv::Channel {
+            group: None, source_label: None,
         sid: plx_plex::plex::ServerId::from_raw(1),
         dvr: "7".into(),
         channel: "C101".into(),

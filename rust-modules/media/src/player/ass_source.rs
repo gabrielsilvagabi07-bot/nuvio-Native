@@ -750,7 +750,7 @@ pub fn font_snapshot() -> (u64, Arc<[Font]>) {
     let fonts = store.fonts.get_or_insert_with(|| Arc::from([])).clone();
     (store.generation, fonts)
 }
-/// Fork Rofocale11: reuse retained packets as a sync reference without reopening the media.
+/// Fork Nuvio: reuse retained packets as a sync reference without reopening the media.
 /// The Feed already holds every supported text track, including the ones
 /// the viewer has not selected. Snapshot the event Arc without restyling it.
 pub(super) fn sync_reference(track: i32) -> Option<Arc<[Event]>> {

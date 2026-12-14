@@ -9,7 +9,7 @@ use plx_screens::registry::{ContentReq, HomeReq, PlayIntent};
 use plx_ui::dispatch::Tap;
 
 fn channel(vcn: &str, name: &str) -> Channel {
-    Channel { sid: plx_plex::plex::ServerId::from_raw(0), dvr: "7".into(),
+    Channel { group: None, source_label: None, sid: plx_plex::plex::ServerId::from_raw(0), dvr: "7".into(),
         channel: format!("C{vcn}.242.ersatztv.org"), vcn: vcn.into(), name: name.into(),
         thumb: String::new(),
         airings: plx_data::livetv::Airings::on_then(plx_data::livetv::LiveAiring::new("Family Show", 0, 0), Vec::new()) }

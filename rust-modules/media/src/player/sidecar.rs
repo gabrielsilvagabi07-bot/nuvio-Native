@@ -59,7 +59,7 @@ use std::time::{Duration, Instant};
 use super::text_ass;
 use super::text_style::TextStyle;
 
-// Fork Rofocale11: align an external file against the Feed's retained text
+// Fork Nuvio: align an external file against the Feed's retained text
 // cues, with the same selection fence used for sidecar download and display.
 mod sync;
 use sync::SyncJob;

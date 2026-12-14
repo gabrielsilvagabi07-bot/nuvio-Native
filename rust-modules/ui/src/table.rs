@@ -123,6 +123,8 @@ pub struct Row {
     pub label_origin: Origin,
     pub detail: String, // optional sub-line ("" = none)
     pub detail_origin: Origin,
+    /// Optional detail ink off the focus pill, leaving its contrast treatment intact.
+    pub detail_ink: Option<[f32; 4]>,
     pub badges: Vec<Badge>,
     pub checked: bool, // shows the leading checkmark (the ACTIVE item)
     /// A **switch** rather than a choice: `Some(on)` states itself as the word `On`/`Off` at the
@@ -208,6 +210,7 @@ impl Row {
             label_origin: Origin::default(),
             detail: String::new(),
             detail_origin: Origin::default(),
+            detail_ink: None,
             badges: Vec::new(),
             checked: false,
             toggle: None,
@@ -2413,7 +2416,11 @@ impl TableView {
             // while the badges sat on the title's line: right-aligned and row-centred, a chip now
             // occupies the sub-line's band too, and an unbounded sub-line would run under it.
             if !row.detail.is_empty() {
-                let sub = if row.disabled { theme::DISABLED.label } else { on_pill(dimc, theme::scrim_black(0.6)) };
+                let sub = if row.disabled {
+                    theme::DISABLED.label
+                } else {
+                    on_pill(row.detail_ink.unwrap_or(dimc), theme::scrim_black(0.6))
+                };
                 for (index, line) in row.detail.lines().take(5).enumerate() {
                     let detail = plx_gfx::text::elide_by(line, text_w, false, |t| {
                         measure.width_str(t, theme::size::CAPTION, false)

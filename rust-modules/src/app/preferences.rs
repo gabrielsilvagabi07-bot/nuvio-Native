@@ -55,7 +55,15 @@ fn choose_setting(choice: Choice, reply: Sender<bool>) {
 
 pub(super) fn execute(command: PreferenceCmd) {
     match command {
-        // Fork Rofocale11: Home shelf choices belong to the in-process Nuvio shim.
+        PreferenceCmd::ImportLivePlaylist { url, reply } => {
+            plx_base::task::spawn_small("live-playlist", move || {
+                let outcome = super::nuvio::handle().ok_or_else(|| "Live TV is unavailable".to_string())
+                    .and_then(|handle| plx_pmsshim::shim_livetv::import_playlist(&handle.shim, &url));
+                let _ = reply.send(outcome);
+                plx_machine::present::wake_from_worker();
+            });
+        }
+        // Fork Nuvio: Home shelf choices belong to the in-process Nuvio shim.
         PreferenceCmd::HomeRows { edit, reply } => {
             let _ = plx_base::storage_worker::submit_retained(move || {
                 let _ = reply.send(super::nuvio::home_rows_settings(edit));

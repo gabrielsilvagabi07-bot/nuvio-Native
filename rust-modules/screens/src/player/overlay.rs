@@ -838,10 +838,12 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 }
                 if let Panel::Tracks(panel) = &mut self.panel {
                     let Some(list) = list else {
-                        panel.order_external_audio(Vec::new(), false);
+                        panel.stop_external_audio_search();
                         return Handled::Yes;
                     };
-                    panel.order_external_audio(list.tracks.iter().map(|track| track.id).collect(), !list.complete);
+                    panel.order_external_audio(
+                        list.tracks.iter().map(|track| track.id).collect(), list.sources.clone(), !list.complete,
+                    );
                     if let Some(item) = H::metadata(cx).playing() {
                         let known: std::collections::HashSet<_> = item.audio.iter().map(|track| track.id).collect();
                         let tracks: Vec<_> = list.tracks.iter().filter(|track| !known.contains(&track.id)).cloned().collect();

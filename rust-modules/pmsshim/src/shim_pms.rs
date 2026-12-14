@@ -1562,6 +1562,7 @@ pub struct Shim {
     /// Live TV sessions opened through the addon-backed guide (`shim_livetv`): the stream's
     /// request headers and the segments its last playlist named.
     live: Mutex<crate::shim_livetv::LiveSessions>,
+    pub(crate) imported_live: std::sync::OnceLock<Mutex<Arc<crate::shim_livetv::ImportedPlaylist>>>,
     keys: Keys,
     /// The account-watch mirror state: watch rows, push throttle, durable
     /// outbox and the timeline queue (see `WatchSync`).
@@ -4928,6 +4929,7 @@ impl Shim {
             workers,
             cfg,
             live: Mutex::new(crate::shim_livetv::LiveSessions::default()),
+            imported_live: Default::default(),
             metas,
             enrich: EnrichCache::open_with_store(store.clone(), dir.as_deref()),
             role_fill_attempts: Mutex::new(HashMap::new()),
@@ -7862,6 +7864,7 @@ impl Shim {
         let mut pending = Vec::with_capacity(2);
         let mut incomplete = false;
         let mut tracks = Vec::new();
+        let mut track_sources = serde_json::Map::new();
         let slot = self.stream_state.streams.lock().unwrap_or_else(|e| e.into_inner()).get(&rk).cloned();
         let sources = slot.map(|slot| slot.state.lock().unwrap_or_else(|e| e.into_inner()).streams.clone())
             .unwrap_or_default();
@@ -7910,8 +7913,13 @@ impl Shim {
                 }) else { continue };
                 let compatibility = (duration_delta > 2_000, fps_delta.is_none_or(|d| d > 0.05),
                     duration_delta, expected_codec != Some(audio.codec.as_str()), !audio.default);
+                let id = plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle);
+                track_sources.insert(id.to_string(), json!({
+                    "addon_id": source.addon_id, "addon": source.addon_name,
+                    "quality": info.resolution_label(), "cached": info.cached,
+                }));
                 tracks.push((compatibility, json!({
-                    "id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle),
+                    "id": id,
                     "index": handle, "streamType": 2, "codec": audio.codec,
                     "samplingRate": audio.sample_rate, "channels": audio.channels,
                     "language": audio.language, "languageCode": audio.language,
@@ -7951,7 +7959,7 @@ impl Shim {
         drop(scan);
         let complete = ranked.done && !incomplete;
         tracks.sort_by_key(|(compatibility, _)| *compatibility);
-        Response::json(&json!({"complete": complete,
+        Response::json(&json!({"complete": complete, "sources": track_sources,
             "tracks": tracks.into_iter().map(|(_, track)| track).collect::<Vec<_>>()}))
     }
 
@@ -13327,7 +13335,7 @@ impl Shim {
                 if req.q("retry").is_some_and(|v| v == "1") {
                     self.retry_streams(rk);
                 }
-                let Ranked { streams: ranked, subs, done, subs_done, subs_faulted, faulted, failed, retry_after_ms } =
+                let Ranked { streams: mut ranked, subs, done, subs_done, subs_faulted, faulted, failed, retry_after_ms } =
                     self.ranked(rk, &ident, None, Duration::ZERO, false);
                 // An episode click reaches this poll when the source picker opens:
                 // warm that episode's crowd markers in the background NOW, so the
@@ -13348,6 +13356,9 @@ impl Shim {
                 // routinely answer seconds after the last stream. A fault is reported separately:
                 // an empty list from a dead addon is NOT the same as a title with no streams.
                 let (format, template) = self.account.source_formatter();
+                let (mode, pattern) = self.account.source_filter();
+                let (colored, glass) = self.account.source_appearance();
+                crate::shim_source_format::filter_ranked(&mut ranked, &mode, &pattern);
                 let template = crate::shim_source_format::parse(&template).ok();
                 let summaries: Vec<_> = ranked.iter().map(|(i, source)| {
                     let mut row = shim_media::summary_json(*i, source);
@@ -13358,6 +13369,8 @@ impl Shim {
                     "subtitlesComplete": subs_done, "subtitlesFaulted": subs_faulted,
                     "faulted": faulted, "failed": failed, "retryAfterMs": retry_after_ms,
                     "streams": summaries,
+                    "coloredDescriptions": colored,
+                    "frostedGlass": glass,
                     "subtitles": subs.iter().map(|s| json!({
                         "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected
                     })).collect::<Vec<_>>()}))
@@ -17304,7 +17317,10 @@ mod playback_regressions {
             started: Instant::now(),
             state: Mutex::new(SlotState {
                 streams: urls.into_iter().map(|url| Stream {
-                    url: Some(url), ..Default::default()
+                    url: Some(url),
+                    addon_id: "fixture.audio".into(),
+                    addon_name: "Fixture Audio".into(),
+                    ..Default::default()
                 }).collect(),
                 done: true,
                 ..Default::default()
@@ -17321,6 +17337,9 @@ mod playback_regressions {
         let tracks = body["tracks"].as_array().unwrap();
         assert_eq!(tracks.len(), 204);
         assert!(tracks[0]["title"].as_str().unwrap().ends_with("Track 204"));
+        let donor = tracks[0]["id"].as_i64().unwrap().to_string();
+        assert_eq!(body["sources"][donor.as_str()]["addon_id"], "fixture.audio");
+        assert_eq!(body["sources"][donor.as_str()]["addon"], "Fixture Audio");
     }
 
 

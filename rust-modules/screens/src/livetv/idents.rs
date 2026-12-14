@@ -139,6 +139,7 @@ mod tests {
 
     fn channel(key: &str) -> Channel {
         Channel {
+            group: None, source_label: None,
             sid: ServerId::from_raw(1), dvr: "7".into(), channel: key.into(), vcn: "2".into(), name: "Name".into(), thumb: String::new(),
             airings: plx_data::livetv::Airings::default(),
         }

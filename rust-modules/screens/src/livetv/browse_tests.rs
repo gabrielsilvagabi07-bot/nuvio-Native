@@ -16,6 +16,7 @@ fn channel(vcn: &str, now: Option<(&str, i64, i64)>, later: Vec<LiveAiring>) -> 
         None => Airings::default().with_later(later),
     };
     Channel {
+        group: None, source_label: None,
         sid: ServerId::from_raw(1), dvr: "7".into(), channel: format!("C{vcn}"), vcn: vcn.into(), name: format!("Channel {vcn}"),
         thumb: String::new(), airings,
     }

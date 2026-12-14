@@ -35,6 +35,12 @@ enum AddonId {
     SourceFormat(usize),
     SourceTemplate,
     SourceSave,
+    FilterMode(usize),
+    FilterPattern,
+    FilterImport,
+    FilterSave,
+    SourceColored,
+    SourceGlass,
     HomeLimit,
     ImdbPoster,
     WatchedPoster,
@@ -51,6 +57,12 @@ impl FormId for AddonId {
             AddonId::SourceFormat(index) => HOME_KEY_BASE - 10 - *index as u32,
             AddonId::SourceTemplate => HOME_KEY_BASE - 20,
             AddonId::SourceSave => HOME_KEY_BASE - 21,
+            AddonId::FilterMode(index) => HOME_KEY_BASE - 30 - *index as u32,
+            AddonId::FilterPattern => HOME_KEY_BASE - 33,
+            AddonId::FilterImport => HOME_KEY_BASE - 34,
+            AddonId::FilterSave => HOME_KEY_BASE - 35,
+            AddonId::SourceColored => HOME_KEY_BASE - 36,
+            AddonId::SourceGlass => HOME_KEY_BASE - 37,
             AddonId::ImdbPoster => HOME_KEY_BASE - 2,
             AddonId::WatchedPoster => HOME_KEY_BASE - 3,
             AddonId::HomeLimit => HOME_KEY_BASE,
@@ -66,11 +78,31 @@ enum AddonAction {
     SourceFormat(usize),
     SourceTemplate,
     SourceSave,
+    FilterMode(usize),
+    FilterPattern,
+    FilterImport,
+    FilterSave,
+    SourceColored,
+    SourceGlass,
     HomeLimit,
     ImdbPoster,
     WatchedPoster,
     HomeToggle(usize),
     ExternalAudioLanguage,
+}
+
+const FILTER_MODES: [&str; 3] = ["off", "require", "prefer"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceEditor { Template, Pattern, Import }
+
+#[derive(Default)]
+struct SourceDrafts<'a> {
+    template: Option<&'a str>,
+    pattern: Option<&'a str>,
+    mode: Option<usize>,
+    import: bool,
+    sources_only: bool,
 }
 
 /// The pure builder over a supplied inventory, so a fit test can exercise the real form without
@@ -81,7 +113,7 @@ fn addons_form(
     home: Option<&HomeRowsView>,
     pending: bool,
     failed: bool,
-    draft: Option<&str>,
+    draft: SourceDrafts<'_>,
 ) -> Form<AddonId, AddonAction, SettingsPage> {
     let mut section = FormSection::new("");
     // an action row, not a toggle — there is no persistent on/off state to store.
@@ -105,7 +137,7 @@ fn addons_form(
             Row::new(name).server_label().toggle(*enabled),
         );
     }
-    let form = Form::new().section(section);
+    let form = if draft.sources_only { Form::new() } else { Form::new().section(section) };
     let Some(home) = home else { return form };
     let limit = home.limit.map_or_else(
         || plx_os::i18n::msg::settings_home_rows_unlimited().into(),
@@ -152,6 +184,26 @@ fn addons_form(
             .detail(plx_os::i18n::msg::settings_external_audio_hint()),
     ).disabled(pending);
     use plx_os::i18n::msg;
+    let appearance = FormSection::new("")
+        .item(AddonId::SourceColored, RowKind::Toggle, AddonAction::SourceColored,
+            Row::new(msg::settings_sources_colored()).toggle(home.source_colored)).disabled(pending)
+        .item(AddonId::SourceGlass, RowKind::Toggle, AddonAction::SourceGlass,
+            Row::new(msg::settings_sources_glass()).toggle(home.source_glass)).disabled(pending);
+    let mut filter = FormSection::new(msg::settings_sources_filter());
+    for (index, label) in [msg::settings_sources_filter_off(), msg::settings_sources_filter_require(),
+        msg::settings_sources_filter_prefer()].into_iter().enumerate()
+    {
+        let checked = draft.mode.map_or(home.source_filter_mode == FILTER_MODES[index], |mode| mode == index);
+        filter = filter.item(AddonId::FilterMode(index), RowKind::Choice, AddonAction::FilterMode(index),
+            Row::new(label).checked(checked)).disabled(pending);
+    }
+    let pattern = draft.pattern.unwrap_or(&home.source_filter_pattern);
+    filter = filter.item(AddonId::FilterPattern, RowKind::Button, AddonAction::FilterPattern,
+        Row::new(msg::settings_sources_filter_pattern()).value(if draft.import { &home.source_filter_pattern } else { pattern }).server_value()).disabled(pending)
+        .item(AddonId::FilterImport, RowKind::Button, AddonAction::FilterImport,
+            Row::new(msg::settings_sources_filter_import()).value(if draft.import { pattern } else { "JSON" }).server_value()).disabled(pending)
+        .item(AddonId::FilterSave, RowKind::Button, AddonAction::FilterSave,
+            Row::new(msg::settings_sources_filter_save()).detail(msg::settings_sources_filter_hint())).disabled(pending);
     let mut format = FormSection::new(msg::settings_sources_formatter());
     for (index, (mode, label, detail)) in [
         ("native", msg::settings_sources_native(), msg::settings_sources_native_hint()),
@@ -163,7 +215,7 @@ fn addons_form(
                 .checked(home.source_formatter == *mode)).disabled(pending);
     }
     format = format.item(AddonId::SourceTemplate, RowKind::Button, AddonAction::SourceTemplate,
-        Row::new(msg::settings_sources_edit()).value(draft.unwrap_or(&home.source_template))
+        Row::new(msg::settings_sources_edit()).value(draft.template.unwrap_or(&home.source_template))
             .server_value()).disabled(pending)
         .item(AddonId::SourceSave, RowKind::Button, AddonAction::SourceSave,
             Row::new(msg::settings_sources_save())).disabled(pending)
@@ -172,7 +224,11 @@ fn addons_form(
     if failed {
         format = format.note(msg::settings_sources_error());
     }
-    form.section(format).section(audio).section(rows)
+    if draft.sources_only {
+        form.section(appearance).section(filter).section(format)
+    } else {
+        form.section(format).section(audio).section(rows)
+    }
 }
 
 struct AddonsState {
@@ -184,7 +240,10 @@ struct AddonsState {
     home_pending: bool,
     home_failed: bool,
     template_draft: Option<plx_ui::text_buffer::TextBuffer>,
-    editing_template: bool,
+    editor: Option<SourceEditor>,
+    filter_draft: Option<plx_ui::text_buffer::TextBuffer>,
+    filter_mode: Option<usize>,
+    filter_import: bool,
 }
 
 impl LogicalState for AddonsState {
@@ -199,12 +258,19 @@ impl LogicalState for AddonsState {
         w.bool(self.syncing);
         w.bool(self.home_pending);
         w.bool(self.home_failed);
-        w.bool(self.editing_template);
+        w.u8(self.editor.map_or(0, |editor| editor as u8 + 1));
+        w.str(self.filter_draft.as_ref().map_or("", |draft| draft.text()));
+        w.u32(self.filter_mode.map_or(u32::MAX, |mode| mode as u32));
+        w.bool(self.filter_import);
         w.str(self.template_draft.as_ref().map_or("", |draft| draft.text()));
         if let Some(home) = &self.home {
             w.bool(true);
             w.str(&home.source_formatter);
             w.str(&home.source_template);
+            w.str(&home.source_filter_mode);
+            w.str(&home.source_filter_pattern);
+            w.bool(home.source_colored);
+            w.bool(home.source_glass);
             w.str(&home.external_audio_language);
             w.u32(home.limit.map_or(u32::MAX, |limit| limit as u32));
             w.u32(home.rows.len() as u32);
@@ -224,25 +290,37 @@ impl LogicalState for AddonsState {
 
 pub struct AddonsPage {
     entry: EntryId,
+    sources_only: bool,
     form: FormTable<AddonId, AddonAction, SettingsPage>,
     state: AddonsState,
     /// remaining frame time for the transient "Syncing…" label. No wall clock,
     /// no IO — the screen only counts the `dt` the frame pump already gives it.
     sync_left: Option<Duration>,
     home_reply: Option<Receiver<Option<HomeRowsView>>>,
+    filter_save_pending: bool,
 }
 
 impl AddonsPage {
     pub fn new(entry: EntryId) -> Self {
+        Self::with_scope(entry, false)
+    }
+
+    pub fn new_sources(entry: EntryId) -> Self {
+        Self::with_scope(entry, true)
+    }
+
+    fn with_scope(entry: EntryId, sources_only: bool) -> Self {
         let addons = plx_plex::plex::nuvio::installed_addons();
         let mut page = Self {
             entry,
+            sources_only,
             form: FormTable::page(super::super::registry::BAND),
             state: AddonsState {
-                sel: RowKey(0), addons, syncing: false, home: None, home_pending: false, home_failed: false, template_draft: None, editing_template: false,
+                sel: RowKey(0), addons, syncing: false, home: None, home_pending: false, home_failed: false, template_draft: None, editor: None, filter_draft: None, filter_mode: None, filter_import: false,
             },
             sync_left: None,
             home_reply: None,
+            filter_save_pending: false,
         };
         page.rebuild(None);
         page
@@ -253,7 +331,13 @@ impl AddonsPage {
         self.form.set(addons_form(
             &self.state.addons, self.state.syncing, self.state.home.as_ref(),
             self.state.home_pending, self.state.home_failed,
-            self.state.template_draft.as_ref().map(|draft| draft.text()),
+            SourceDrafts {
+                template: self.state.template_draft.as_ref().map(|draft| draft.text()),
+                pattern: self.state.filter_draft.as_ref().map(|draft| draft.text()),
+                mode: self.state.filter_mode,
+                import: self.state.filter_import,
+                sources_only: self.sources_only,
+            },
         ), keep.as_ref());
         self.state.sel = self.form.key_at(self.form.table.sel.max(0) as usize).map_or(RowKey(0), |k| k);
     }
@@ -262,6 +346,7 @@ impl AddonsPage {
         if self.home_reply.is_some() {
             return;
         }
+        self.filter_save_pending = matches!(edit, Some(HomeRowsEdit::SourceFilter { .. }));
         let (reply, receipt) = mpsc::channel();
         self.home_reply = Some(receipt);
         self.state.home_pending = true;
@@ -274,11 +359,26 @@ impl AddonsPage {
     fn poll_home_rows(&mut self, fx: &mut Effects<'_, InnerHost>) {
         let Some(receipt) = &self.home_reply else { return };
         match receipt.try_recv() {
-            Ok(Some(home)) => self.state.home = Some(home),
+            Ok(Some(home)) => {
+                let initial = self.state.home.is_none();
+                self.state.home = Some(home);
+                if self.filter_save_pending {
+                    self.state.filter_draft = None;
+                    self.state.filter_import = false;
+                    self.state.filter_mode = None;
+                }
+                if initial && self.sources_only {
+                    self.rebuild(Some(AddonId::SourceColored));
+                    fx.push(Fx::Deliver(MachineId::Instance(InstanceId(0)), Delivery::Screen(ScreenEvent::Enter(Enter::Fresh {
+                        focus: FocusTarget::Elem(FocusKey { entry: self.entry, elem: AddonId::SourceColored.key().0 }),
+                    }))));
+                }
+            }
             Ok(None) | Err(TryRecvError::Disconnected) => self.state.home_failed = true,
             Err(TryRecvError::Empty) => return,
         }
         self.home_reply = None;
+        self.filter_save_pending = false;
         self.state.home_pending = false;
         self.rebuild(self.form.selected_id().cloned());
         fx.invalidate(Provenance::Landing(MachineId::Instance(InstanceId(0))));
@@ -287,7 +387,8 @@ impl AddonsPage {
     fn view(&self) -> TableScreen<'_> {
         TableScreen::new(
             Header::new(RouteLayout::screen(), Some(plx_os::i18n::msg::settings_title()),
-                plx_os::i18n::msg::settings_addons_title(), plx_os::i18n::msg::settings_addons_detail()),
+                if self.sources_only { plx_os::i18n::msg::settings_sources_title() } else { plx_os::i18n::msg::settings_addons_title() },
+                if self.sources_only { "" } else { plx_os::i18n::msg::settings_addons_detail() }),
             &self.form.table, GroupId(0), self.entry,
         ).keyed(&self.form)
     }
@@ -325,7 +426,7 @@ impl AddonsPage {
                 if let Some(home) = &self.state.home {
                     self.state.template_draft.get_or_insert_with(||
                         plx_ui::text_buffer::TextBuffer::new(home.source_template.clone(), home.source_template.len()));
-                    self.state.editing_template = true;
+                    self.state.editor = Some(SourceEditor::Template);
                     fx.push(Fx::Deliver(MachineId::Instance(InstanceId(0)), Delivery::Keyboard { up: true }));
                     self.rebuild(Some(AddonId::SourceTemplate));
                     fx.invalidate(Provenance::Input);
@@ -337,6 +438,42 @@ impl AddonsPage {
                         .map_or_else(|| home.source_template.clone(), |draft| draft.text().to_owned());
                     self.request_home_rows(Some(HomeRowsEdit::SourceFormatter {
                         mode: "custom".into(), template,
+                    }), fx);
+                }
+            }
+            Some(AddonAction::FilterMode(mode)) => {
+                self.state.filter_mode = Some(mode);
+                self.rebuild(Some(AddonId::FilterMode(mode)));
+                fx.invalidate(Provenance::Input);
+            }
+            Some(action @ (AddonAction::FilterPattern | AddonAction::FilterImport)) => {
+                let importing = action == AddonAction::FilterImport;
+                if let Some(home) = &self.state.home {
+                    let value = if importing { "" } else { &home.source_filter_pattern };
+                    if self.state.filter_import != importing || self.state.filter_draft.is_none() {
+                        self.state.filter_draft = Some(plx_ui::text_buffer::TextBuffer::new(value.into(), value.len()));
+                    }
+                    self.state.filter_import = importing;
+                    self.state.editor = Some(if importing { SourceEditor::Import } else { SourceEditor::Pattern });
+                    fx.push(Fx::Deliver(MachineId::Instance(InstanceId(0)), Delivery::Keyboard { up: true }));
+                    fx.invalidate(Provenance::Input);
+                }
+            }
+            Some(AddonAction::FilterSave) => {
+                if let Some(home) = &self.state.home {
+                    let mode = if self.state.filter_import { "import" } else {
+                        self.state.filter_mode.map_or(home.source_filter_mode.as_str(), |mode| FILTER_MODES[mode])
+                    };
+                    let pattern = self.state.filter_draft.as_ref()
+                        .map_or(home.source_filter_pattern.as_str(), |draft| draft.text());
+                    self.request_home_rows(Some(HomeRowsEdit::SourceFilter { mode: mode.into(), pattern: pattern.into() }), fx);
+                }
+            }
+            Some(action @ (AddonAction::SourceColored | AddonAction::SourceGlass)) => {
+                if let Some(home) = &self.state.home {
+                    self.request_home_rows(Some(HomeRowsEdit::SourceAppearance {
+                        colored: home.source_colored ^ (action == AddonAction::SourceColored),
+                        glass: home.source_glass ^ (action == AddonAction::SourceGlass),
                     }), fx);
                 }
             }
@@ -384,7 +521,7 @@ fn next_limit(limit: Option<usize>) -> Option<usize> {
 impl Machine<InnerHost> for AddonsPage {
     type Ev = ScreenEvent<InnerHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, InnerHost>, fx: &mut Effects<'_, InnerHost>) -> Handled {
-        if self.state.editing_template {
+        if let Some(editor) = self.state.editor {
             use plx_machine::machine::{InputKind, TextEdit, Edge};
             if let ScreenEvent::Input(input) = ev {
                 let edit = match &input.kind {
@@ -396,20 +533,28 @@ impl Machine<InnerHost> for AddonsPage {
                     _ => None,
                 };
                 if let Some(edit) = edit {
-                    if let Some(draft) = &mut self.state.template_draft {
+                    let draft = match editor {
+                        SourceEditor::Template => &mut self.state.template_draft,
+                        SourceEditor::Pattern | SourceEditor::Import => &mut self.state.filter_draft,
+                    };
+                    if let Some(draft) = draft {
                         let mut next = draft.clone();
                         next.edit(&edit);
                         if next.text().len() <= 4096 { *draft = next; }
                     }
-                    self.rebuild(Some(AddonId::SourceTemplate));
+                    self.rebuild(Some(match editor {
+                        SourceEditor::Template => AddonId::SourceTemplate,
+                        SourceEditor::Pattern => AddonId::FilterPattern,
+                        SourceEditor::Import => AddonId::FilterImport,
+                    }));
                     fx.invalidate(Provenance::Input);
                     return Handled::Yes;
                 }
                 if matches!(&input.kind, InputKind::SystemKeyboard(false)
                     | InputKind::Key { key: Key::Back | Key::Ok, edge: Edge::Down, .. }) {
-                    self.state.editing_template = false;
+                    self.state.editor = None;
                     fx.push(Fx::Deliver(MachineId::Instance(InstanceId(0)), Delivery::Keyboard { up: false }));
-                    self.rebuild(Some(AddonId::SourceSave));
+                    self.rebuild(Some(if editor == SourceEditor::Template { AddonId::SourceSave } else { AddonId::FilterSave }));
                     fx.invalidate(Provenance::Input);
                     return Handled::Yes;
                 }
@@ -461,7 +606,9 @@ impl Machine<InnerHost> for AddonsPage {
 plx_ui::focusable_via_view!(AddonsPage, InnerHost, view);
 
 impl Screen<InnerHost> for AddonsPage {
-    fn name(&self) -> &'static str { super::super::registry::word::ADDONS }
+    fn name(&self) -> &'static str {
+        if self.sources_only { super::super::registry::word::NUVIO_SOURCES } else { super::super::registry::word::ADDONS }
+    }
     fn state(&self) -> &dyn LogicalState { &self.state }
     fn crumb(&self, _cx: &Cx<'_, InnerHost>) -> Option<Cow<'_, str>> { Some(Cow::Borrowed(plx_os::i18n::msg::settings_title())) }
     fn prepare(&mut self, _b: &mut Budget, _cx: &Cx<'_, InnerHost>) {}
@@ -495,12 +642,16 @@ mod tests {
                 watched_poster: true,
                 source_formatter: "native".into(),
                 source_template: String::new(),
+                source_filter_mode: "off".into(),
+                source_filter_pattern: String::new(),
+                source_colored: true,
+                source_glass: true,
                 external_audio_language: String::new(),
                 limit: None,
                 rows: vec![("catalog".into(), "A catalog title".into(), true)],
             };
             for failed in [false, true] {
-                form.set(addons_form(&addons, false, Some(&home), false, failed, None), None);
+                form.set(addons_form(&addons, false, Some(&home), false, failed, SourceDrafts::default()), None);
                 out.extend(form.table.app_fit_failures(RouteLayout::screen().sectioned_table().w, language.tag()));
             }
         }
@@ -523,7 +674,7 @@ mod tests {
             ("a".into(), "Alpha".into(), true),
             ("b".into(), "Beta".into(), false),
         ];
-        let form = addons_form(&addons, false, None, false, false, None);
+        let form = addons_form(&addons, false, None, false, false, SourceDrafts::default());
         let mut table: FormTable<AddonId, AddonAction, SettingsPage> = FormTable::page(crate::registry::BAND);
         table.set(form, None);
         // row 0 is the Sync action, the addon toggles follow it.

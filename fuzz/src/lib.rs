@@ -14,6 +14,8 @@ use plx_appkit::hud_format::bundle::{archive, valid_path, MAX_MEMBER_BYTES};
 use plx_appkit::hud_format::{codes, Finding, MAX_NEAREST};
 
 pub mod signing;
+#[cfg(test)]
+mod livetv_import;
 
 /// The lint shape every finding must have (`hud_format/tests.rs`, `assert_lint_shaped`): a code of the
 /// table with its own rule and severity, an RFC 6901 pointer, a message and a hint, at most

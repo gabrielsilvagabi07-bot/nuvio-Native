@@ -17,16 +17,23 @@ pub(crate) enum Pill {
     Search,
 }
 
-/// The strip's destination keys in strip order: Home, one key per type pill, Live TV when tunable
-/// channels are available, the Watchlist bookmark, Search. The one place that order is written;
-/// `refresh` publishes it and the pill maps below read it, so no map assumes Search's index.
+/// Publish the navigation in display order so focus and routing share the same keys.
 fn strip_keys(directory: DirectoryView<'_>, live_tv: bool) -> Vec<u32> {
     let mut keys = vec![widgets::TAB_KEY_HOME];
-    keys.extend((0..directory.tab_count()).filter_map(|i| directory.tab_kind(i)).map(|kind| match kind {
-        SecKind::Movie => widgets::TAB_KEY_MOVIES,
-        SecKind::Show => widgets::TAB_KEY_SHOWS,
-    }));
-    if live_tv { keys.push(widgets::TAB_KEY_LIVETV); }
+    let types = (0..directory.tab_count()).filter_map(|i| directory.tab_kind(i));
+    let mut live_pending = live_tv;
+    for kind in types {
+        if live_pending && kind == SecKind::Show {
+            // Fork Nuvio: TV sits between Movies and Series in the top navigation.
+            keys.push(widgets::TAB_KEY_LIVETV);
+            live_pending = false;
+        }
+        keys.push(match kind {
+            SecKind::Movie => widgets::TAB_KEY_MOVIES,
+            SecKind::Show => widgets::TAB_KEY_SHOWS,
+        });
+    }
+    if live_pending { keys.push(widgets::TAB_KEY_LIVETV); }
     keys.push(widgets::TAB_KEY_WATCHLIST);
     keys.push(widgets::TAB_KEY_SEARCH);
     keys
@@ -469,12 +476,12 @@ mod tests {
         };
         snapshot.refresh(&plx_ui::fixture::FixtureMeasure, directory.view(), true);
         assert_eq!(snapshot.keys, vec![widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
+            widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
         let words: Vec<&str> = snapshot.faces.iter().filter_map(|face| match face {
             TabFace::Label(word) => Some(word.as_str()),
             TabFace::Icon(_) => None,
         }).collect();
-        assert_eq!(&words[..4], &["Home", "Movies", "TV Shows", "Live TV"]);
+        assert_eq!(&words[..4], &["Home", "Movies", "Live TV", "TV Shows"]);
         assert_eq!(snapshot.faces.last(), Some(&TabFace::Icon(Icon::Search)));
         assert_eq!(snapshot.faces[snapshot.faces.len() - 2], TabFace::Icon(Icon::Bookmark),
             "the Watchlist bookmark sits just before Search");
@@ -482,7 +489,7 @@ mod tests {
         snapshot.members(0, None, 0.0, &mut members);
         assert_eq!(members.iter().map(|member| member.elem).collect::<Vec<_>>(),
             vec![widgets::TAB_KEY_CHIP, widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-                widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
+                widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
     }
 
     #[test]
@@ -523,11 +530,11 @@ mod tests {
         let directory = directory(&[SecKind::Movie, SecKind::Show]);
         let view = directory.view();
         assert_eq!(strip_keys(view, true), vec![widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
-        assert_eq!(pill_of(view, true, Pill::LiveTv), Some(3));
+            widgets::TAB_KEY_LIVETV, widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_WATCHLIST, widgets::TAB_KEY_SEARCH]);
+        assert_eq!(pill_of(view, true, Pill::LiveTv), Some(2));
         assert_eq!(pill_of(view, true, Pill::Watchlist), Some(4));
         assert_eq!(pill_of(view, true, Pill::Search), Some(5));
-        assert_eq!(pill_at(view, true, 3), Pill::LiveTv);
+        assert_eq!(pill_at(view, true, 2), Pill::LiveTv);
         assert_eq!(pill_at(view, true, 4), Pill::Watchlist);
         assert_eq!(pill_at(view, true, 5), Pill::Search);
     }
@@ -571,7 +578,7 @@ mod tests {
         snapshot.refresh_with_profile(measure, directory.view(), true, captured);
         let tv_generation = snapshot.labels().generation;
         assert_eq!(snapshot.keys, strip_keys(directory.view(), true));
-        assert_eq!(snapshot.faces[3], TabFace::Label(plx_os::i18n::msg::browse_chrome_live_tv().into()));
+        assert_eq!(snapshot.faces[2], TabFace::Label(plx_os::i18n::msg::browse_chrome_live_tv().into()));
         assert_eq!(snapshot.faces.len(), no_tv_faces.len() + 1);
         assert_eq!(snapshot.widths.len(), no_tv_widths.len() + 1);
         assert_eq!(tv_generation, initial_generation.wrapping_add(1), "the renderer must refresh its cached labels");

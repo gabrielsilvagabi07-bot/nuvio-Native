@@ -66,6 +66,7 @@ impl Harness {
         // the Channels shelf is a lineup with no guide data and nothing tuned
         let programmes = row != Shelf::Channels;
         store.install_for_test((0..n).map(|i| plx_data::livetv::Channel {
+            group: None, source_label: None,
             sid: plx_plex::plex::ServerId::UNSET, dvr: "1".into(), channel: format!("c{i}"),
             vcn: i.to_string(), name: format!("Channel {i}"), thumb: String::new(),
             airings: if programmes {

@@ -56,6 +56,7 @@ const HOST: InstanceId = InstanceId(9);
 
 fn channel(vcn: &str) -> Channel {
     Channel {
+        group: None, source_label: None,
         sid: ServerId::UNSET,
         dvr: "7".into(),
         channel: format!("C{vcn}"),

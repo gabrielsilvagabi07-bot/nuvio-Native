@@ -673,7 +673,7 @@ fn a_profile_publication_shows_the_stored_recent_row_with_no_tune() {
     // What the handoff's restore leaves: the process-global seat, and the door seeded from the record.
     seat_globally("");
     plx_media::route::restore_install_rows(&session::load());
-    let channel = |n: &str| plx_data::livetv::Channel { sid, dvr: "7".into(), channel: format!("C{n}"), vcn: n.into(),
+    let channel = |n: &str| plx_data::livetv::Channel { group: None, source_label: None, sid, dvr: "7".into(), channel: format!("C{n}"), vcn: n.into(),
         name: format!("Channel {n}"), thumb: String::new(),
         airings: plx_data::livetv::Airings::default() };
     crate::app::adapters::stores::refill_client_keys(&mut rig.retained.client_keys);

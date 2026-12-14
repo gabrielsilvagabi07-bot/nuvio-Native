@@ -7633,14 +7633,15 @@ pub fn demux(
                 // native audio-track selection: feed the chosen Nth audio stream (FEED_SHARED.desired_
                 // audio_idx, set by the track menu), else the pipeline's best/default audio.
                 let want_aidx = session.clock().desired_audio_idx();
-                // Fork Rofocale11: open a donor only for an explicit external track.
+                // Fork Nuvio: open a donor only for an explicit external track.
                 // The video, subtitles and all ordinary seeks still belong to the primary Part.
                 let donor = if want_aidx >= plx_base::local_server::AUDIO_HANDLE_BASE {
                     let observer = session.observer();
+                    let media = session.media();
                     let opened = plx_base::local_server::resolve_audio(want_aidx, &origin.base(), &path)
                         .and_then(|source| {
                             let (src, size) = dash::dash_open_track("external audio", &source.url, aq_p,
-                                &|msg| session.media().record(msg), observer.as_ref(), &transport).ok()?;
+                                &|msg| media.record(msg), observer.as_ref(), &transport).ok()?;
                             let input = dash::dash_input("external audio", src, size, aq_p, Arc::clone(&observer), &transport).ok()?;
                             let index = nth_audio_stream(input.fmt, source.track)?;
                             Some((input, index))
@@ -8184,7 +8185,7 @@ pub fn demux(
                     break;
                 }
 
-                // Fork Rofocale11: optional speech measurement on a separate bounded worker.
+                // Fork Nuvio: optional speech measurement on a separate bounded worker.
                 let mut audio_probe = None::<crate::ff_audio_sync::Probe>;
                 let mut anchor_taken = false;
                 // The video lane's pre-audio headroom (`PreAudioHeadroom`): granted at the first

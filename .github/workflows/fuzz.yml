@@ -46,6 +46,10 @@ on:
       - 'rust-modules/appkit/src/hud_format/**'
       - 'rust-modules/data/src/hudpacks.rs'
       - 'rust-modules/data/src/hudpacks/**'
+      # Fork Nuvio: changes to live playlist and programme import affect the new fuzz target.
+      - 'rust-modules/data/src/livetv/iptv.rs'
+      - 'rust-modules/data/src/epg.rs'
+      - 'rust-modules/data/src/epg/**'
       - 'rust-modules/ui/src/rec/strict_json.rs'
       - 'rust-modules/net/src/ws.rs'
       - 'rust-modules/net/src/ws/**'
@@ -62,11 +66,11 @@ on:
   workflow_dispatch:
     inputs:
       secs:
-        description: 'Seconds per target (11 targets run one after another; the step stops at 100 minutes)'
+        description: 'Seconds per target (12 targets run one after another; the step stops at 100 minutes)'
         type: string
         default: '300'
       target:
-        description: 'One target (admit, bundle_read, archive_read, svg_check, address_parse, catalog_parse, catalog_verify, catalog_cache, ws_frame, owp_json, owp_party); empty runs all'
+        description: 'One target (admit, bundle_read, archive_read, svg_check, address_parse, catalog_parse, catalog_verify, catalog_cache, ws_frame, owp_json, owp_party, livetv_import); empty runs all'
         type: string
         default: ''
 

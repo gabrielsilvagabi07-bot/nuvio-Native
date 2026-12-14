@@ -1534,11 +1534,11 @@ fn the_streams_picker_lists_addons_first_and_then_one_addons_streams() {
 
     let rows = &p.form().table.sections[0].rows;
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["Torrentio", "Sootio"], "the first level lists addons, not streams");
+    assert_eq!(labels, [plx_os::i18n::msg::browse_streams_all(), "Torrentio", "Sootio"]);
     let counts: Vec<Option<String>> = rows.iter().map(|r| r.value.clone()).collect();
-    assert_eq!(counts, [Some("2".into()), Some("1".into())], "each states its stream count");
+    assert_eq!(counts, [Some("3".into()), Some("2".into()), Some("1".into())]);
     assert_eq!(p.form().table.title(), None, "the first level carries no band");
-    assert_eq!(ids(&p).len(), 2);
+    assert_eq!(ids(&p).len(), 3 + StreamFilter::ALL.len());
 
     let p = picker(Some(5));
     assert_eq!(p.form().table.title().as_deref(), Some("Sootio"), "the band names the addon");
@@ -1562,7 +1562,7 @@ fn the_picker_drills_in_and_back_out_with_the_shared_page_slide() {
         p.form().index_of_key(RowKey(1)).and_then(|i| p.form().activate(i)),
         Some(plx_ui::form::Activation::Push(5)),
     );
-    p.menu.form_mut().table.sel = 1;
+    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
     p.push_stream_page(1);
     assert_eq!(p.stream_page(), Some(5), "named by the addon's first RANKED index");
     assert_eq!(p.form().table.title().as_deref(), Some("Sootio"));
@@ -1594,7 +1594,7 @@ fn the_picker_drills_in_and_back_out_with_the_shared_page_slide() {
 fn a_pop_whose_addon_was_dropped_by_a_rerank_goes_back_up() {
     let _serial = plx_base::testlock::serial();
     let mut p = picker(None);
-    p.menu.form_mut().table.sel = 1;
+    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
     p.push_stream_page(1);
     assert_eq!(p.stream_page(), Some(5));
 
@@ -1604,7 +1604,7 @@ fn a_pop_whose_addon_was_dropped_by_a_rerank_goes_back_up() {
 
     assert_eq!(p.stream_page(), None, "the emptied page goes back up");
     assert_eq!(p.menu.depth(), 0);
-    assert_eq!(p.form().selected_id(), Some(&AltId::addon(0, "Torrentio")),
+    assert_eq!(p.form().selected_id(), Some(&AltId::addon(ALL_STREAMS_PAGE, plx_os::i18n::msg::browse_streams_all())),
         "the fallback is the first surviving row, not the dropped opener");
 }
 
@@ -1725,7 +1725,7 @@ fn clicking_the_addon_title_band_pops_one_page() {
 
     let _serial = plx_base::testlock::serial();
     let mut p = picker(None);
-    p.menu.form_mut().table.sel = 1;
+    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
     p.push_stream_page(1);
     assert_eq!(p.stream_page(), Some(5));
     let cx = focus_and_hit::fixture_cx(None);
@@ -1749,7 +1749,7 @@ fn a_pop_reconciles_focus_to_the_opener_not_the_first_row() {
 
     let _serial = plx_base::testlock::serial();
     let mut p = picker(None);
-    p.menu.form_mut().table.sel = 1;
+    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
     p.push_stream_page(1);
     let stale = FocusKey { entry: p.entry, elem: 5 }; // the stream row we drilled into
     assert!(p.pop_stream_page());
@@ -1758,4 +1758,19 @@ fn a_pop_reconciles_focus_to_the_opener_not_the_first_row() {
     let cx = focus_and_hit::fixture_cx(Some(stale));
     let got = <AltSourcesScreen as Focusable<focus_and_hit::HostFixture>>::reconcile(&p, stale, &cx);
     assert_eq!(got.elem, 1, "focus returns to the addon row the viewer opened, not row 0");
+}
+
+#[test]
+fn streams_filters_keep_the_shim_index_for_selection() {
+    let choices = vec![
+        plx_plex::plex::nuvio::StreamChoice { index: 19, container: "mkv".into(), ..Default::default() },
+        plx_plex::plex::nuvio::StreamChoice { index: 31, container: "mp4".into(), cached: true, ..Default::default() },
+    ];
+    let mut filters = StreamFilters::default();
+    filters.toggle(StreamFilter::Mp4);
+    filters.toggle(StreamFilter::Cached);
+    let page = stream_page(&choices, false, false, filters, true, Some(ALL_STREAMS_PAGE)).unwrap();
+    let ids: Vec<_> = page.form.slots().into_iter().flatten().map(|binding| binding.id.clone()).collect();
+    assert!(ids.contains(&AltId::stream(31)));
+    assert!(!ids.contains(&AltId::stream(19)));
 }

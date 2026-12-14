@@ -73,7 +73,7 @@ mod shared_resources;
 mod subtitle_bitmap;
 use shared_resources::{AudioSwitch, Shared, Transport, AUDIO_PICK_WINDOW_MS};
 pub mod sidecar;
-// Fork Rofocale11: compare retained text cues to sidecars in Rust.
+// Fork Nuvio: compare retained text cues to sidecars in Rust.
 pub mod subtitle_sync;
 pub mod sub_charset; // legacy-encoding text subtitles (GBK, Big5, Shift_JIS, ...) read as UTF-8; decided once per track
 pub mod subside; // the media half of the side subtitle reader (the thread is `plx_play_feed::side_reader`; dev trigger `plxnative-subside`)

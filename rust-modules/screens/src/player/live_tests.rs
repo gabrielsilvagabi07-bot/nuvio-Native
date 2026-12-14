@@ -25,6 +25,7 @@ fn ch(n: u32) -> Channel {
         vcn: n.to_string(),
         name: format!("Station {n}"),
         thumb: String::new(),
+        group: None, source_label: None,
         airings: plx_data::livetv::Airings::on_then(
             plx_data::livetv::LiveAiring { thumb: format!("/art/{n}"), ..plx_data::livetv::LiveAiring::new(format!("Show {n}"), 0, 3_600) },
             Vec::new(),

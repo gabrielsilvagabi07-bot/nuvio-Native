@@ -36,15 +36,14 @@ fn ids(inputs: &RootInputs) -> Vec<RootId> {
 fn the_root_is_four_groups_of_rows_without_sub_lines() {
     let inputs = RootInputs { multi_user: true, ..inputs(true) };
     assert_eq!(ids(&inputs), vec![
-        // Fork Nuvio: Account stands first (Who's watching?), then Libraries; Favorite
-        // libraries and Library order are hidden (see root_form).
-        RootId::NuvioProfiles,
+        // Fork Nuvio: Account stands first, followed by the library and tab controls.
+        RootId::NuvioProfiles, RootId::Favourites, RootId::LibraryOrder,
         // Fork Nuvio: Home catalogues stands in Libraries above Under posters.
         RootId::HomeCatalogues,
         RootId::UnderPosters,
         RootId::Playback, RootId::AudioSubtitles,
         // Fork Nuvio: the Addons row sits between Playback and System.
-        RootId::Addons,
+        RootId::Addons, RootId::NuvioSources,
         RootId::Language, RootId::AutoSignIn, RootId::DetailAutoplay,
         RootId::Privacy, RootId::Diagnostics, RootId::Legal, RootId::About,
     ]);
@@ -77,7 +76,7 @@ fn the_signed_out_root_drops_every_signed_in_row() {
 // Fork Nuvio: the Addons, Home catalogues and Nuvio Profiles rows each added one 60px pitch to
 // the longest root; hiding Favorite libraries and Library order removes two pitches and the new
 // Account section header adds its own height (550 -> 496, measured with the real table builder).
-const ALL_ROWS_SCROLL: f32 = 496.0;
+const ALL_ROWS_SCROLL: f32 = 676.0;
 const ALL_ROWS_SCROLL_TOLERANCE: f32 = 6.0;
 
 /// Sv2s-R2: every conditional row at once is the board's longest root, and it scrolls.

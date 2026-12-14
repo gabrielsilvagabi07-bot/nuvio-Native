@@ -516,6 +516,35 @@ impl Account {
         })
     }
 
+    pub fn source_filter(&self) -> (String, String) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.extra.get("sourceFilterMode").and_then(Value::as_str).unwrap_or("off").into(),
+         prefs.extra.get("sourceFilterPattern").and_then(Value::as_str).unwrap_or("").into())
+    }
+
+    pub fn set_source_filter(&self, mode: String, pattern: String) -> bool {
+        let (current_mode, _) = self.source_filter();
+        let Some(rule) = crate::shim_source_format::FilterRule::read(mode, pattern, &current_mode)
+        else { return false };
+        self.update_extra(|extra| {
+            extra.insert("sourceFilterMode".into(), Value::String(rule.mode));
+            extra.insert("sourceFilterPattern".into(), Value::String(rule.pattern));
+        })
+    }
+
+    pub fn source_appearance(&self) -> (bool, bool) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.extra.get("sourceColoredDescriptions").and_then(Value::as_bool).unwrap_or(true),
+         prefs.extra.get("sourceFrostedGlass").and_then(Value::as_bool).unwrap_or(true))
+    }
+
+    pub fn set_source_appearance(&self, colored: bool, glass: bool) -> bool {
+        self.update_extra(|extra| {
+            extra.insert("sourceColoredDescriptions".into(), Value::Bool(colored));
+            extra.insert("sourceFrostedGlass".into(), Value::Bool(glass));
+        })
+    }
+
     pub fn external_audio_language(&self) -> String {
         self.prefs.lock().unwrap_or_else(|e| e.into_inner())
             .extra.get("externalAudioLanguage").and_then(Value::as_str).unwrap_or("").to_owned()

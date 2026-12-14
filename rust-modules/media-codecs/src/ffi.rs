@@ -375,7 +375,7 @@ plx_base::dynlib! {
     ] {
     fn avcodec_version() -> c_uint;
     fn av_packet_alloc() -> *mut AVPacket;
-    // Fork Rofocale11: share the packet buffer with the optional sync worker.
+    // Fork Nuvio: share the packet buffer with the optional sync worker.
     fn av_packet_clone(pkt: *const AVPacket) -> *mut AVPacket;
     fn av_packet_free(pkt: *mut *mut AVPacket);
     fn av_packet_unref(pkt: *mut AVPacket);
@@ -401,7 +401,7 @@ plx_base::dynlib! {
     // libavcodec.so.57 avcodec_parameters_alloc avcodec_parameters_free`, 2026-07-29) — the stub
     // .so links either way, so this is checked, not assumed.
     fn avcodec_parameters_alloc() -> *mut AVCodecParameters;
-    // Fork Rofocale11: the speech worker opens its decoder from a private copy.
+    // Fork Nuvio: the speech worker opens its decoder from a private copy.
     fn avcodec_parameters_copy(dst: *mut AVCodecParameters, src: *const AVCodecParameters) -> c_int;
     fn avcodec_parameters_free(par: *mut *mut AVCodecParameters);
     fn avcodec_find_encoder_by_name(name: *const c_char) -> *const AVCodec;

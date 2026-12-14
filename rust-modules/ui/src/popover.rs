@@ -890,6 +890,14 @@ impl Popover {
         self.ground_done();
     }
 
+    /// Draw an opaque material while retaining the same geometry, clipping and hand-back.
+    pub(crate) fn solid_panel(&self, p: Painter, r: Rect, rad: f32, fill: [f32; 4]) {
+        if let Some(g) = self.ground(r, rad) {
+            p.alpha(g.alpha).rrect(g.rect, g.radius, g.radius, fill);
+        }
+        self.ground_done();
+    }
+
     /// Draw a MORPHING popover's rows through `draw`, in the shared choreography the board states:
     ///
     /// - the rows are **cut by the surface's round lens** ([`Frame::rect`](crate::popover_morph::Frame::rect)

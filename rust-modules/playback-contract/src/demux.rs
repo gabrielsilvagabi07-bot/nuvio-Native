@@ -220,7 +220,7 @@ pub trait DemuxMedia {
     fn record(&self, line: &str);
 }
 
-// Fork Rofocale11: pass bounded speech evidence to the subtitle sync worker.
+// Fork Nuvio: pass bounded speech evidence to the subtitle sync worker.
 // Only scalar measurements cross the port. Decoders stay in the feed.
 #[derive(Clone, Copy)]
 pub struct AudioActivity {

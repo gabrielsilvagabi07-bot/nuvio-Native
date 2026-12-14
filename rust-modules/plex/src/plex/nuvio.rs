@@ -23,6 +23,10 @@ pub struct StreamChoice {
     pub seeders: Option<u32>,
     pub transport: String,
     pub addon_ordered: bool,
+    pub container: String,
+    pub cached: bool,
+    pub languages: Vec<String>,
+    pub filename: Option<String>,
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -32,7 +36,7 @@ pub struct SubtitleChoice {
     pub title: String,
 }
 
-#[derive(Clone, Default, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct StreamList {
     #[serde(default)]
     pub complete: bool,
@@ -50,12 +54,46 @@ pub struct StreamList {
     pub failed: bool,
     #[serde(default, rename = "retryAfterMs")]
     pub retry_after_ms: u32,
+    #[serde(default = "default_enabled", rename = "coloredDescriptions")]
+    pub colored_descriptions: bool,
+    #[serde(default = "default_enabled", rename = "frostedGlass")]
+    pub frosted_glass: bool,
+}
+
+impl Default for StreamList {
+    fn default() -> Self {
+        Self {
+            complete: false,
+            streams: Vec::new(),
+            subtitles_complete: false,
+            subtitles: Vec::new(),
+            faulted: false,
+            failed: false,
+            retry_after_ms: 0,
+            colored_descriptions: true,
+            frosted_glass: true,
+        }
+    }
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 #[derive(serde::Deserialize)]
 pub struct AlternateAudio {
     pub complete: bool,
     pub tracks: Vec<super::Stream>,
+    #[serde(default)]
+    pub sources: std::collections::BTreeMap<i64, AlternateAudioSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct AlternateAudioSource {
+    pub addon_id: String,
+    pub addon: String,
+    pub quality: String,
+    pub cached: bool,
 }
 
 impl Client {

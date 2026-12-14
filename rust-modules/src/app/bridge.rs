@@ -2380,8 +2380,12 @@ impl Bridge<'_> {
     }
 
     pub(crate) fn livetv_available(&self) -> bool {
+        let clients = &self.retained.client_keys;
+        // Fork Nuvio: viewers need the TV page to import their first playlist.
+        let local_tv = clients.sid_of_machine(plx_pmsshim::MACHINE_ID)
+            .is_some_and(|sid| clients.stream_allowed(sid));
         self.retained.screen_inputs.backends.feed
-            && self.livetv_view().presence_channels() > 0
+            && (local_tv || self.livetv_view().presence_channels() > 0)
             && self.retained.directory.view().live_tv_pinned()
     }
 
@@ -4177,7 +4181,7 @@ impl Bridge<'_> {
                 let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_alternate_audio(part));
                 emit(NuvioResult::AlternateAudio(list));
             }),
-            // Fork Rofocale11: `retry` bypasses the shim's fault backoff for an explicit viewer
+            // Fork Nuvio: `retry` bypasses the shim's fault backoff for an explicit viewer
             // Fork Nuvio: `retry` bypasses the shim's fault backoff for an explicit viewer
             // Retry; an ordinary poll leaves the cached slot alone.
             NuvioReq::Streams { sid, rk, delay_ms, retry, .. } => plx_base::task::spawn("nuvio-stream-list", move || {
@@ -7268,6 +7272,7 @@ mod server_catalog_write_suppression_tests {
 
     fn channel(sid: plx_plex::plex::ServerId, vcn: &str) -> plx_data::livetv::Channel {
         plx_data::livetv::Channel {
+            group: None, source_label: None,
             sid,
             dvr: "7".into(),
             channel: format!("C{vcn}"),
