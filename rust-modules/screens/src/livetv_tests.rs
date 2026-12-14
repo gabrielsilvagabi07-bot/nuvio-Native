@@ -911,7 +911,8 @@ fn the_scope_stops_are_named_and_the_row_walks_between_them() {
     assert_eq!(move_from(&screen, store.view(), GUIDE_ELEM, Dir::Left), Some(WHATS_ON_ELEM));
     assert_eq!(move_from(&screen, store.view(), GUIDE_ELEM, Dir::Right), Some(BROWSE_ELEM));
     assert_eq!(move_from(&screen, store.view(), BROWSE_ELEM, Dir::Left), Some(GUIDE_ELEM));
-    assert_eq!(move_from(&screen, store.view(), BROWSE_ELEM, Dir::Right), None, "the filter control is on the row only while Browse shows");
+    assert_eq!(move_from(&screen, store.view(), BROWSE_ELEM, Dir::Right), Some(LIST_ELEM));
+    assert_eq!(move_from(&screen, store.view(), LIST_ELEM, Dir::Left), Some(BROWSE_ELEM));
     assert_eq!(move_from(&screen, store.view(), WHATS_ON_ELEM, Dir::Left), None);
     assert_eq!(a11y(BROWSE_ELEM).as_deref(), Some("header.browse"));
     // the stops are the row's plates: 96 x 148 of the Library's own row

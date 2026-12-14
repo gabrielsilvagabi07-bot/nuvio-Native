@@ -14,3 +14,6 @@ O novo teste em `rust-modules/pmsshim/src/shim_livetv_import_tests.rs` usa HTTP 
 ## Escopo de validação
 
 O teste com 1.000 canais e 10.000 programas cobre parsing e indexação no host. FPS, memória em uso na TV, tempo de abertura com cache, vidro/sólido e reprodução física precisam de verificação com o build exato em webOS. O mock Plex cobre suas próprias rotas. O teste de importação é que exercita a nova integração M3U/XMLTV. A aceitação ainda depende dos fluxos pendentes de interface e fonte, incluindo sintonia TS, gerenciamento de listas Xtream pela UI e prévia real.
+
+## Verificação da candidata
+Passaram 113 testes de TV, 42 do painel de fontes, um de agrupamento de áudio e um de persistência das listas. O cenário fork-live-tv-tune abriu a TV, sintonizou o canal simulado, recebeu segmentos HLS e chegou ao player. O pacote com.nuvionative.app 0.3.9 contém ELF ARM EABI5. A verificação de empacotamento passou. A suíte completa e a comparação visual nos dois temas permanecem pendentes.
