@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 2,
+  "product": "Nuvio Native",
+  "direction": "Cinema contemporâneo",
+  "mode": "operate",
+  "surface": {
+    "platform": "LG webOS nativo",
+    "referenceResolutionPx": [1920, 1080],
+    "input": "controle remoto com D-pad",
+    "voice": ["elegante", "discreto", "legível à distância"],
+    "typography": {
+      "source": "plx_ui::theme::size",
+      "ordinaryCopyMinPx": 24
+    }
+  },
+  "color": {
+    "background": "#0D0D0D",
+    "controlRest": "#303030",
+    "cardRest": "#101114",
+    "cardFocusReference": "#23151C",
+    "solidPanel": "#121316",
+    "solidCardFocus": "#2B2D34",
+    "accent": {
+      "source": "ajustes_acento()",
+      "referenceOnly": "#EC407A",
+      "inkOnColoredAccent": "light",
+      "inkOnWhiteAccent": "dark",
+      "uses": [
+        "página ativa",
+        "tocando ou anterior",
+        "Melhor para esta TV",
+        "MP4",
+        "grupo HDR",
+        "Em cache",
+        "foco e seleção de controles"
+      ]
+    }
+  },
+  "material": {
+    "name": "Glass UI ilha",
+    "glass": {
+      "source": "gfx_vidro_folha",
+      "core": "escuro e frio",
+      "opacityApprox": 0.8,
+      "cornerLight": "gfx_luz_canto",
+      "shadow": "GFX_SOMBRA",
+      "outline": false
+    },
+    "solid": {
+      "when": "ajustes_vidro()==0",
+      "background": "#121316",
+      "outline": false
+    },
+    "radiusPx": {
+      "sheet": 28,
+      "modal": [30, 36],
+      "row": [20, 22],
+      "card": [20, 22]
+    },
+    "pillRadiusPercent": 50,
+    "gradient": {
+      "renderer": "shader",
+      "ditherSource": "nv_dither",
+      "gpuTier1": "Bayer",
+      "stackedColorBands": false
+    }
+  },
+  "focus": {
+    "rowOrCard": {
+      "glassWhiteOverlay": [0.12, 0.14],
+      "solidFill": "#2B2D34",
+      "ring": false,
+      "accentBlock": false,
+      "glow": false
+    },
+    "buttonKeyChip": {
+      "shape": "pill",
+      "fill": "accent",
+      "ink": "contrasting"
+    },
+    "contentRow": {
+      "fill": "solid accent",
+      "ink": "contrasting",
+      "subtleAccentHalo": true,
+      "glass": false,
+      "gradient": false,
+      "topReflection": false,
+      "outline": false
+    },
+    "closeGhost": {
+      "restBox": false,
+      "focusSurface": "subtle neutral"
+    }
+  },
+  "motion": {
+    "purpose": "clarificar foco e transição",
+    "carriesMeaningAlone": false,
+    "reduced": {
+      "transitions": false,
+      "selectionState": "complete"
+    }
+  },
+  "feedback": {
+    "toast": {
+      "material": "vidro fosco neutro",
+      "icon": "accent",
+      "halo": "subtle"
+    },
+    "qualityBadges": {
+      "ink": "white",
+      "idleEmphasis": "muted",
+      "focusEmphasis": "strong",
+      "categoryColor": false
+    }
+  },
+  "screens": {
+    "liveTv": {
+      "headerActions": "accent-focus pills",
+      "modes": "segmented pill",
+      "categories": "pills with accent when enabled",
+      "channelCard": "neutral card with subtle focus",
+      "preview": "island with corner light and short shadow",
+      "fullScreenAction": "accent-focus pill"
+    },
+    "playbackSources": {
+      "providerTabs": "pills with counts",
+      "filters": "combinable pills",
+      "result": "neutral row or card with subtle focus",
+      "stateTags": ["HDR", "Em cache", "MP4"]
+    },
+    "sourceSettings": {
+      "surface": "island sheet",
+      "focusedRow": "solid accent and contrasting ink",
+      "enabledToggle": "accent"
+    },
+    "externalAudio": {
+      "sourceGroup": "subtle section label",
+      "focusedRow": "solid accent and contrasting ink",
+      "badges": ["cached", "estéreo"]
+    }
+  },
+  "acceptance": {
+    "compareAgainstReference": ["glass", "solid"],
+    "remoteFocusVisible": true,
+    "dynamicAccent": true,
+    "qualityBadgesWhite": true,
+    "ditheredGradients": true,
+    "reducedMotionKeepsSelection": true
+  }
+}
