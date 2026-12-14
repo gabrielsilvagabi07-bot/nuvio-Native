@@ -149,7 +149,7 @@ fn list_spec(scope: Scope) -> GridSpec {
 }
 
 /// The grid's card: On now's poster (`RowStyle::PROGRAMME`) on a 260 pitch.
-const BROWSE_STYLE: RowStyle = RowStyle { w: 230.0, gap: BROWSE_GAP, ..RowStyle::PROGRAMME };
+const BROWSE_STYLE: RowStyle = RowStyle { w: 230.0, h: 146.0, gap: BROWSE_GAP, ..RowStyle::PROGRAMME };
 /// The air between two posters: 280 less the poster.
 const BROWSE_GAP: f32 = 30.0;
 const STATUS_FRAME: Rect = Rect { x: MARGIN_X, y: plx_ui::page_header::GRID_TOP, w: SCR_W - 2.0 * MARGIN_X, h: SCR_H - plx_ui::page_header::GRID_TOP - MARGIN_Y };
@@ -1109,6 +1109,9 @@ impl<H: LiveTvLike> CardSource<H> for BrowseCards<'_> {
     fn index_of(&self, e: &u32) -> Option<usize> { self.set.index.get(e).copied() }
     fn art(&self, i: usize) -> Art<'_> {
         let Some((channel, pick)) = self.channel(i) else { return Art::Poster(None) };
+        if channel.source_label.is_some() || channel.channel.starts_with("nuvio-") {
+            return Art::Channel { sid: channel.sid.raw(), logo: &channel.thumb, number: &channel.vcn, name: &channel.name };
+        }
         Art::Poster(self.view.tiles.get(pick.channel).map(|tile| {
             let (title, thumb) = Self::programme(channel, pick);
             let mut facts = tile_facts::of(tile);

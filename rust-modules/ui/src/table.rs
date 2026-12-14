@@ -2400,8 +2400,8 @@ impl TableView {
                     // the shared placement rule: an Arabic or Hebrew label glides mirrored
                     let rtl = plx_gfx::text::is_rtl_paragraph(&row.label);
                     let (run, follower) = crate::marquee::placements(full_w, text_w, off, rtl);
-                    p.text(cs.as_ptr(), label_x + run, y, msz, label_ink, 0, mbold);
-                    p.text(cs.as_ptr(), label_x + follower, y, msz, label_ink, 0, mbold);
+                    row_text(p, &cs, label_x + run, y, msz, label_ink, mbold, row.playback_card && row.detail_ink.is_some(), measure);
+                    row_text(p, &cs, label_x + follower, y, msz, label_ink, mbold, row.playback_card && row.detail_ink.is_some(), measure);
                 }
             } else {
                 if focused {
@@ -2414,7 +2414,7 @@ impl TableView {
                 });
                 if let Ok(cs) = CString::new(lbl) {
                     if two_line {
-                        p.text(cs.as_ptr(), label_x, title_y, tsz, base, 0, tbold);
+                        row_text(p, &cs, label_x, title_y, tsz, base, tbold, row.playback_card && row.detail_ink.is_some(), measure);
                     } else {
                         let mut lab = Label::new(cs.as_ptr(), lsz, label_ink);
                         if lbold == 1 {
@@ -2440,9 +2440,9 @@ impl TableView {
                         measure.width_str(t, theme::size::CAPTION, false)
                     });
                     if let Ok(cd) = CString::new(detail) {
-                        p.text(cd.as_ptr(), label_x,
+                        row_text(p, &cd, label_x,
                             detail_y + index as f32 * (theme::size::CAPTION as f32 + ROW_SUB_GAP),
-                            theme::size::CAPTION, sub, 0, 0);
+                            theme::size::CAPTION, sub, 0, row.playback_card && row.detail_ink.is_some(), measure);
                     }
                 }
             }
@@ -3848,5 +3848,45 @@ Three");
             ROW_H_TALL + 2.0 * (theme::size::CAPTION as f32 + ROW_SUB_GAP));
         assert_eq!(many.height_in(ROW_H_TALL),
             ROW_H_TALL + 4.0 * (theme::size::CAPTION as f32 + ROW_SUB_GAP));
+    }
+}
+
+// The webOS font atlas supplies monochrome glyphs. Tint only the symbol runs;
+// the text and focus contrast remain the menu's own.
+fn source_symbol(c: char) -> Option<[f32;3]> {
+    Some(match c {
+        '⚡'|'⭐'|'🌟'|'✨'|'💫'|'🏆'|'🔑'|'🟡'|'💡' => [1.,0.83,0.12],
+        '🧩'|'🟢'|'✅'|'💚'|'🟩'|'🌱' => [0.38,0.88,0.34],
+        '🟣'|'🟪'|'💜'|'🔮' => [0.76,0.39,1.],
+        '💗'|'💖'|'💕'|'🌸'|'🩷' => [1.,0.39,0.71],
+        '🔴'|'🟥'|'❌'|'❤'|'📌'|'🚨' => [1.,0.26,0.24],
+        '🔥'|'🔊'|'🟠'|'🎧'|'🍊' => [1.,0.59,0.13],
+        '👤'|'👥'|'🔵'|'🟦'|'🌎'|'🌍'|'🌐'|'💧'|'💙' => [0.23,0.65,1.],
+        '📀'|'💿'|'📄'|'⚙'|'🔗'|'❄'|'💾'|'📊' => [0.65,0.88,1.],
+        _ => return None,
+    })
+}
+
+fn row_text(p: Painter, text: &std::ffi::CStr, mut x:f32, y:f32, size:i32, ink:[f32;4], bold:i32, color:bool, measure:&dyn plx_machine::machine::Measure) {
+    let s = text.to_str().unwrap_or_default();
+    if !color || !s.chars().any(|c| source_symbol(c).is_some()) {
+        p.text(text.as_ptr(), x, y, size, ink, 0, bold);
+        return;
+    }
+    let mut start = 0;
+    let mut tint = ink;
+    for (i,c) in s.char_indices().chain(std::iter::once((s.len(),' '))) {
+        if matches!(c, '\u{fe0f}'|'\u{fe0e}') { continue; }
+        let next = source_symbol(c).map_or(ink, |[r,g,b]| [r,g,b,ink[3]]);
+        if i != s.len() && next == tint { continue; }
+        if i > start {
+            let run = &s[start..i];
+            if let Ok(cs) = CString::new(run) {
+                p.text(cs.as_ptr(), x, y, size, tint, 0, bold);
+                x += measure.width_str(run, size, bold != 0);
+            }
+        }
+        start = i;
+        tint = next;
     }
 }

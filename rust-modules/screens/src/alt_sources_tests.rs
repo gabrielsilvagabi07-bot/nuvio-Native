@@ -1010,16 +1010,14 @@ pub(crate) mod focus_and_hit {
         assert!(!Screen::<HostFixture>::opener_lifts(&p), "but it does not lift while open: no leave-out, no consume");
         assert_eq!(p.menu.surface(), plx_ui::menu::Surface::Glass, "grows without consuming still stands on glass");
         let frame = p.frame(&plx_ui::fixture::FixtureMeasure);
-        assert_eq!(frame.y, 700.0, "the panel stands top-flush with the exact card rect (no pill outset)");
+        assert_eq!((frame.x, frame.y, frame.w, frame.h), (728., 64., 1112., 952.), "sources dock to the right");
         assert!(
             frame.y >= plx_ui::consts::SAFE.y && frame.y + frame.h <= plx_ui::consts::SAFE.y + plx_ui::consts::SAFE.h,
             "the panel stands inside the safe frame: {frame:?}"
         );
-        // The drain target is the LIVE drawn card rect, handed over by the dispatcher each frame
-        // (`opener_track` → `opener_rect`): the panel (and the morph collecting into it) follows
-        // that rect EXACTLY — no focus-pill outset, no pop-stale capture from press time.
+        // The closing animation tracks the opener, while the dock stays fixed.
         Screen::<HostFixture>::opener_rect(&mut p, Rect::new(600.0, 750.0, 420.0, 236.0));
-        assert_eq!(p.frame(&plx_ui::fixture::FixtureMeasure).y, 750.0, "the panel follows the tracked card rect top-exactly");
+        assert_eq!(p.frame(&plx_ui::fixture::FixtureMeasure).x, frame.x, "the dock stays fixed when the opener moves");
         step_picker(&mut p, &ScreenEvent::Mount);
         assert_eq!(Screen::<HostFixture>::opener_alpha(&p), 1.0, "frame 0 is the card whole");
         let mut ms = 0;

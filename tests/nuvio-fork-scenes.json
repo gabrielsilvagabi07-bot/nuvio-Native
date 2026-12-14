@@ -39,18 +39,18 @@
           "min_count": [
             {
               "prefix": "alt.row.",
-              "n": 2
+              "n": 13
             }
           ],
           "max_count": [
             {
               "prefix": "alt.row.",
-              "n": 9
+              "n": 13
             }
           ]
         }
       ],
-      "note": "Fork-only: Detail ▸ Sources opens a bounded, non-empty source list from the local addon. Picking a source is deliberately NOT pressed (it opens the real engine against peers).",
+      "note": "Fork-only: Detail ▸ Sources opens eight source rows and five filter controls from the local addon. Picking a source is deliberately NOT pressed (it opens the real engine against peers).",
       "local_tmdb": true,
       "doc": {
         "s": [
@@ -1147,6 +1147,59 @@
           "S21"
         ],
         "markdown": "### S21 — Typed search pages past the preview\n\n**Fork feature:** `Shim::typed_search` serves `/library/search` — the flat, paged sibling of\n`/hubs/search` — answering `SearchResult[]` with the requested `offset` echoed. The tail reader\nin `data/search/tail.rs` rejects an answer whose offset differs; without the route it retried\nthe same request forever. The local fixture addon has no `/search`, so this pin runs against the\ntracked public addon list (`public_addons: true` in the scene).\n\n```sh\npython3 tools/nuvio-sim-scenes.py --scenes tests/nuvio-fork-scenes.json --scene fork-typed-search-paging\n```\n\n**Pass:** boot with `search=the`, focus the eleventh movie card and walk right past the end of\nthe preview. The Movies shelf grows beyond its initial 12 results (12 → 20 in the recorded run);\nthe a11y check asserts at least 13 `search.movies.card` rows. The shot is a visual pin for the\ngrown shelf.\n\n**Regression signature:** the count stays at 12 after paging, the shelf keeps requesting the\nsame window, or the heading's result count never moves. Live catalogs move — assert growth, not\nthe exact number, and re-run before naming a cause.\n\n**Host only:** real addon HTTP reads, no account and no TV; content is live and can drift.\n"
+      }
+    },
+    {
+      "name": "fork-live-preview",
+      "behavior": true,
+      "screen": "home",
+      "route": "livetv",
+      "settle_s": 10,
+      "run_s": 9,
+      "key_gap": 3.0,
+      "keys": [
+        "press:nav.tab.6",
+        "press:nav.tab.6",
+        "press:livetv.header.list",
+        "down"
+      ],
+      "triggers": [
+        "clocksink"
+      ],
+      "mock_addon_args": [
+        "--movies",
+        "30",
+        "--shows",
+        "2",
+        "--home-hubs",
+        "1",
+        "--sources",
+        "4",
+        "--live-channels",
+        "6"
+      ],
+      "expect_lines": [
+        "coldopen screen=livetv",
+        "preview: Fetching->Loading",
+        "preview: Loading->Binding"
+      ],
+      "expect_regex": [
+        "livetv: lineup sid=\\d+ dvr=1 .*kept=[1-9]\\d*",
+        "livetv: tune channel=nuvio-1 vcn=1",
+        "livetv: playlist .*segments="
+      ],
+      "a11y_checks": [
+        {
+          "route": "livetv"
+        }
+      ],
+      "note": "Fork-only: a `tv` catalog in the installed addons becomes the Live TV lineup, and tuning a channel resolves its fixture HLS playlist into the player. The fixture serves six channels seeded from tests/fixtures/live-seed.ts; the scene opens Live TV from the nav strip, requires a non-empty lineup, tunes the first On now card and requires the playlist walk and the player. The regressions this pins are the empty lineup (mapped=0 latched definitive, hiding the pill) and a tune that resolves no playable playlist.",
+      "local_tmdb": true,
+      "doc": {
+        "s": [
+          "S22"
+        ],
+        "markdown": "### S22 \u2014 Live TV lineup and tune from an addon `tv` catalog\n\n**Fork feature:** the shim serves the Plex Live TV stack (DVR discovery, lineup, guide, tune)\nfrom the installed Stremio addons: every item of a `tv` (or `channel`/`sport`) catalog is one\nchannel, numbered from 1 in catalog order, carrying one synthesized airing for the current hour\n(`shim_livetv.rs`). The fixture addon grows such a catalog with `--live-channels N`; without the\nflag no other scene's catalog shape changes.\n\n```sh\npython3 tools/nuvio-sim-scenes.py --scenes tests/nuvio-fork-scenes.json --scene fork-live-tv-tune\n# manual equivalent on a fixture boot (see the setup in S15):\npython3 tools/a11y.py press R nav.tab.6   # Live TV is the unnamed strip member STRIP_BASE+6\npython3 tools/a11y.py state R\nrg -n 'livetv: lineup|livetv: dvrs' R/plxnative-events.log\n```\n\n**Pass:** the log carries `livetv: lineup sid=\u2026 dvr=1 \u2026 mapped=<channels> kept=<channels>` with a\nnon-zero count, the route is `livetv`, the scope row reads `livetv.header.whats_on`, and the\nOn now shelf (`livetv.on_now.card.*`) holds the fixture's channels, one synthesized airing each. Counts follow `--live-channels`; assert non-zero and present, not the number.\n\n**Regression signature:** `mapped=0`/`kept=0` (the lineup walk found no `tv` catalog, or a profile\nhold answered with the outgoing profile's empty set and the client latched it), no `nav.tab.6`\npill at all (the strip only offers Live TV when channels are tunable), a Live TV page with\nshelves but no cards, or a tune that logs no playlist walk / never reaches the player (the\nchannel's stream resolved to nothing playable).\n\n**Host only:** this pins the shim lineup, the page, the tune resolve and the playlist walk\nthrough the clock sink. LG HLS playback, the zap/banner behaviour and frame pacing are\nTV-verified (`docs/nuvio/COMPATIBILITY.md`); the simulator runs no decoder, so a host PASS says\nthe live session started, not that the television presented it smoothly."
       }
     },
     {

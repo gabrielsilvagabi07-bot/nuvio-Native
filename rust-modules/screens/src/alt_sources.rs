@@ -516,6 +516,7 @@ impl AltSourcesScreen {
         }
         let grows = matches!(host, Host::Grows { .. });
         let mut menu = Menu::new(host, Class::Picker, plx_ui::table_screen::BAND_BASE);
+        if stream_mode { menu.dock_sources_right(); }
         // Fork Nuvio: a grown picker wears the CLEARER frost face (the owner's call: liquid
         // glass, a step thinner than the shipped menus) — only on this morphing path (the hero
         // pill and the episode still alike), so sheets and every other menu keep the shipped

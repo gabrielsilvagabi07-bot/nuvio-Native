@@ -68,7 +68,15 @@ pub fn draw(p: Painter, rest: Rect, r: Rect, rad: f32, f: f32, face: &Face<'_>, 
         return;
     }
     grown(p, rest, r, |p| {
-        mark(p, rest, 1.0, face, image, waiting);
+        // A one-column channel list needs a permanent name, even with a logo.
+        if rest.w >= rest.h * 6.0 {
+            let logo = Rect::new(rest.x + 60., rest.y, 150., rest.h);
+            if image.tex != 0 { mark(p, logo, 0.8, face, image, waiting); }
+            TextView::new(face.name, 26, theme::TEXT_PRIMARY).bold().max_lines(1)
+                .draw(p, Rect::new(rest.x + 226., rest.cy() - 11., rest.w - 252., 0.));
+        } else {
+            mark(p, rest, 1.0, face, image, waiting);
+        }
         if !face.number.is_empty() {
             let at = Rect::new(rest.x + NUMBER_INSET.0, rest.y + NUMBER_INSET.1, rest.w - 2.0 * NUMBER_INSET.0, 0.0);
             TextView::new(face.number, theme::size::MICRO, theme::TEXT_TERTIARY).draw(p, at);

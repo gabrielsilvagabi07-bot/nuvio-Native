@@ -252,6 +252,7 @@ pub enum Icon {
     Sort,
     /// Permanent deletion, distinct from the reversible Remove actions' X.
     Trash,
+    LiveTv,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -282,6 +283,7 @@ pub const fn ink_x(id: Icon) -> (f32, f32) {
         Icon::Clock | Icon::ServerSlash | Icon::CircleSlash => (1.9 / 24.0, 22.1 / 24.0),
         // The sort bars: path x 4..20 plus the 2.2-unit stroke's 1.1 each side.
         Icon::Sort => (2.9 / 24.0, 21.1 / 24.0),
+        Icon::LiveTv => (1.0 / 24.0, 23.0 / 24.0),
         Icon::Trash => (3.0 / 24.0, 21.0 / 24.0),
         _ => (0.0, 1.0),
     }
@@ -301,6 +303,7 @@ pub const fn band(id: Icon) -> f32 {
         Icon::Bookmark | Icon::BookmarkFill => 19.5 / 24.0,
         Icon::Clock | Icon::CircleSlash => 20.2 / 24.0,
         Icon::ServerSlash => 21.0 / 24.0,
+        Icon::LiveTv => 19.2 / 24.0,
         Icon::Trash => 19.5 / 24.0,
         _ => 1.0,
     }
@@ -350,6 +353,7 @@ fn src(id: Icon) -> &'static str {
         Icon::Next => include_str!("../../../assets/icons/next.svg"),
         Icon::PlayStart => include_str!("../../../assets/icons/play-start.svg"),
         Icon::Close => include_str!("../../../assets/icons/close.svg"),
+        Icon::LiveTv => include_str!("../../../assets/icons/live-tv.svg"),
         Icon::Trash => include_str!("../../../assets/icons/trash.svg"),
         Icon::More => include_str!("../../../assets/icons/more.svg"),
         Icon::Search => include_str!("../../../assets/icons/search.svg"),

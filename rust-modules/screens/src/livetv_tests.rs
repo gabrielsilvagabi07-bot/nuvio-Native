@@ -1874,7 +1874,7 @@ fn the_grid_leaves_room_for_preview_and_the_next_row_peeks_under_the_label_band(
     }
     let row: Vec<Rect> = elems[..5].iter().map(|e| at(&screen, None, *e)).collect();
     for (i, rect) in row[..4].iter().enumerate() {
-        assert!(near(rect.x, 96.0 + 260.0 * i as f32) && near(rect.y, 244.0) && near(rect.w, 230.0) && near(rect.h, 375.0), "{i}: {rect:?}");
+        assert!(near(rect.x, 96.0 + 260.0 * i as f32) && near(rect.y, 244.0) && near(rect.w, 230.0) && near(rect.h, 146.0), "{i}: {rect:?}");
     }
     assert!(near(row[4].x, 96.0) && row[4].y > 244.0, "the fifth poster begins the next row: {:?}", row[4]);
     // with the first poster focused the next row stands 24 under the label band
@@ -1884,7 +1884,7 @@ fn the_grid_leaves_room_for_preview_and_the_next_row_peeks_under_the_label_band(
         step(&mut screen, view, Some(first), &ScreenEvent::Tick(Tick { ms: 2000 + frame * 16, dt_us: 16_667 }));
     }
     let next = at(&screen, Some(first), elems[4]);
-    assert!(near(next.y, 619.0 + plx_ui::caption_policy::BAND_TWO_LINES), "the next row starts {} (619 + the shipped two-line band)", next.y);
+    assert!(near(next.y, 390.0 + plx_ui::caption_policy::BAND_TWO_LINES), "the next row starts {} (390 + the shipped two-line band)", next.y);
 }
 
 /// **The grid's moves**: RIGHT and LEFT along a row, DOWN and UP between rows, UP from the first row to the header row (the filter control's
@@ -1923,8 +1923,8 @@ fn the_grid_moves_along_and_between_rows_and_up_from_the_first_row_reaches_the_h
     for frame in 1..=90 {
         step(&mut screen, view, Some(second), &ScreenEvent::Tick(Tick { ms: 2000 + frame * 16, dt_us: 16_667 }));
     }
-    assert!(screen.stack.scroll() > 100.0, "the grid scrolled a row: {}", screen.stack.scroll());
-    assert!(header(&screen).y < at_rest.y - 100.0, "the header row rides the page: {:?} from {at_rest:?}", header(&screen));
+    assert!(screen.stack.scroll() > 30.0, "the grid scrolled a row: {}", screen.stack.scroll());
+    assert!(header(&screen).y < at_rest.y - 30.0, "the header row rides the page: {:?} from {at_rest:?}", header(&screen));
     let rect = Focusable::<TestHost>::place(&screen, &second, &cx(view, Some(second)), At::Drawn).expect("placed").rect;
     assert!(rect.y >= 0.0 && rect.y + rect.h <= SCR_H, "the focused row stands inside the screen: {rect:?}");
 }
@@ -1937,7 +1937,7 @@ fn scrolled_to_second_row(screen: &mut LiveTvScreen, view: LiveTvView<'_>) -> Ve
     for frame in 1..=120 {
         step(screen, view, Some(second), &ScreenEvent::Tick(Tick { ms: frame * 16, dt_us: 16_667 }));
     }
-    assert!(screen.stack.scroll() > 100.0, "the grid scrolled a row: {}", screen.stack.scroll());
+    assert!(screen.stack.scroll() > 30.0, "the grid scrolled a row: {}", screen.stack.scroll());
     elems
 }
 
@@ -1950,7 +1950,7 @@ fn browse_fourteen() -> (LiveTvStore, LiveTvScreen) {
 /// left with the page and the top bar has tucked through the one `Handoff`, as on What's on. Red while the row stayed put at the
 /// top of the screen and the bar stayed shown.
 #[test]
-fn the_header_row_scrolls_away_with_browses_grid_and_the_top_bar_tucks_with_it() {
+fn the_short_second_row_keeps_the_top_bar_in_reach() {
     let _guards = browse_guards();
     let (store, mut screen) = browse_fourteen();
     let view = store.view();
@@ -1958,8 +1958,8 @@ fn the_header_row_scrolls_away_with_browses_grid_and_the_top_bar_tucks_with_it()
     let at_rest = header(&screen);
     assert_eq!(Screen::<TestHost>::chrome_tuck(&screen), 0.0, "at the top: the chrome shown");
     scrolled_to_second_row(&mut screen, view);
-    assert!(header(&screen).y < at_rest.y - 100.0, "the row went up with the page: {:?} from {at_rest:?}", header(&screen));
-    assert_eq!(Screen::<TestHost>::chrome_tuck(&screen), 1.0, "row two: the bar has tucked with the row");
+    assert!(header(&screen).y < at_rest.y - 30.0, "the row went up with the page: {:?} from {at_rest:?}", header(&screen));
+    assert_eq!(Screen::<TestHost>::chrome_tuck(&screen), 0.0, "the short second row still has room for navigation");
 }
 
 /// **UP from the first row reaches the filter and the scope row, and the page scrolls back** as the Library's does.

@@ -399,6 +399,7 @@ pub struct MenuCore {
     class: Class,
     motion: PanelMotion,
     solid_surface: bool,
+    source_panel: bool,
 }
 
 /// `size` over `pill`, clear of `clear_y` when there is one.
@@ -454,7 +455,7 @@ impl MenuCore {
                 Mount::Video { anchor, placement, shade, tallest: need_h, side: std::cell::Cell::new(popover::Side::Above) }
             }
         };
-        Self { mount, class, motion, solid_surface: false }
+        Self { mount, class, motion, solid_surface: false, source_panel: false }
     }
 
     /// **What the menu stands on: the ONE derivation**, by an exhaustive `match` on the mount (a fifth host
@@ -492,6 +493,11 @@ impl MenuCore {
     ///
     /// Pure: the rect and, for a video card, the side of its opener it took. [`Self::layout`] stores the side.
     fn place(&self, table: &TableView, measure: &dyn Measure) -> (Rect, Option<popover::Side>) {
+        if self.source_panel {
+            let panel = Rect::new(728., 64., 1112., 952.);
+            table.fit_notes(panel.w, measure);
+            return (panel, None);
+        }
         let height = |w: f32| {
             table.fit_notes(w, measure);
             table.measured_height()
@@ -735,6 +741,8 @@ impl<P: Copy, Id: PartialEq + Clone, A: Clone> Menu<P, Id, A> {
     }
 
     /// Select the opaque menu material without resetting the mounted panel or its focus.
+    pub fn dock_sources_right(&mut self) { self.core.source_panel = true; }
+
     pub fn set_solid_surface(&mut self, solid: bool) {
         self.core.solid_surface = solid;
         self.form.table.solid_cards = solid;
