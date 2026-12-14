@@ -472,6 +472,61 @@ impl Account {
         (!lang.is_empty()).then(|| lang.to_string())
     }
 
+    pub fn poster_badges(&self) -> (bool, bool) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.extra.get("imdbPosterBadge").and_then(Value::as_bool).unwrap_or(true),
+            prefs.extra.get("watchedPosterBadge").and_then(Value::as_bool).unwrap_or(true))
+    }
+
+    /// Commit the new preference set before exposing it to other requests.
+    fn update_extra(&self, update: impl FnOnce(&mut serde_json::Map<String, Value>)) -> bool {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let profile = self.library.lock().unwrap_or_else(|e| e.into_inner()).profile.clone();
+        let mut prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = prefs.clone();
+        update(&mut next.extra);
+        if save_session_file(self.store.as_deref(), session.as_ref(), profile.as_deref(), &next).is_err() {
+            return false;
+        }
+        *prefs = next;
+        true
+    }
+
+    pub fn set_poster_badges(&self, imdb: bool, watched: bool) -> bool {
+        self.update_extra(|extra| {
+            extra.insert("imdbPosterBadge".into(), json!(imdb));
+            extra.insert("watchedPosterBadge".into(), json!(watched));
+        })
+    }
+
+    pub fn source_formatter(&self) -> (String, String) {
+        let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        (prefs.extra.get("sourceFormatter").and_then(Value::as_str).unwrap_or("native").into(),
+            prefs.extra.get("sourceTemplate").and_then(Value::as_str)
+                .unwrap_or(crate::shim_source_format::DEFAULT_TEMPLATE).into())
+    }
+
+    pub fn set_source_formatter(&self, mode: String, template: String) -> bool {
+        if !["native", "addon", "custom"].contains(&mode.as_str())
+            || crate::shim_source_format::parse(&template).is_err() { return false; }
+        self.update_extra(|extra| {
+            extra.insert("sourceFormatter".into(), Value::String(mode));
+            extra.insert("sourceTemplate".into(), Value::String(template));
+        })
+    }
+
+    pub fn external_audio_language(&self) -> String {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+            .extra.get("externalAudioLanguage").and_then(Value::as_str).unwrap_or("").to_owned()
+    }
+
+    pub fn set_external_audio_language(&self, language: String) -> bool {
+        self.update_extra(|extra| {
+            extra.insert("externalAudioLanguage".into(), Value::String(language));
+        })
+    }
+
     /// The viewer's Audio > Language choice, in the shape the probe needs. "Original" arrives as
     /// An empty `defaultAudioLanguage` is the default, whether the viewer explicitly chose
     /// Original (`autoSelectAudio=true`) or never touched the setting at all: both keep the
@@ -680,7 +735,20 @@ impl Account {
                 }
             }
         }
-        let rows = plx_stremio::nuvio::saved_library(&session, &pid)?;
+        let rows = match plx_stremio::nuvio::saved_library(&session, &pid) {
+            Ok(rows) => rows,
+            Err(error) => {
+                let context = self.library.lock().unwrap_or_else(|e| e.into_inner());
+                if refresh || context.generation != generation || context.profile.as_deref() != Some(pid.as_str()) {
+                    return Err(error);
+                }
+                if let Some((_, rows)) = &context.cached {
+                    return Ok(rows.clone());
+                }
+                drop(context);
+                return load_durable_library_row(self.store.as_deref(), &pid).map(|row| row.rows).ok_or(error);
+            }
+        };
         // mirror the successful pull under the profile's key so a later switch can
         // paint this list during the hold, without seeding the in-memory cache with another viewer.
         // Written with no lock held and keyed by pid, so it is correct for this profile even

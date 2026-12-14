@@ -7371,7 +7371,7 @@ pub fn demux(
                 aq: aq_p,
                 aqa: aqa_p,
                 hs: hs_p,
-                media: session.media(),
+                session: session.as_mut(),
                 observer: Arc::clone(&observer),
                 transport: &transport,
             })
@@ -7633,7 +7633,29 @@ pub fn demux(
                 // native audio-track selection: feed the chosen Nth audio stream (FEED_SHARED.desired_
                 // audio_idx, set by the track menu), else the pipeline's best/default audio.
                 let want_aidx = session.clock().desired_audio_idx();
-                let ai = if want_aidx >= 0 {
+                // Fork Rofocale11: open a donor only for an explicit external track.
+                // The video, subtitles and all ordinary seeks still belong to the primary Part.
+                let donor = if want_aidx >= plx_base::local_server::AUDIO_HANDLE_BASE {
+                    let observer = session.observer();
+                    let opened = plx_base::local_server::resolve_audio(want_aidx, &origin.base(), &path)
+                        .and_then(|source| {
+                            let (src, size) = dash::dash_open_track("external audio", &source.url, aq_p,
+                                &|msg| session.media().record(msg), observer.as_ref(), &transport).ok()?;
+                            let input = dash::dash_input("external audio", src, size, aq_p, Arc::clone(&observer), &transport).ok()?;
+                            let index = nth_audio_stream(input.fmt, source.track)?;
+                            Some((input, index))
+                        });
+                    if opened.is_none() {
+                        session.media().publish(DemuxEffect::FailFault(DemuxFault::OpenInputFailed));
+                        avformat_close_input(&mut fmt);
+                        free_avio(avio);
+                        break;
+                    }
+                    opened
+                } else { None };
+                let ai = if let Some((_, index)) = &donor {
+                    *index
+                } else if want_aidx >= 0 {
                     nth_audio_stream(fmt, want_aidx).unwrap_or_else(|| {
                         av_find_best_stream(
                             fmt,
@@ -7677,12 +7699,14 @@ pub fn demux(
                 }
                 let streams = (*fmt).streams;
                 let vst = *streams.add(vi as usize);
+                let audio_fmt = donor.as_ref().map_or(fmt, |(input, _)| input.fmt);
+                let ast = if ai >= 0 { *(*audio_fmt).streams.add(ai as usize) } else { std::ptr::null_mut() };
                 let vcp = stream_codecpar(vst);
                 // AAC needs ADTS framing for LG's decoder (mp4/mkv carry raw AAC). Precompute the
                 // per-frame ADTS fields (freq index + channel config) for the selected audio stream;
                 // None => not AAC (or a non-standard rate) => fed verbatim.
                 let aac_adts: Option<(u8, u8)> = if ai >= 0 {
-                    let acp = stream_codecpar(*streams.add(ai as usize));
+                    let acp = stream_codecpar(ast);
                     if (*acp).codec_id == AV_CODEC_ID_AAC {
                         adts_params(acp)
                     } else {
@@ -7698,7 +7722,7 @@ pub fn demux(
                 // test fails closed without synthesising a name it could match.
                 let dts_audio = ai >= 0 && !pcm_lossy() && !ac3_encode() && { // Fork Nuvio: the AC-3 encode lane decodes DTS in the app too, never native
                     let name_ptr = avcodec_get_name(
-                        (*stream_codecpar(*streams.add(ai as usize))).codec_id
+                        (*stream_codecpar(ast)).codec_id
                     );
                     !name_ptr.is_null()
                         && std::ffi::CStr::from_ptr(name_ptr).to_bytes() == b"dts"
@@ -7720,7 +7744,7 @@ pub fn demux(
                     // CStr::from_ptr(NULL) is UB; "" matches no app-decoded entry, so a nameless
                     // track simply has no app decoder instead of synthesising a matchable name.
                     let name_ptr = avcodec_get_name(
-                        (*stream_codecpar(*streams.add(ai as usize))).codec_id
+                        (*stream_codecpar(ast)).codec_id
                     );
                     let name: std::borrow::Cow<'_, str> = if name_ptr.is_null() {
                         std::borrow::Cow::Borrowed("")
@@ -7745,7 +7769,7 @@ pub fn demux(
                     // CStr::from_ptr(NULL) is UB; "unknown" keeps this refusal sentence readable,
                     // where the empty no-name spelling would leave a blank codec in it.
                     let name_ptr = avcodec_get_name(
-                        (*stream_codecpar(*streams.add(ai as usize))).codec_id
+                        (*stream_codecpar(ast)).codec_id
                     );
                     let name = if name_ptr.is_null() {
                         std::borrow::Cow::Borrowed("unknown")
@@ -7767,11 +7791,11 @@ pub fn demux(
                     // Fork Nuvio: on the AC-3 encode lane the Load declared AC-3, so the decoder
                     // opens its encoder instead of the PCM shape; every failure refuses the same way.
                     let opened = if ac3_encode() {
-                        crate::ff_pcm::PcmDecoder::open_ac3(stream_codecpar(*streams.add(ai as usize)))
+                        crate::ff_pcm::PcmDecoder::open_ac3(stream_codecpar(ast))
                     } else {
                         match pcm_out() {
                             Some(out) => crate::ff_pcm::PcmDecoder::open(
-                                stream_codecpar(*streams.add(ai as usize)), out,
+                                stream_codecpar(ast), out,
                             ),
                             None => Err(format!("the Load declared no PCM for a {name} track")),
                         }
@@ -7812,7 +7836,7 @@ pub fn demux(
                     ));
                 }
                 let mut speed_dec = if ai >= 0 && speed_permille != crate::shared::RATE_NORMAL {
-                    let d = SpeedDecoder::open(stream_codecpar(*streams.add(ai as usize)), speed_permille);
+                    let d = SpeedDecoder::open(stream_codecpar(ast), speed_permille);
                     session.media().record(&format!(
                         "speed: audio decoder for {speed_permille} {}",
                         if d.is_some() { "open" } else { "UNAVAILABLE" }
@@ -7916,7 +7940,7 @@ pub fn demux(
                 let mismatch_v = declared != 0 && declared != framing.load_video().diag_code();
                 let declared_a = session.observer().declared_audio_code().unwrap_or(0);
                 let (actual_a, a_name) = if declared_a != 0 && ai >= 0 {
-                    let acp = stream_codecpar(*streams.add(ai as usize));
+                    let acp = stream_codecpar(ast);
                     // Fork Nuvio: avcodec_get_name can return NULL for an unnamed id, and
                     // CStr::from_ptr(NULL) is UB; "" is this site's existing no-name spelling
                     // (the else arm below yields String::new(), logged as "—"), and it matches
@@ -8160,12 +8184,24 @@ pub fn demux(
                     break;
                 }
 
+                // Fork Rofocale11: optional speech measurement on a separate bounded worker.
+                let mut audio_probe = None::<crate::ff_audio_sync::Probe>;
                 let mut anchor_taken = false;
                 // The video lane's pre-audio headroom (`PreAudioHeadroom`): granted at the first
                 // video push that WOULD PARK at the base cap with no audio yet, held until the
                 // engine's audio lead-in has been pushed, then released as the consumer drains.
                 // Restarted (and the lane's grant withdrawn) by every seek and at loop exit.
                 let mut headroom = PreAudioHeadroom::default();
+                let mut video_tail = -1i64;
+                let mut audio_tail = -1i64;
+                let mut donor_ended = false;
+                let mut check_donor_alignment = donor.is_some();
+                let donor_origin = if donor.is_some() { fmt_start_time(audio_fmt).max(0).saturating_mul(1000) } else { 0 };
+                // A positive offset delays the donor. Seek uses the inverse clock mapping.
+                let mut donor_clock = if donor.is_some() {
+                    donor_origin.saturating_sub(
+                        plx_base::local_server::audio_offset_ms(want_aidx).saturating_mul(1_000_000))
+                } else { 0 };
                 session.media().publish(DemuxEffect::FirstAudioPts(i64::MIN));
                 // INNER read loop
                 loop {
@@ -8209,6 +8245,7 @@ pub fn demux(
                         // `origin_ns`, so a seek to 0 lands on its first packet, not before it.
                         let ts = av_rescale_q(seek_ns.saturating_add(origin_ns), NS_TB, stream_time_base(vst));
                         // Fence completed renders from the old position before new packets arrive.
+                        audio_probe = None;
                         session.subtitle().seek(ass_generation);
                         // Image packets held for a later selection belong to the old position too.
                         sub_tracks.discard_held();
@@ -8220,6 +8257,16 @@ pub fn demux(
                             seek_ns / 1_000_000_000,
                             seek_began.elapsed().as_millis()
                         ));
+                        if donor.is_some() {
+                            let target = av_rescale_q(seek_ns.saturating_add(donor_clock).max(donor_origin), NS_TB, stream_time_base(ast));
+                            if sr < 0 || av_seek_frame(audio_fmt, ai, target, AVSEEK_FLAG_BACKWARD) < 0 {
+                                session.media().publish(DemuxEffect::IoFailed);
+                                break;
+                            }
+                            audio_tail = -1;
+                            video_tail = -1;
+                            donor_ended = false;
+                        }
                         headroom.restart(aq_p);
                         annexb_wait_key = (nal_input == NalInput::StartCodes).then_some(0u32);
                         if let Some(dec) = pcm_dec.as_mut() {
@@ -8233,7 +8280,65 @@ pub fn demux(
                         opus_clock.reset();
                         session.media().publish(DemuxEffect::FirstAudioPts(i64::MIN));
                     }
-                    let r = av_read_frame(fmt, pkt);
+                    if std::mem::take(&mut check_donor_alignment) {
+                        use plx_base::local_server::{self, AudioAlignment};
+                        use crate::ff_donor_sync::{self, SampleInput};
+                        if let Some(alignment) = local_server::audio_alignment(want_aidx)
+                            .filter(|state| state.transition(AudioAlignment::Waiting, AudioAlignment::Listening))
+                        {
+                            let reference_index = av_find_best_stream(
+                                fmt, AVMEDIA_TYPE_AUDIO, -1, -1, std::ptr::null_mut(), 0,
+                            );
+                            let position = seek_ns.max(0);
+                            // A stored manual offset takes precedence over automatic alignment.
+                            let can_sample = reference_index >= 0 && donor_clock == donor_origin;
+                            let answer = if can_sample {
+                                session.media().record("ff: measuring external audio before playback");
+                                ff_donor_sync::measure(
+                                    SampleInput { format: fmt, index: reference_index, origin_ns },
+                                    SampleInput { format: audio_fmt, index: ai, origin_ns: donor_origin },
+                                    pkt, position, || crate::aq::aq_is_aborted(aq_p),
+                                )
+                            } else { None };
+                            if crate::aq::aq_is_aborted(aq_p) {
+                                alignment.transition(AudioAlignment::Listening, AudioAlignment::Waiting);
+                                break;
+                            }
+                            let offset = answer.unwrap_or_else(|| local_server::audio_offset_ms(want_aidx));
+                            donor_clock = donor_origin.saturating_sub(offset.saturating_mul(1_000_000));
+                            if can_sample {
+                                let target = av_rescale_q(position.saturating_add(origin_ns), NS_TB, stream_time_base(vst));
+                                let donor_target = av_rescale_q(position.saturating_add(donor_clock).max(donor_origin), NS_TB, stream_time_base(ast));
+                                if av_seek_frame(fmt, vi, target, AVSEEK_FLAG_BACKWARD) < 0
+                                    || av_seek_frame(audio_fmt, ai, donor_target, AVSEEK_FLAG_BACKWARD) < 0
+                                {
+                                    alignment.transition(AudioAlignment::Listening, AudioAlignment::NoMatch);
+                                    session.media().publish(DemuxEffect::IoFailed);
+                                    break;
+                                }
+                            }
+                            if let Some(offset) = answer {
+                                local_server::set_audio_offset_ms(want_aidx, offset);
+                            }
+                            alignment.transition(AudioAlignment::Listening,
+                                answer.map_or(AudioAlignment::NoMatch, AudioAlignment::Applied));
+                        }
+                    }
+                    let from_donor = donor.is_some() && !donor_ended && (audio_tail < video_tail || (audio_tail == video_tail && video_tail >= 0))
+                        && FEED_AUDIO.load(Ordering::Relaxed);
+                    let r = av_read_frame(if from_donor { audio_fmt } else { fmt }, pkt);
+                    if from_donor {
+                        if r < 0 {
+                            donor_ended = true;
+                            if r != AVERROR_EOF { session.media().publish(DemuxEffect::IoFailed); break; }
+                            continue;
+                        }
+                        if (*pkt).stream_index != ai {
+                            av_packet_unref(pkt);
+                            continue;
+                        }
+                        rebase_packet(pkt, ast, donor_clock);
+                    }
                     if frame_read_failed(&mut state, r) {
                         // Genuine end of stream, teardown, or an unrecovered I/O error published by
                         // `frame_read_failed`. NOT an app seek — that is serviced at the top of this
@@ -8263,13 +8368,13 @@ pub fn demux(
                     // The array is read LIVE, with its bound: a transport stream can grow new streams
                     // while it is read (`AVFMTCTX_NOHEADER`), which reallocates `streams`, so the
                     // pointer taken at open is not the one the live `nb_streams` describes.
-                    if origin_ns != 0 {
+                    if !from_donor && origin_ns != 0 {
                         let live = (*fmt).streams;
                         if si >= 0 && (si as c_uint) < (*fmt).nb_streams && !live.is_null() {
                             rebase_packet(pkt, *live.add(si as usize), origin_ns);
                         }
                     }
-                    if si == vi {
+                    if !from_donor && si == vi {
                         // The side subtitle reader's clock anchor: the first keyframe this run reads,
                         // fingerprinted BEFORE the Annex-B conversion rewrites it.
                         if !anchor_taken && (*pkt).flags & AV_PKT_FLAG_KEY != 0 && !(*pkt).data.is_null() {
@@ -8430,10 +8535,20 @@ pub fn demux(
                         }
                         PUSHED_ANY.store(true, Ordering::Relaxed);
                         session.media().publish(DemuxEffect::VideoTailNs(pts));
+                        video_tail = video_tail.max(pts);
                         headroom.video_pushed(pts);
-                    } else if si == ai && FEED_AUDIO.load(Ordering::Relaxed) {
-                        let ast = *streams.add(ai as usize);
+                    } else if (from_donor || (donor.is_none() && si == ai)) && FEED_AUDIO.load(Ordering::Relaxed) {
+
                         let pts = pts_ns(pkt, ast);
+                        if let Some(output) = session.subtitle().take_audio_analysis() {
+                            audio_probe = crate::ff_audio_sync::Probe::start(stream_codecpar(ast), output);
+                        }
+                        if let Some(probe) = &audio_probe {
+                            if !probe.offer(pkt, pts) {
+                                audio_probe = None;
+                            }
+                        }
+                        audio_tail = audio_tail.max(pts);
                         if headroom.first_audio_ns.is_none() {
                             // Before the push, so the feed thread that pops this AU sees it: the
                             // audio lane feeds a late-starting track's first AU on this mark.

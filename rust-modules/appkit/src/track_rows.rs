@@ -115,6 +115,9 @@ pub struct AudioRoute<'a> {
     pub dsp: Dsp,
     /// Per audio track, what its sub-line says about the route (a track past the end is [`AudioMark::Plain`]).
     pub marks: &'a [AudioMark],
+    // Fork Nuvio: external tracks arrive asynchronously, in the source picker's order.
+    pub external_order: &'a [i64],
+    pub searching: bool,
 }
 
 /// **What only the route knows about the Subtitles page**: the Timing read-out, whether the server draws the
@@ -176,17 +179,31 @@ pub fn audio_page(cx: &TrackCx<'_>, audio: &[Stream], names: &TrackNames, route:
     debug_assert_eq!(cx.is_playing(), route.is_some(), "the route's facts come with a playing context, and only then");
     let checked = cx.audio();
     let mut sec = FormSection::new(msg::widgets_tracks_audio());
+    let mut external_rows = Vec::new();
     for i in 0..audio.len() {
         let mark = route.and_then(|r| r.marks.get(i).copied()).unwrap_or_default();
-        sec = sec.item(
-            TrackRow::Audio(i),
-            RowKind::Choice,
-            (),
-            audio_track_row(audio, i, checked == Some(i), names, |sub| audio_line(sub, mark)),
-        );
+        let row = audio_track_row(audio, i, checked == Some(i), names, |sub| audio_line(sub, mark));
+        if route.is_some() && plx_data::metadata::audio_ordinal(audio, i) >= plx_base::local_server::AUDIO_HANDLE_BASE {
+            external_rows.push((i, row));
+        } else {
+            sec = sec.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+        }
     }
     let mut form = Form::new().section(sec);
     if let Some(route) = route {
+        if route.searching || !external_rows.is_empty() {
+            let mut external = FormSection::new(msg::widgets_tracks_external_audio());
+            if route.searching {
+                external = external.note(msg::widgets_tracks_external_audio_searching());
+            }
+            external_rows.sort_by_key(|(i, _)| {
+                route.external_order.iter().position(|id| *id == audio[*i].id).unwrap_or(usize::MAX)
+            });
+            for (i, row) in external_rows {
+                external = external.item(TrackRow::Audio(i), RowKind::Choice, (), row);
+            }
+            form = form.section(external);
+        }
         form = match &route.dsp {
             Dsp::Hidden => form,
             Dsp::Offered { shown, note } => {

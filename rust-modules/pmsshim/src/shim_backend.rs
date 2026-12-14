@@ -108,10 +108,16 @@ pub trait Backend: Send + Sync {
     fn all_catalogs(&self) -> Vec<CatalogInfo> {
         self.catalogs()
     }
+    /// Catalogs that can be explicitly shown on Home without supplying an extra.
+    fn home_candidates(&self) -> Vec<CatalogInfo> {
+        self.all_catalogs()
+    }
+
     /// One page of a catalog. `Err` is a failure (shown as an empty page, not cached).
     fn catalog_page(&self, key: &str, skip: u32, genre: Option<&str>) -> Fetch<MetaPreview>;
     /// Search across every search-capable catalog.
     fn search(&self, query: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)>;
+    fn metadata_locale(&self) -> Option<String> { None }
     fn meta(&self, type_: &str, id: &str) -> Fetch<Meta>;
     /// The first meta answer that carries a **content rating**, when the first answer does not.
     /// A provider can be authoritative for a runtime and silent about the certificate (Cinemeta
@@ -406,7 +412,31 @@ fn info(set: &plx_stremio::addons::AddonSet, c: &plx_stremio::addons::CatalogRef
     CatalogInfo { key: c.key(set), title, type_: c.decl.type_.clone(), genres }
 }
 
+fn configured_metadata(addon: &plx_stremio::model::Addon) -> bool {
+    !addon.disabled && addon.manifest.id != "com.linvo.cinemeta"
+        && addon.manifest.resources().iter().any(|resource| resource.name.eq_ignore_ascii_case("meta"))
+}
+
 impl Backend for AddonBackend {
+    fn home_candidates(&self) -> Vec<CatalogInfo> {
+        let set = self.set.read().unwrap_or_else(|e| e.into_inner());
+        set.browse_catalogs().iter()
+            .filter(|c| c.decl.required_extras().is_empty())
+            .map(|c| info(&set, c))
+            .collect()
+    }
+    fn metadata_locale(&self) -> Option<String> {
+        let set = self.set.read().unwrap_or_else(|e| e.into_inner());
+        let metadata = set.addons.iter().find(|addon| configured_metadata(addon))?;
+        metadata.manifest.behavior_hints["language"].as_str().map(str::to_string).or_else(|| {
+            let query = metadata.transport_url.split_once('?')?.1;
+            query.split('&').find_map(|param| {
+                let (name, value) = param.split_once('=')?;
+                matches!(name, "language" | "lang" | "locale").then(|| crate::shim_http::pct_decode(value))
+            })
+        })
+    }
+
     /// the exact set the account sink re-applies at boot and Settings replaces at
     /// run time. A disabled addon, a removed addon or a transport swap all change this fingerprint,
     /// so the shim clears its caches on a real change and keeps the warm start on a no-op re-apply.
@@ -498,7 +528,10 @@ impl Backend for AddonBackend {
         rows
     }
     fn meta(&self, type_: &str, id: &str) -> Fetch<Meta> {
-        if let Ok(meta) = self.snapshot().meta(type_, id) {
+        let set = self.snapshot();
+        let mut candidates = set.meta_candidates(type_, id);
+        candidates.sort_by_key(|(index, _)| set.addons[*index].manifest.id == "com.linvo.cinemeta");
+        if let Some(meta) = candidates.into_iter().find_map(|(index, kind)| set.meta_from(index, &kind, id).ok()) {
             return Fetch::ok(vec![meta], 1, 1);
         }
         // Neither builtin serves an id scheme it does not declare (`kitsu:…`, `tvdb:…`), so do not

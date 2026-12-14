@@ -1174,3 +1174,29 @@ classification section is removed with the constant (recorded here per the caps 
 (`skipped (restored swarm)` vs `skipped (same torrent)`), since the shared wording previously
 misdiagnosed restored resumes. Documented in `TORRENT-ENGINE.md` §5 and `PLAYBACK.md`
 (Startup prime).
+
+## Local integration of the webOS test branch
+
+The test build combines the Nuvio tree through the visitor-token refresh with
+the source changes available in the 0.3.8 IPK branch. Later IPK-only revisions
+provide no corresponding Rust updates. The package uses the debug app identity
+with release features so it can be installed alongside the stable app.
+
+The shared track menu owns playback-only offset and subtitle sync actions.
+Preplay skips those actions. External audio uses the current DASH reader and
+the same guarded codec lookups as the primary input. PCM analysis stays separate
+from AC-3 output. The profile catalogue order is applied before the local Home
+row limit. The combined rating display remains the source of detail ratings.
+
+The build fingerprint covers all optional Nuvio configuration. The layer and
+cap inventories include the source formatter, synchronization bounds and Home
+row limit. The brand catalog supplies the additional menu labels.
+
+The debug package check also grades the nightly artwork. Regenerated both
+nightly launcher sizes with tools/mkicons.py from pkg/largeIcon.png so their
+background agrees with the app descriptor. On the x86_64 build host the GCC
+12 cross driver needs -no-pie on the final application link to preserve
+the ET_EXEC image base. The bundled torrent engine comes from the verified
+v0.1.4 release IPK. This build has no dedicated TMDB key.
+The local ARM GCC wrapper selects -mfloat-abi=softfp -mfpu=neon for
+src/svg.o and the diagnostic library to match the SDK floating-point policy.

@@ -108,6 +108,7 @@ pub struct NuvioReply {
 /// argument — so the worker never reads process-global "current" state. `reply` names the one
 /// screen instance and request the result is addressed to.
 pub enum NuvioReq {
+    AlternateAudio { sid: plx_plex::plex::ServerId, part: i64, delay: bool, reply: NuvioReply },
     /// `GET /nuvio/streams`: the (possibly paginated) ranked stream list for an item. `delay_ms`
     /// is the retry backoff the shim asks for; it is applied on the worker, never on a frame.
     Streams { sid: plx_plex::plex::ServerId, rk: String, delay_ms: u32, reply: NuvioReply,
@@ -129,6 +130,7 @@ pub enum NuvioReq {
 /// the shim refused, was unreachable, or the server is not a Nuvio backend — the screen treats it
 /// exactly as the old `client_for(..).and_then(..)` failure path did.
 pub enum NuvioResult {
+    AlternateAudio(Option<plx_plex::plex::nuvio::AlternateAudio>),
     Streams(Option<plx_plex::plex::nuvio::StreamList>),
     Selected(bool),
     // Fork Nuvio: legacy Detail replay-state answer, not a Watchlist source.
@@ -282,7 +284,31 @@ pub struct AccountPreferenceReply {
     pub outcome: Result<plx_plex::plex::account::PreferenceSnapshot, plx_plex::plex::account::PreferenceError>,
 }
 
+// Fork Nuvio: Home catalog choices are install-local shim preferences.
+pub struct HomeRowsView {
+    pub imdb_poster: bool,
+    pub watched_poster: bool,
+    pub source_formatter: String,
+    pub source_template: String,
+    pub external_audio_language: String,
+    pub limit: Option<usize>,
+    pub rows: Vec<(String, String, bool)>,
+}
+
+pub enum HomeRowsEdit {
+    PosterBadges { imdb: bool, watched: bool },
+    SourceFormatter { mode: String, template: String },
+    ExternalAudioLanguage(String),
+    Limit(Option<usize>),
+    Visibility { key: String, visible: bool },
+}
+
 pub enum PreferenceCmd {
+    // Fork Nuvio: the shared Settings runner reads and writes the Home catalog choices off-frame.
+    HomeRows {
+        edit: Option<HomeRowsEdit>,
+        reply: std::sync::mpsc::Sender<Option<HomeRowsView>>,
+    },
     AutoSignIn { on: bool, reply: std::sync::mpsc::Sender<bool> },
     /// Install lesson write, fenced by the requesting runtime/profile lifetime.
     HoldHint { taught: plx_plex::plex::session::HoldHintTaught,

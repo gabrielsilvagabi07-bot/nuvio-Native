@@ -7,6 +7,8 @@ use super::client::QueryBuilder;
 pub struct StreamChoice {
     pub index: usize,
     pub label: String,
+    pub formatted_title: Option<String>,
+    pub formatted_detail: Option<String>,
     pub addon: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
@@ -19,6 +21,15 @@ pub struct StreamChoice {
     /// P2P seeders, read out of the addon's text (`👤 123`, `👤 1.2k`). The shim already sends
     /// it in `/nuvio/streams`; the picker needs it to rank a swarm by whether anybody seeds it.
     pub seeders: Option<u32>,
+    pub transport: String,
+    pub addon_ordered: bool,
+}
+
+#[derive(Clone, serde::Deserialize)]
+pub struct SubtitleChoice {
+    pub id: i64,
+    pub lang: String,
+    pub title: String,
 }
 
 #[derive(Clone, Default, serde::Deserialize)]
@@ -27,6 +38,10 @@ pub struct StreamList {
     pub complete: bool,
     #[serde(default)]
     pub streams: Vec<StreamChoice>,
+    #[serde(default, rename = "subtitlesComplete")]
+    pub subtitles_complete: bool,
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleChoice>,
     // a stream-addon fault is not an empty answer. The picker shows a Retry row
     // instead of an empty menu when `failed`, and a partial hint when some addons answered.
     #[serde(default)]
@@ -37,7 +52,19 @@ pub struct StreamList {
     pub retry_after_ms: u32,
 }
 
+#[derive(serde::Deserialize)]
+pub struct AlternateAudio {
+    pub complete: bool,
+    pub tracks: Vec<super::Stream>,
+}
+
 impl Client {
+    pub fn nuvio_alternate_audio(&self, part: i64) -> Option<AlternateAudio> {
+        if !self.is_nuvio() { return None; }
+        let path = QueryBuilder::new("/nuvio/alternate-audio").int("part", part).build();
+        serde_json::from_slice(&self.get_bytes(&path)?).ok()
+    }
+
     pub fn is_nuvio(&self) -> bool {
         self.machine_id() == "nuvionative-pmsshim-0001"
             || plx_base::local_server::get().is_some_and(|s| s.origin == self.origin().base())

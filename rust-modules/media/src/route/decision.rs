@@ -15729,10 +15729,18 @@ pub(super) enum PickRoute {
 pub(super) fn commit_audio_selection_routed(ps: &mut PlaybackSession, audio: CarriedAudio) -> PickRoute {
     if !ps.backends.feed { return PickRoute::Refused; }
     let sid = audio.sid;
+    let external = audio.ordinal >= plx_base::local_server::AUDIO_HANDLE_BASE;
+    if external && (enhancement_family(ps) != RouteFamily::Direct
+        || !audio_track_direct_plays(ps, &audio.codec, audio.channels, audio.sample_rate))
+    {
+        return PickRoute::Refused;
+    }
     let route = commit_audio_route(ps, audio);
     let accepted = route != PickRoute::Refused;
     if accepted {
-        follow_audio_with_forced_only(ps, sid);
+        if !external {
+            follow_audio_with_forced_only(ps, sid);
+        }
         if let Some(source) = ps.source_selection.as_mut() {
             source.audio_sid = sid;
             source.subtitle_sid = ps.cur_sub_sid;
@@ -15813,12 +15821,14 @@ fn commit_audio_route(ps: &mut PlaybackSession, audio: CarriedAudio) -> PickRout
         // (`send_parked_write_back`); a fall-through auto-pick still only reports. Reached
         // from `app/playback.rs::commit_track` inside the run-loop's `FrameScope`, so this PUT runs
         // on the serial selection worker instead of blocking the frame thread.
-        queue_session_selection(ps);
+        if ordinal < plx_base::local_server::AUDIO_HANDLE_BASE {
+            queue_session_selection(ps);
+        }
     }
     // The new track may change what the enhancement offer says (capability, candidate). If the
     // route must change for that, the reconcile's Retranscode REPLACES this pick's own reload and
     // is marked as owing it, so a refused enhancement still switches the track.
-    if reconcile_enhancement(ps, true) {
+    if ordinal < plx_base::local_server::AUDIO_HANDLE_BASE && reconcile_enhancement(ps, true) {
         // the reconcile's Retranscode owes this pick its reload
         crate::player::note_audio_pick();
         return PickRoute::Rebuild;

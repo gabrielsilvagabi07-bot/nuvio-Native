@@ -98,7 +98,7 @@ fn dash_fetch_manifest(
 /// googlevideo URL when the proxy is unavailable) as an owned byte-range source through the same
 /// credential-bound transport the rest of the feed uses. Never logs the URL body; only the
 /// transport error.
-fn dash_open_track<R: Fn(&str)>(
+pub(super) fn dash_open_track<R: Fn(&str)>(
     label: &str,
     url: &str,
     aq: *mut AuQueue,
@@ -140,7 +140,7 @@ fn dash_open_track<R: Fn(&str)>(
             }
         })?;
     let size = cs.size();
-    observer.publish(DemuxCallbackEffect::FileSize(size));
+    if label != "external audio" { observer.publish(DemuxCallbackEffect::FileSize(size)); }
     Ok((Src::Curl(cs), size))
 }
 
@@ -325,7 +325,7 @@ unsafe fn dash_find_stream_info_bounded(input: &mut HlsInput, label: &str) -> bo
 /// A seekable progressive fMP4 input (init + segments contiguous): the same AVIO construction as
 /// the progressive open, with `seek_cb` so the `mov` demuxer can reach the `sidx`/moov like any
 /// seekable MP4.
-unsafe fn dash_input(
+pub(super) unsafe fn dash_input(
     label: &str,
     src: Src,
     size: i64,
@@ -438,13 +438,14 @@ pub(super) struct DashContext<'a> {
     pub(super) aq: *mut AuQueue,
     pub(super) aqa: *mut AuQueue,
     pub(super) hs: *mut HttpStream,
-    pub(super) media: &'a mut dyn DemuxMedia,
+    pub(super) session: &'a mut dyn DemuxSession,
     pub(super) observer: Arc<dyn DemuxObserver>,
     pub(super) transport: &'a DemuxTransport,
 }
 
 pub(super) fn dash_demux(ctx: DashContext<'_>) -> Result<(), HlsExit> {
-    let DashContext { origin, path, acodec, aq, aqa, hs, media, observer, transport } = ctx;
+    let DashContext { origin, path, acodec, aq, aqa, hs, session, observer, transport } = ctx;
+    let media = session.media();
     media.record("dash: demux start");
     if unsafe { crate::aq::aq_is_aborted(aq) } {
         return Err(HlsExit::Aborted);
@@ -644,6 +645,23 @@ pub(super) fn dash_demux(ctx: DashContext<'_>) -> Result<(), HlsExit> {
         if unsafe { crate::aq::aq_is_aborted(aq) } {
             return Err(HlsExit::Aborted);
         }
+        // Both inputs share the presentation timeline but each stream has its own time base.
+        // A failed second seek must stop the attempt instead of playing from two positions.
+        if let Some(target_ns) = session.clock().take_seek_ns() {
+            unsafe {
+                for (fmt, index, stream) in [(vinput.fmt, vi, vst), (ainput.fmt, ai, ast)] {
+                    let target = av_rescale_q(target_ns, NS_TB, stream_time_base(stream));
+                    if av_seek_frame(fmt, index, target, AVSEEK_FLAG_BACKWARD) < 0 {
+                        return Err(HlsExit::Failed("paired track seek failed"));
+                    }
+                }
+            }
+            audio_done = false;
+            video_done = false;
+            latest_video_pts_ns = target_ns;
+            session.media().publish(DemuxEffect::VideoTailNs(-1));
+            session.media().publish(DemuxEffect::AudioTailNs(-1));
+        }
         if !video_done {
             // Read one relevant video packet.
             loop {
@@ -709,7 +727,7 @@ pub(super) fn dash_demux(ctx: DashContext<'_>) -> Result<(), HlsExit> {
                 }
                 PUSHED_ANY.store(true, Ordering::Relaxed);
                 latest_video_pts_ns = pts;
-                media.publish(DemuxEffect::VideoTailNs(pts));
+                session.media().publish(DemuxEffect::VideoTailNs(pts));
                 break;
             }
         }
@@ -767,7 +785,7 @@ pub(super) fn dash_demux(ctx: DashContext<'_>) -> Result<(), HlsExit> {
                 if pushed != 0 {
                     return Err(HlsExit::Aborted);
                 }
-                media.publish(DemuxEffect::AudioTailNs(pts));
+                session.media().publish(DemuxEffect::AudioTailNs(pts));
                 pushed_this_tick += 1;
                 if !audio_needs_catch_up(pts, latest_video_pts_ns)
                     || pushed_this_tick >= MAX_AUDIO_AUS_PER_TICK
@@ -779,7 +797,7 @@ pub(super) fn dash_demux(ctx: DashContext<'_>) -> Result<(), HlsExit> {
             audio_done = true;
         }
     }
-    media.record("dash: demux ended");
+    session.media().record("dash: demux ended");
     let _ = hs; // the engine's plaintext handle is unused for the shim's loopback/HTTPS tracks
     Ok(())
 }

@@ -1209,7 +1209,21 @@ pub fn card_fitted(p: Painter, frame: Rect, art: Art, fan_name: Option<&str>, ra
             // a re-watch is what the viewer is actually doing (`detail::ep_state` resolves the same
             // three states for a still, and its table is the authority for all of them).
             if let Some(m) = m {
-                if poster_mark(&m) == PosterMark::Watched {
+                if let Some(score) = m.imdb_poster_score {
+                    let score = crate::fmt::rating_score(crate::fmt::RatingScale::OutOfTen, f64::from(score));
+                    // Fork Nuvio: measure the badge and reserve the opposite corner for the watched mark.
+                    let label = format!("IMDb {score}");
+                    let (tick, inset) = tick_box(r.w);
+                    let reserved = if !m.hide_watched_poster && poster_mark(&m) == PosterMark::Watched {
+                        tick + inset
+                    } else {
+                        0.0
+                    };
+                    if badge_w(&label, None, &LegacyMeasure) + 2.0 * inset + reserved <= r.w {
+                        badge(p, r.x + inset, r.y + inset + BADGE_H * 0.5, &label, None, BadgeStyle::OverArt, &LegacyMeasure);
+                    }
+                }
+                if !m.hide_watched_poster && poster_mark(&m) == PosterMark::Watched {
                     watched_mark(p, r, rad);
                 }
             }

@@ -59,6 +59,13 @@ use std::time::{Duration, Instant};
 use super::text_ass;
 use super::text_style::TextStyle;
 
+// Fork Rofocale11: align an external file against the Feed's retained text
+// cues, with the same selection fence used for sidecar download and display.
+mod sync;
+use sync::SyncJob;
+pub use sync::{clear_sync, deliver_sync, request_sync, sync_supported, undo_sync};
+pub(super) use sync::{sync_clock, take_audio_analysis};
+
 /// Why nothing is being drawn for a selected sidecar — said ON SCREEN for a few seconds, in the
 /// caption's own place, because a picked subtitle that silently shows nothing is
 /// indistinguishable from a film with a quiet first minute.
@@ -133,6 +140,8 @@ struct State {
     /// The complete selected file, kept across Off→On so re-picking is instant.
     loaded: Option<(Selection, Content)>,
     failed: Option<(Selection, Failure, Instant)>,
+    sync: Option<SyncJob>,
+    sync_worker_running: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -142,6 +151,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     running: false,
     loaded: None,
     failed: None,
+    sync: None,
+    sync_worker_running: false,
 });
 
 /// Signalled, under [`STATE`], whenever the download worker goes idle or a restyle worker has
@@ -179,7 +190,15 @@ fn select_with_fetch(
     let selection = Selection { server, stream_id, key, codec: codec.to_ascii_lowercase() };
     {
         let mut st = state();
+        // Confirming the already selected, loaded track is a menu dismissal.
+        // It must not turn off an applied correction for that same track.
+        if st.want.as_ref() == Some(&selection)
+            && matches!(&st.loaded, Some((source, _)) if *source == selection)
+        {
+            return;
+        }
         st.generation = st.generation.wrapping_add(1);
+        st.sync = None;
         st.want = Some(selection.clone());
         st.failed = None;
         st.pending = None;
@@ -241,6 +260,7 @@ fn select_with_fetch(
 pub fn deselect() {
     let mut st = state();
     st.generation = st.generation.wrapping_add(1);
+    st.sync = None;
     st.pending = None;
     st.want = None;
     st.failed = None;
@@ -269,6 +289,7 @@ pub fn takes_colour() -> Option<bool> {
 fn select_for_test(stream_id: i64, codec: &str, script: Option<&[u8]>) {
     let mut st = state();
     st.generation = st.generation.wrapping_add(1);
+    st.sync = None;
     st.pending = None;
     st.failed = None;
     let selection = Selection {
@@ -312,6 +333,7 @@ pub fn fail_for_test(stream_id: i64, age: Duration) {
 pub fn reset() {
     let mut st = state();
     st.generation = st.generation.wrapping_add(1);
+    st.sync = None;
     st.pending = None;
     st.want = None;
     st.loaded = None;
@@ -331,14 +353,11 @@ pub fn restore_selection(
     server: plx_plex::plex::ServerId, meta: plx_data::metadata::MetadataView<'_>, remembered: Option<i64>,
 ) -> Option<i64> {
     let item = meta.playing()?;
-    let (s, whose) = match plx_data::metadata::server_selected_sidecar(item) {
-        Some(s) => (s, "server-selected"),
-        None => {
-            let id = remembered?;
-            let s = item.subs.iter().find(|s| s.id == id && s.sidecar_renderable())?;
-            (s, "remembered")
-        }
-    };
+    let (s, whose) = remembered
+        .and_then(|id| item.subs.iter().find(|s| s.id == id && s.sidecar_renderable()))
+        .map(|s| (s, "resolved"))
+        .or_else(|| plx_data::metadata::server_selected_sidecar(item)
+            .map(|s| (s, "server-selected")))?;
     super::log(&format!("{whose} sidecar subtitle: sid={}", s.id));
     select(server, s.id, s.key.clone(), s.codec.clone());
     Some(s.id)
@@ -583,9 +602,126 @@ fn decode(bytes: Vec<u8>, codec: &str) -> Result<Content, Failure> {
 mod tests {
     use super::*;
     use super::super::ass::{self, Origin};
+    use super::super::subtitle_sync::Status;
+    use super::sync::sync_address;
     use super::super::ass_script::{ScriptIndex, WINDOW_BYTES, WINDOW_EVENTS};
     use plx_plex::plex::session::{SubtitlePosition, SubtitleSize};
     use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn subtitle_sync_uses_retained_cues_and_changes_the_render_clock_once() {
+        use crate::player::{ass_source, attempt_view::{AttemptFacts, Backend}};
+        use crate::route::{PlaybackSession, RouteStartAttempt};
+        use plx_data::metadata::{PlayingItem, Stream};
+        use plx_playback_contract::subtitle::CaptionRetention;
+
+        let _serial = plx_base::testlock::serial();
+        let mut ps = PlaybackSession::IDLE;
+        let attempt = RouteStartAttempt::fixture();
+        let item = PlayingItem::with_subs(vec![
+            Stream { id: 1, codec: "srt".into(), lang_code: "eng".into(), ..Default::default() },
+            Stream { id: 7, codec: "srt".into(), lang_code: "por".into(),
+                key: "/library/streams/7".into(), external: true, ..Default::default() },
+        ]);
+        crate::route::swap_cur_sid_for_test(&mut ps, item.sid);
+        crate::route::seed_queue_for_test(&mut ps, &item.rk, Vec::new(), None);
+        ps.begin_attempt_view(attempt, Backend::Feed);
+        crate::route::set_subtitle(&mut ps, 7);
+        super::super::set_subtitle_offset(0);
+
+        ass_source::reset();
+        let generation = ass_source::begin("fixture", vec![(0, ass_source::TrackHeader::Text(text_ass::TextDialect::Srt))], vec![]);
+        let retention = CaptionRetention { playhead_ns: None, seek_target_ns: None };
+        let mut srt = String::new();
+        let mut start = 4_000i64;
+        let mut rng = 1u32;
+        let stamp = |ms: i64| format!("00:{:02}:{:02},{:03}", ms / 60_000, ms / 1_000 % 60, ms % 1_000);
+        let delay = 1_950;
+        for i in 0..42 {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let end = start + 600 + i64::from((rng >> 16) % 16) * 50;
+            ass_source::push_text(generation, 0, start * 1_000_000, end * 1_000_000,
+                &format!("English line {i}"), i, retention);
+            srt.push_str(&format!(
+                "{}\n{} --> {}\nFala portuguesa {i}\n\n",
+                i + 1, stamp(start - delay), stamp(end - delay)
+            ));
+            start = end + 350 + i64::from((rng & 65_535) % 21) * 50;
+        }
+        let at = start * 1_000_000;
+        assert!(ps.ingest_attempt_facts(attempt, Backend::Feed, AttemptFacts {
+            position_ns: Some(at), seen_frame: Some(true), ..AttemptFacts::EMPTY
+        }));
+        select_with_fetch(item.sid, 7, item.subs[1].key.clone(), "srt".into(),
+            move |_, _, _| Some(srt.as_bytes().to_vec()));
+        finish_download();
+
+        request_sync(&ps, &item, 7);
+        let (st, timeout) = SETTLED.wait_timeout_while(state(), WORKER_HUNG, |st| st.sync_worker_running)
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(!timeout.timed_out());
+        drop(st);
+        deliver_sync(&mut ps);
+        assert_eq!(ps.readout().subtitle_sync(), Status::Applied(delay));
+        assert_eq!(super::super::subtitle_draw(&ps).unwrap().1, at - delay * 1_000_000);
+        assert_eq!(super::super::subtitle_offset_ms(), 0);
+
+        select_with_fetch(item.sid, 7, item.subs[1].key.clone(), "srt".into(),
+            |_, _, _| panic!("confirming the loaded subtitle must not fetch it again"));
+        deliver_sync(&mut ps);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, delay, "confirming the same track keeps its correction");
+
+        undo_sync(&ps, 7);
+        deliver_sync(&mut ps);
+        assert_eq!(super::super::subtitle_draw(&ps).unwrap().1, at);
+        reset();
+        ass_source::reset();
+    }
+
+    #[test]
+    fn subtitle_sync_rejects_stale_results_and_preserves_an_accepted_seek() {
+        use crate::player::attempt_view::Backend;
+        use crate::player::readout::ReadoutEvent;
+        use crate::route::{PlaybackSession, RouteStartAttempt};
+
+        let _serial = plx_base::testlock::serial();
+        let mut ps = PlaybackSession::IDLE;
+        let feed = RouteStartAttempt::fixture();
+        ps.begin_attempt_view(feed, Backend::Feed);
+        crate::route::set_subtitle(&mut ps, 7);
+        select_without_fetch_for_test(7);
+        let publish = |ps: &PlaybackSession| {
+            state().sync = Some(SyncJob {
+                address: sync_address(ps).unwrap(),
+                status: Status::Applied(2_350),
+                landed: false,
+                audio: None,
+            });
+        };
+        let seek = ReadoutEvent::SeekRequested { target_ns: 20_000_000_000, display_ns: 5_000_000_000 };
+        publish(&ps);
+        ps.step_readout(seek.clone());
+        deliver_sync(&mut ps);
+        assert_eq!(ps.readout().subtitle_sync(), Status::Idle);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, 0);
+
+        ps.step_readout(ReadoutEvent::SeekAbandoned);
+        publish(&ps);
+        deliver_sync(&mut ps);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, 2_350);
+        ps.step_readout(seek);
+        deliver_sync(&mut ps);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, 2_350, "an accepted correction survives a seek on its attempt");
+
+        select_without_fetch_for_test(8);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, 0, "a new selection retires the old correction immediately");
+        ps.step_readout(ReadoutEvent::SeekAbandoned);
+        publish(&ps);
+        ps.begin_attempt_view(RouteStartAttempt::fixture_n(2), Backend::Feed);
+        deliver_sync(&mut ps);
+        assert_eq!(-sync_clock(&ps, 0).unwrap() / 1_000_000, 0, "another source cannot receive a stale result");
+        reset();
+    }
 
     /// A backstop against a hung worker only: the waits below end on the worker's own signal, so a
     /// loaded runner just takes longer. Hitting it means the worker never finished.

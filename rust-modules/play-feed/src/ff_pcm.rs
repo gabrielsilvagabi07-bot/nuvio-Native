@@ -131,6 +131,16 @@ impl PcmDecoder {
         })
     }
 
+    // Fork Nuvio: decode speech samples independently of the playback output.
+    pub(super) unsafe fn open_analysis(par: *const AVCodecParameters) -> Result<Self, String> {
+        let (ctx, frame, core_only) = Self::open_decoder(par, true, "analysis")?;
+        Ok(PcmDecoder {
+            ctx, frame, out: STEREO_48K, buf: Vec::new(), enc_wanted: false,
+            enc: None, enc_failed: None, conv: Some(PcmConverter::lossy()),
+            lossy: true, core_only, errors: ErrorBudget::default(), packet_pts: None, stamp: None,
+        })
+    }
+
     // Fork Nuvio: the decoder half shared by `open` (PCM out) and `open_ac3` (AC-3 out): find,
     // allocate, parameters, `core_only` for a lossy codec, open, one frame to fill.
     unsafe fn open_decoder( // Fork Nuvio: shared by open/open_ac3 (the `lossy` gate is the caller's entry.lossy)

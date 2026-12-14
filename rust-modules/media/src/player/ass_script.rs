@@ -68,11 +68,19 @@ impl ScriptIndex {
     }
 
     pub fn parse(raw: &Arc<[u8]>) -> Option<Self> {
+        Self::parse_observing(raw, |_, _, _| {})
+    }
+
+    // Fork Rofocale11: share the renderer's interpretation of ASS times with subtitle alignment.
+    fn parse_observing(
+        raw: &Arc<[u8]>, mut observe: impl FnMut(i64, i64, &str),
+    ) -> Option<Self> {
         if !Self::indexable(raw.len()) {
             return None;
         }
         let (mut start_at, mut end_at, mut fields) = (1usize, 2usize, 10usize);
         let mut effect_at: Option<usize> = Some(8);
+        let mut text_at = Some(9);
         let (mut header, mut lines) = (Vec::new(), Vec::new());
         let mut off = 0usize;
         for line in raw.split_inclusive(|&b| b == b'\n') {
@@ -83,6 +91,9 @@ impl ScriptIndex {
                 let (start_ms, end_ms) = times(body, start_at, end_at, fields).unwrap_or(ALWAYS);
                 let effect = effect_at.and_then(|at| body.splitn(fields.max(1), ',').nth(at));
                 let animated = effect.is_some_and(|e| effect_animated(e.as_bytes())) || text_animated(body.as_bytes());
+                if let Some(text) = text_at.and_then(|at| body.splitn(at + 1, ',').nth(at)) {
+                    observe(start_ms, end_ms, text);
+                }
                 lines.push(Line { start_ms, end_ms, off: off as u32, len: line.len() as u32, animated });
             } else {
                 if trimmed.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("Format:")) {
@@ -96,6 +107,7 @@ impl ScriptIndex {
                     ) {
                         (start_at, end_at, fields) = (s, e, names.len());
                         effect_at = names.iter().position(|f| f == "effect");
+                        text_at = (names.last().map(String::as_str) == Some("text")).then_some(fields - 1);
                     }
                 }
                 header.extend_from_slice(line);
@@ -116,6 +128,18 @@ impl ScriptIndex {
             end_ms: l.end_ms,
             motion: Motion::Known(l.animated),
         })
+    }
+
+    pub(super) fn dialogue_intervals(
+        raw: &Arc<[u8]>, cap: usize,
+    ) -> Option<Vec<super::subtitle_sync::Interval>> {
+        let mut intervals = Vec::new();
+        let index = Self::parse_observing(raw, |start, end, text| {
+            if intervals.len() < cap {
+                intervals.extend(super::subtitle_sync::Interval::dialogue(start, end, text));
+            }
+        })?;
+        (index.len() < cap).then_some(intervals)
     }
 
     /// More lines, or more bytes, than one window holds: the script must be fed in windows.

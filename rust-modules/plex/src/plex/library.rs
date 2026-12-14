@@ -274,6 +274,13 @@ impl Client {
         self.get_json(&metadata_path(rating_key, false))?.metadata.into_iter().next()
     }
 
+    /// The Nuvio movie's own metadata before optional detail shelves finish.
+    pub fn nuvio_movie_summary(&self, rating_key: &str) -> Option<Metadata> {
+        if !self.is_nuvio() { return None; }
+        let path = format!("{}&nuvioMovieSummary=1", metadata_path(rating_key, false));
+        self.get_json(&path)?.metadata.into_iter().next()
+    }
+
     /// [`Client::metadata`]'s read for a caller the viewer did not ask for: a guid looked up while a
     /// press is being served, an item read again to find out what it carries. The same parameters, plus
     /// `skipRefresh=1`: the spec's default (false) has PMS run its synchronous local media agent and

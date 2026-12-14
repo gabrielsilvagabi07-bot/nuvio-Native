@@ -109,6 +109,8 @@ pub struct TileFacts<'a> {
     pub hdr: bool,
     /// 0..10.
     pub audience_rating: Option<f32>,
+    pub imdb_poster_score: Option<f32>,
+    pub hide_watched_poster: bool,
     pub leaf_count: Option<u32>,
     pub viewed_leaf_count: Option<u32>,
     /// Seconds since the epoch.

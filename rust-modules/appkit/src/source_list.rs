@@ -26,7 +26,12 @@ pub fn seeders_fact(seeders: Option<u32>) -> Option<String> {
 /// [`stream_row`] with the source named on it or not. A row on its OWN addon's page omits it —
 /// the page's title band already says whose streams these are.
 pub fn stream_row_with(choice: &plx_plex::plex::nuvio::StreamChoice, addon: bool) -> Row {
+    if let Some(title) = choice.formatted_title.as_deref() {
+        return Row::new(title).server_label()
+            .detail(choice.formatted_detail.clone().unwrap_or_default()).server_detail();
+    }
     let mut facts = Vec::new();
+    if !choice.transport.is_empty() { facts.push(choice.transport.clone()); }
     // A P2P stream LEADS with its seeder count: whether anybody is still seeding decides whether
     // the stream plays at all.
     if let Some(fact) = seeders_fact(choice.seeders) {
@@ -78,6 +83,12 @@ pub fn addon_pages(choices: &[plx_plex::plex::nuvio::StreamChoice]) -> Vec<Addon
         match groups.iter_mut().find(|g| g.name == name) {
             Some(g) => g.rows.push(pos),
             None => groups.push(AddonPage { name, lead: choice.index, rows: vec![pos] }),
+        }
+    }
+    for group in &mut groups {
+        // Preserve the order supplied by AIOStreams within its subgroups.
+        if group.rows.iter().all(|pos| choices[*pos].addon_ordered) {
+            group.rows.sort_by_key(|pos| choices[*pos].index);
         }
     }
     groups
