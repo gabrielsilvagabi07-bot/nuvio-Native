@@ -24,6 +24,7 @@ pub(super) enum DiagId {
     Trace,
     Export,
     Delete,
+    Share,
     Probe,
 }
 
@@ -33,6 +34,7 @@ impl FormId for DiagId {
             DiagId::Trace => 1,
             DiagId::Export => 2,
             DiagId::Delete => 3,
+            DiagId::Share => 5,
             DiagId::Probe => 4,
         })
     }
@@ -41,6 +43,7 @@ impl FormId for DiagId {
             DiagId::Trace => "trace",
             DiagId::Export => "export",
             DiagId::Delete => "delete",
+            DiagId::Share => "download_log",
             DiagId::Probe => "packet_probe",
         })
     }
@@ -51,6 +54,7 @@ pub(super) enum DiagAction {
     Trace,
     Export,
     Delete,
+    Share,
     Probe,
 }
 
@@ -66,6 +70,12 @@ fn probe_label(probe: ProbeStatus) -> Cow<'static, str> {
 }
 
 /// The page's rows from the trace status and the packet probe's (no probe row where it is `Unavailable`).
+fn local(pt: &'static str, en: &'static str) -> &'static str {
+    if plx_os::i18n::current().language().tag().starts_with("pt") { pt } else { en }
+}
+
+fn code_rect() -> Rect { Rect::new(144., 530., 380., 380.) }
+
 pub(super) fn diagnostics_form(status: Status, probe: ProbeStatus) -> Form<DiagId, DiagAction, SettingsPage> {
     use plx_os::i18n::msg;
     let record = FormSection::new("")
@@ -73,7 +83,8 @@ pub(super) fn diagnostics_form(status: Status, probe: ProbeStatus) -> Form<DiagI
         .item(DiagId::Trace, RowKind::Toggle, DiagAction::Trace,
             Row::new(msg::settings_trace_title()).detail(msg::settings_trace_detail()).toggle(status == Status::Recording))
         .item(DiagId::Export, RowKind::Button, DiagAction::Export,
-            Row::new(msg::settings_trace_export()).value(trace_label(status)));
+            Row::new(msg::settings_trace_export()).value(trace_label(status)))
+        .item(DiagId::Share, RowKind::Button, DiagAction::Share, Row::new(local("Baixar log por QR Code", "Download log via QR code")));
     let delete = FormSection::new("")
         .disabled(status == Status::Saving)
         .item(DiagId::Delete, RowKind::Button, DiagAction::Delete, Row::new(msg::settings_trace_delete()));
@@ -106,6 +117,9 @@ pub(super) struct DiagnosticsPage {
     /// `pub(super)` for the fit tests, which grade the table [`Self::at`] builds.
     pub(super) form: FormTable<DiagId, DiagAction, SettingsPage>,
     state: DiagState,
+    download: Option<plx_os::playback_trace::local_download::Download>,
+    qr: Option<plx_ui::qr::QrCode>,
+    notice: Option<&'static str>,
 }
 
 struct DiagState {
@@ -146,6 +160,7 @@ impl DiagnosticsPage {
         let mut page = Self {
             entry,
             form: FormTable::page(super::super::registry::BAND),
+            download: None, qr: None, notice: None,
             state: DiagState { sel: DiagId::Trace.key(), status, probe },
         };
         page.rebuild();
@@ -161,7 +176,7 @@ impl DiagnosticsPage {
     fn view(&self) -> TableScreen<'_> {
         use plx_os::i18n::msg;
         TableScreen::new(
-            Header::new(RouteLayout::screen(), Some(msg::settings_title()), msg::settings_trace_section(), msg::settings_trace_export_detail()),
+            Header::new(RouteLayout::screen(), Some(msg::settings_title()), msg::settings_trace_section(), self.notice.unwrap_or_else(|| msg::settings_trace_export_detail())),
             &self.form.table, GroupId(0), self.entry,
         )
         .keyed(&self.form)
@@ -169,7 +184,17 @@ impl DiagnosticsPage {
 
     fn activate(&mut self, key: u32, fx: &mut Effects<'_, InnerHost>) {
         let Some(action) = form_activate(&self.form, key, fx) else { return };
+        self.download = None;
+        self.qr = None;
+        self.notice = None;
         let command = match action {
+            DiagAction::Share => {
+                self.download = plx_os::playback_trace::local_download::start().ok();
+                self.notice = Some(if self.download.is_some() { local("Preparando log…", "Preparing log…") }
+                    else { local("Falha ao preparar o log.", "Could not prepare log.") });
+                fx.invalidate(Provenance::Input);
+                return;
+            }
             DiagAction::Trace if self.state.status == Status::Recording => Command::Stop,
             DiagAction::Trace => Command::Start,
             DiagAction::Export => Command::Export,
@@ -218,7 +243,32 @@ impl Machine<InnerHost> for DiagnosticsPage {
                 }
                 Handled::Yes
             }
+            ScreenEvent::WillLeave(_) | ScreenEvent::Unmount => {
+                self.download = None;
+                self.qr = None;
+                self.notice = None;
+                Handled::No
+            }
             ScreenEvent::Tick(t) => {
+                if let Some(download) = &self.download {
+                    match download.ready.try_recv() {
+                        Ok(url) => {
+                            self.qr = plx_ui::qr::QrCode::new(&url).ok();
+                            self.notice = Some(local("Escaneie com o celular na mesma rede da TV. Válido por 5 minutos.", "Scan with your phone on the same network as your TV. Valid for 5 minutes."));
+                            fx.invalidate(Provenance::Input);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            self.download = None;
+                            self.notice = Some(if self.qr.take().is_some() {
+                                local("Código expirado. Gere outro para baixar.", "Code expired. Generate another to download.")
+                            } else {
+                                local("Confira a rede da TV e se há um log gravado.", "Check your TV network and recorded log.")
+                            });
+                            fx.invalidate(Provenance::Input);
+                        }
+                        _ => (),
+                    }
+                }
                 if matches!(self.state.status, Status::Recording | Status::Saving) {
                     fx.push(Fx::App(AppFx::PlaybackTrace(Command::Status)));
                 }
@@ -258,9 +308,10 @@ impl Screen<InnerHost> for DiagnosticsPage {
     fn name(&self) -> &'static str { super::super::registry::word::DIAGNOSTICS }
     fn state(&self) -> &dyn LogicalState { &self.state }
     fn crumb(&self, _cx: &Cx<'_, InnerHost>) -> Option<Cow<'_, str>> { Some(Cow::Borrowed(plx_os::i18n::msg::settings_title())) }
-    fn prepare(&mut self, _b: &mut Budget, _cx: &Cx<'_, InnerHost>) {}
+    fn prepare(&mut self, _b: &mut Budget, _cx: &Cx<'_, InnerHost>) { if let Some(qr) = &mut self.qr { qr.prepare(code_rect()); } }
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, InnerHost>) {
         plx_ui::screen::Part::<InnerHost>::draw(&mut self.view(), f, Rect::FULL);
+        if let Some(qr) = &self.qr { qr.draw(f.narrative_painter(), code_rect()); }
     }
     fn render(&self) -> RenderStrategy { RenderStrategy::Page }
     fn focus_source(&self) -> FocusSource { FocusSource::Engine }

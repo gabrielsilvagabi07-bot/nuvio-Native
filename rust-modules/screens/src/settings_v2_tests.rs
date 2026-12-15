@@ -242,10 +242,10 @@ fn diagnostics_keeps_the_consequence_sub_line_and_delete_last() {
     assert!(!rows[0].detail.is_empty(), "the switch states its consequence");
     assert!(rows[1].detail.is_empty(), "the sentence under the title took Save diagnostic log's");
     assert!(rows[2].detail.is_empty());
-    assert_eq!(table.table.n_rows(), 3);
+    assert_eq!(table.table.n_rows(), 4);
     assert_eq!(table.table.sections.len(), 2, "Delete stands in a section of its own");
     assert_eq!(table.table.sections[1].rows.len(), 1);
-    assert_eq!(table.id_at(2).map(|id| id.key().0), Some(3), "Delete is the last row");
+    assert_eq!(table.id_at(3).map(|id| id.key().0), Some(3), "Delete is the last row");
 }
 
 fn cached_poster(title: &str) -> plx_data::pms::PmsMovie {
@@ -323,7 +323,7 @@ fn the_root_and_diagnostics_rows_name_themselves_with_distinct_ids() {
         RootId::Legal, RootId::About,
     ];
     let mut names: Vec<&str> = root.iter().map(|id| id.a11y().expect("a root row names itself")).collect();
-    let diag = [diagnostics::DiagId::Trace, diagnostics::DiagId::Export, diagnostics::DiagId::Delete];
+    let diag = [diagnostics::DiagId::Trace, diagnostics::DiagId::Export, diagnostics::DiagId::Share, diagnostics::DiagId::Delete];
     let mut diag_names: Vec<&str> = diag.iter().map(|id| id.a11y().expect("a Diagnostics row names itself")).collect();
     for set in [&mut names, &mut diag_names] {
         assert!(set.iter().all(|n| plx_ui::a11y::is_name(n)), "a name outside the id grammar: {set:?}");
@@ -358,16 +358,16 @@ fn the_packet_probe_row_appears_only_where_the_runner_offers_it_and_starts_the_p
     };
 
     assert_eq!(step(&mut page, &[ScreenEvent::Mount]), [Probe::Status], "the page asks on mount");
-    assert_eq!(page.form.table.n_rows(), 3, "no row before the runner answers");
+    assert_eq!(page.form.table.n_rows(), 4, "no row before the runner answers");
 
     step(&mut page, &[ScreenEvent::App(AppMsg::PacketProbe(ProbeStatus::Unavailable))]);
-    assert_eq!(page.form.table.n_rows(), 3, "a platform without the probe");
+    assert_eq!(page.form.table.n_rows(), 4, "a platform without the probe");
 
     step(&mut page, &[ScreenEvent::App(AppMsg::PacketProbe(ProbeStatus::Idle))]);
-    assert_eq!(page.form.table.n_rows(), 4);
+    assert_eq!(page.form.table.n_rows(), 5);
     assert_eq!(page.form.table.sections.len(), 3, "the probe stands in a section of its own");
-    assert_eq!(page.form.id_at(2).map(|id| id.key().0), Some(4), "above Delete");
-    assert_eq!(page.form.id_at(3).map(|id| id.key().0), Some(3), "Delete is still last");
+    assert_eq!(page.form.id_at(3).map(|id| id.key().0), Some(4), "above Delete");
+    assert_eq!(page.form.id_at(4).map(|id| id.key().0), Some(3), "Delete is still last");
 
     assert_eq!(step(&mut page, &[ScreenEvent::Activate(4)]), [Probe::Start]);
 
