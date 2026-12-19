@@ -10,6 +10,106 @@ audit rotation.
 Worktree branch `merge/upstream-2026-12-07`, merge commit `efe626363`. Product-branch landing
 commit: `0cdbe4697` (the squash), with `9fb67a843` recording upstream as an ancestor.
 
+## Cherry-picked upstream commits (post-merge)
+
+Upstream fixes pulled in individually between merges, recorded per the fork rule in
+`docs/nuvio/AGENTS.md`. `upstream/main` has not been merged into this branch: git does not mark
+a picked sha as merged, so the next upstream merge replays these changes. Identical changes merge
+silently; conflicts are expected only where a pick was adapted or the surrounding fork content
+diverged. At that merge, check each row below and replace the note with what actually happened.
+
+| upstream | local | subject | note |
+|---|---|---|---|
+| `e62d1bd22` | `44ce0b7e9` | gfx: optimize hot Mali-T820 shaders (#1723) | clean pick; every changed file matches upstream's blob |
+| `2e30bc15e` | `a1ba40b5e` | Offer no skip marker until the player has reported a position (#1744) | clean 3-way apply, no pick adaptation; local blobs differ from upstream's in the changed files because the fork's surrounding content (and its `Fork Nuvio:` markers) was kept |
+| `e2528ac01` | `5b7d54e67` | fix(webos): end LG callback_forceQuit shutdown crash race (#1731) | clean 3-way apply, no pick adaptation, message upstream's verbatim; 10 changed files differ from upstream's blobs for the same reason — the fork already carries `2e30bc15e`, the trailer work and the `torrentengine` rename there |
+| `a031fef76` | `f8a73580e` | Player: a Pause the startup takes before the first Play shows a frame (#1729) | 3-way apply with a temporary adaptation: the startup gate still existed at this commit, so the pause tests carried a fork-only `fill_deep_lanes` helper. `c85494e91` deleted it and restored upstream's `fill_both_lanes`; at HEAD no pick-specific adaptation remains, only the fork's pre-existing surrounding divergence (and one extra blank line in `media/src/player/startup_pause_tests.rs`) |
+| `9e0b8a09c` | `bd71b79d7` | Playback: keep learned native audio refusals in memory only (#1734) | conflicts in `pump.rs` (kept `clear_learned_audio_refusals`, dropped upstream's `side_reader::set_active_for_test` call — that test API is not in this tree), `session/prefs.rs` (dropped `NativeAudioRefusal` and upstream's `SubtitleFont` import, which comes from the untaken #1650; kept the fork's `AudioConversion`), `session/prefs_tests.rs` (25 Setting rows incl. the fork's `AudioConversion`, 5 list rows); upstream's `media/src/player/AGENTS.md` doc edit applied to the fork's `media/src/player/CLAUDE.md` instead |
+| `c53d41bf1` | `this commit` | Tune gradient overlay on Home and Details pages (#1633) | conflicts in `ui/src/hero_logo.rs` (kept the fork's ink-box `fit_ink`/`tex_uv` path, with upstream's `theme::hero::INK_PRIMARY` ink) and `screens/src/home/hero_shade_tests.rs` (kept the fork's pager-drift comment on the renamed test); this tune is followed in this tree by `98fb66173` (#1705) and `e83919b6f` (#1709). The local sha cannot name its own commit; `git log --grep=c53d41bf1` resolves it |
+| `98fb66173` | `this commit` | Restore airy hero vignette on Home and Detail and fix backdrop reveal (#1705) | clean 3-way apply over the fork's hero work, no conflicts; supersedes `c53d41bf1`'s tune. The local sha cannot name its own commit; `git log --grep=98fb66173` resolves it |
+| `e83919b6f` | `this commit` | Use pure black ink (theme::scrim_black) for Home and Detail hero vignette (#1709) | clean 3-way apply over the fork's hero work, no conflicts. The local sha cannot name its own commit; `git log --grep=e83919b6f` resolves it |
+
+## Seedpipe torrent engine (current tree, uncommitted)
+
+Fork work layered on the merge: the C++ `libsbengine.so` engine is replaced by the vendored
+pure-Rust seedpipe behind the existing `plx_stremio::torrentengine` facade (TV profile verbatim,
+burst off, update check off, in-memory store; `docs/nuvio/TORRENT-ENGINE.md` is the contract).
+Fork-owned surfaces: `vendor/seedpipe/` (new vendored tree — seedpipe's library crates and
+its three patched librqbit forks, Apache-2.0; provenance in its `README.vendored.md`),
+`rust-modules/stremio/src/torrentengine.rs` (facade rewrite onto seedpipe + tokio),
+`rust-modules/stremio/Cargo.toml` (the two seedpipe path deps and tokio), the pmsshim
+comment/host-test updates, `tools/nuvio-sim.py` (`--host-engine` retired, it staged the old
+`.so`), and the docs named in TORRENT-ENGINE.md §8. The facade module was then renamed
+`sbengine` → `torrentengine` throughout (module, file, log prefix, boot/run/diagnostics
+callers, layer and list-caps keys, scene expectations); `tools/update-seedpipe.sh` now
+refreshes the vendored tree from an upstream checkout in one command (TORRENT-ENGINE.md
+§9), and the About open-source credit names seedpipe (non-commentable:
+`nuvio-locales/brand.json` English body and `tests/nuvio-fork-scenes.json` S3/S11, recorded
+here; root `README.md` carries an HTML-comment marker).
+Upstream-owned surfaces a merge must re-apply, each carrying a `Fork Nuvio:` marker beside
+the edit: `rust-modules/Cargo.toml` — no patch table (the readonly proof rejects source
+overrides); seedpipe's librqbit forks are path dependencies inside the vendored
+manifests, with `librqbit-core`/`peer-protocol`/`tracker-comms` vendored alongside so
+their fork-facing deps steer to the forks, exactly reproducing upstream's patched
+resolution; the fork proof certificates in `ci/fork_proofs` were regenerated for the
+new lockfile (serde_json 1.0.157) and re-pinned, and the readonly test fixtures now
+derive the locked serde_json version from the certificate instead of hardcoding
+1.0.154; `ci/list-caps.ini` — the
+`DEFAULT_WINDOW_BYTES` section removed with the C++ window and the `files_into` reason
+rebased 256 → 4096; `src/app/boot.rs` — the seedpipe log lines inside the existing fork
+engine block; `THIRD-PARTY-NOTICES.md` §2.9 — rewritten from libsbengine to the vendored
+seedpipe.
+Non-commentable fork files carrying the change, recorded here because they cannot hold a
+`Fork Nuvio:` marker: `rust-modules/Cargo.lock` — regenerated for the vendored dependencies
+(shared crates moved where seedpipe's exact-version workspace requirements forced them, e.g.
+serde's floor and url/idna). Done in the same commit: classification of the ~180 new lockfile crates in
+`ci/third-party-crates.json` (shipping rows by licence group with copyrights harvested from
+registry LICENSE files; `gen-third-party-notices --check --verify-graph` green) and the
+`ci/build-budgets.json` raises (stripped binary measured 33,071,316 -> limit 36,000,000;
+packages 263 -> 266; duplicates 10 -> 13). Since then (uncommitted on top): `Engine::restore` is wired — seedpipe starts on a
+`MetaStore` backed by a new `torrent_engine` table in `nuvio.redb` (`plx_nuvio_store`
+`Table::TorrentEngine`, the one upstream-owned surface a merge must re-apply is the
+`[stremio]` -> `nuvio_store` layer edge in `ci/module-layers.ini`, marked; `ci/list-caps.ini` gained the seedpipe decoder-bound and
+`MAX_STORED_TORRENTS` sections), with
+`MemStore` fallback when no app store is installed. Removed in the follow-up cleanup commit: the retired engine's remaining tree
+(`vendor/engine-sources`, `ci/build-sbengine.sh`, `ci/build-openssl.sh`,
+`ci/cmake-toolchains/webos-arm.cmake`, `tools/host-engine-check.sh`,
+`tools/host_engine_seed.cpp`, the OpenSSL pin in `ci/dependencies.json`, dead licence
+texts). Still owed: the host loopback-seeder fixture TORRENT-ENGINE.md §8 lists (on-TV
+verification is done: the owner ran five titles through this build with no resolve
+failures). The TOML `Cargo.toml`
+in `vendor/seedpipe/` is vendored upstream text, trimmed only in its workspace member list;
+it is not an upstream-owned path of this repo (it does not exist on `upstream/main`), so it
+carries no marker — see `vendor/seedpipe/README.vendored.md`.
+
+## PostersPlus posters and CW covers (current tree)
+
+Fork work layered on the merge, all in fork-owned shim code (`pmsshim/src/shim_backend.rs`,
+`pmsshim/src/shim_pms.rs`): hub/detail posters are rendered by the public PostersPlus instance
+instead of BetterPosters — `AddonBackend::poster` and `Shim::poster_url` build
+`postersplus.cc/poster` portrait URLs (IMDb and TMDB forms) with the whole BetterPosters-like
+parameter set pinned in `POSTERSPLUS_PORTRAIT_PARAMS` (owner-chosen Clean mode, weighted
+score, no sash pill, `Genre ★ score` line), and the shim answers the Discover cover read the Continue
+Watching deck's poster worker makes (`GET /library/metadata/{NVIO hex}`) with an `Image[]`
+`coverArt` entry holding the PostersPlus landscape URL, so CW cards draw that render directly
+instead of the app-side backdrop+clearLogo stamp (the composite stays as the fallback rung).
+Non-commentable fork files carrying the provider change, recorded here because they cannot
+hold a `Fork Nuvio:` marker: `nuvio-locales/brand.json` (About, privacy and trademarks credit
+in every shipped language), `TRADEMARKS.md` (attribution section), and
+`tests/nuvio-fork-scenes.json` (the S8 expected About copy and the fork inventory rows). The
+one upstream-owned surface a merge must re-apply, carrying a `Fork Nuvio:` marker:
+`screens/src/legal.rs` — the privacy test's provider assertion now expects PostersPlus; and
+`src/app/adapters/poster/cover.rs` (+ its `cover/tests.rs` pin) — `COVER_KIND`/`COVER_NONE_KIND`
+reset to `.1` for the fork's covers: the shim's previous 404 answers persisted `.1` no-cover
+markers that would suppress the new `coverArt` for up to `REFRESH_AFTER` (24 h) per title, and
+the briefly deployed `.2` entries are wiped with the owner's imgcache clear, so `.1` names a
+fresh cache on that install. On an install that never wiped, those markers resurface and delay
+the new covers by at most `REFRESH_AFTER` per title before the refresh lane rebakes them — a
+bounded delay accepted over a kind bump. (No further bump for the sash-pill removal, for the
+same wipe.) (A doubled CW baked box was tried and reverted at the owner's direction, so
+the deck bakes at the upstream 420x236 again; the baked identity names the box dims, so
+the revert needs no kind bump either.)
+
 ## Related dedup-before-cap, Cast 20, trailer kinds (current tree)
 
 Fork work layered on the merge, all in fork-owned shim code (`pmsshim/src/shim_pms.rs`,
@@ -68,6 +168,27 @@ edit carrying a `Fork Nuvio:` marker beside it:
 - `src/dev/scenarios.rs`: the `home-catalogues` boot target in `settings_boot_page`,
   so the sealed sim/TV loops (whose signed-out root never shows the row) can still
   boot straight to the page.
+
+## Settings scenes (current tree)
+
+Fork work layered on the merge: the Settings surfaces that had no host pin now have scenes in
+`tests/nuvio-fork-scenes.json` (`fork-settings-home-catalogues`, `fork-settings-addons`). Two of
+the four intended surfaces — Playback's Audio Conversion picker and Who's watching? — need a
+seated profile and a roster, which the sealed loop does not have, so they are not pinned yet. The
+sealed loop reaches the other two through boot targets, because their root rows stand only on a
+signed-in root. The upstream-owned surface a merge must re-apply is one file:
+
+- `src/dev/scenarios.rs`: the `addons` and `nuvio-profiles` boot targets in `settings_boot_page`,
+  each carrying a `Fork Nuvio:` marker beside it. `nuvio-profiles` is the door an account-seeded
+  scene will use; nothing walks through it today.
+- `src/app/boot.rs`: the `/tmp/plxnative-nuvioaccount[=<name>]` seed arm — when armed on a sealed
+  boot it points the captured session at one synthetic profile whose server is the in-process shim,
+  boots as an `Account` authority, and skips the dev bootstrap so the stored-session arm seats it.
+  The per-profile Settings surfaces (Playback's picks) are read-only while nobody is seated, so
+  without this no host scene can open the Audio Conversion picker. Nothing is persisted and the
+  shim's own account stays signed out.
+- `src/dev/scenarios.rs` again: `seeded_account_name` and `seed_synthetic_account`, the two helpers
+  that arm reads.
 
 ## Settings root: library rows hidden, Account first (current tree)
 
@@ -608,8 +729,9 @@ port. Every edit to an upstream-owned file carries a `Fork Nuvio:` why-comment;
   surface ships.
 - **About attribution**: `settings.about.body` names the upstream project by its post-rename name —
   "a fork of Płyń (formerly PlxNative) under GPL-3.0-or-later" — in English, and `Płyń` in the other
-  eleven locales, which is the fork's own rule now that upstream is Płyń. The TMDB notice, the
-  BetterPosters credit and upstream's © Gleb Linnik line are unchanged.
+  eleven locales, which is the fork's own rule now that upstream is Płyń. The TMDB notice and
+  upstream's © Gleb Linnik line are unchanged; the poster credit has since moved from
+  BetterPosters to PostersPlus (see "PostersPlus posters and CW covers" above).
 - **Brand**: the transform follows upstream's rename — `brand.json` maps `plyn-tv`/`plyn`,
   `plyn.tv` and `Płyń`/`Plyn` to the fork's URLs and name, and the catalog scan fails on a
   surviving upstream brand.
@@ -711,7 +833,18 @@ port. Every edit to an upstream-owned file carries a `Fork Nuvio:` why-comment;
   tombstone floor covers a dropped scrobble op meanwhile. The bounded session maps
   (`TMDB_FALLBACK_MAX` 512, `SUB_URL_MAX` 1024, `RESOLVED_URL_MAX` 512 in `shim_pms.rs`) are
   classed `work` the same way: hits refresh an entry's sequence so the playing item is never
-  the eviction victim, and every eviction cost is a rebuild, a re-search, or a re-resolve.
+  the eviction victim, and every eviction cost is a rebuild, a re-search, or a re-resolve. The
+  age-gate fallback's per-tile candidate bound (`shim_trailer.rs::search_candidates`) is classed
+  `work` with the same spelling: it bounds deciphers and probes for one fallback walk, every shelf
+  chip stays reachable, and the eight ids it keeps are the nearest-matching uploads of the twelve
+  the search answered with.
+  Post-merge (trailer resolver port): the title-query text bound
+  (`shim_trailer/innertube.rs::clean_query`) is classed `not-a-list` — it cuts a search query to
+  120 characters before the POST and truncates no list — and the deleted
+  `shim_trailer.rs::log_excerpt` section is removed with the Node child it described.
+  The Makefile's `js-service` staging/deploy/verify lines and `js-service/trailer-decipher.js`
+  itself are deleted (no marker survives a deletion); the upstream-owned `boot.rs` comment that
+  named the removed child now carries a `Fork Nuvio:` marker.
 - `ci/module-layers.ini` — upstream-owned: `[pmsshim]` members gains `legacy` and `rating_key`
   (with the why-comment inline, which ini comments allow) because the layer gate fails a new shim
   module that is in no layer; both are pmsshim-internal modules from the quality stack (the
@@ -854,26 +987,77 @@ the prefetch-bound and backlog tests re-based on the new constants; full app-cra
 Device fps/art-latency verification is the owner's TV test of the deployed build — no
 device claim is made from host evidence.
 
-## Post-merge fork work: restore the one-gate startup chain (1 MiB prebuffer + 3 s prime)
+## Post-merge fork work: remove the 1 MiB prebuffer gate
+
+Owner-directed, from the stable device log: on a 4 MiB-piece torrent the
+`resolve_open` prebuffer wait never reached 1 MiB (contiguous verified bytes
+cannot advance until the whole piece lands), so every cold resolve burned the
+full 10 s cap (`prebuffer cap after 10016ms, only 0KiB`) before serving the URL
+and the probe/player then waited on the same piece. Fork-only
+`stremio/src/torrentengine.rs` now opens the prebuffer session and returns the
+loopback URL as soon as metadata is in; the probe-cache `skip_prebuffer` hint
+and its plumbing in fork-only `pmsshim/src/shim_pms.rs` are removed. The gate
+helpers (`PREBUFFER_BYTES`, `PREBUFFER_MAX_WAIT`, `wait_for_prebuffer`,
+`prebuffer_met`, `PrebufferOutcome`) and their tests are deleted.
+`ci/list-caps.ini` updated the `[stremio/src/torrentengine.rs::resolve_open]`
+classification to drop the removed wait constant and keep the log-hash reason
+(upstream-owned; recorded here per the caps rule). `docs/nuvio/{TORRENT-ENGINE,HANDOFF,PLAYBACK}.md` updated to match.
+Host evidence: plx_stremio and plx_pmsshim tests plus `make check-nodef`.
+
+## Post-merge fork work: restore the one-gate startup chain (1 MiB prebuffer) (superseded)
 
 The `924ff0274` contract — click a torrent, the engine buffers 1 MiB, the
-URL is served, the player holds Play until Starfish has accepted the
-profile depth (3 s video on Play and Resume) — had two bypasses in
-practice (dev-set stable log, 2026-12-11: `prebuffer skipped (same
-torrent)` on every restored resume; `SMP Play` issued at loadCompleted on
-a fresh progressive load with no `primed:` line). Fork-owned
-`stremio/src/sbengine.rs` now buffers on every resolve except a same-hash
-retry (the probe-cache hint and the restored flag no longer skip; the
-10 s advisory cap is unchanged), and upstream-owned
-`play-feed/src/feed_pump.rs` primes before Play for fresh foreground film
-loads too (`prime_before_play(...) || prime_profile == Initial`), so a
-fresh load takes the same accepted-depth gate as a resume while seek
-reloads and trailer previews keep their existing starts. One upstream
-test rig (`media/src/player/pump.rs` native-audio-stall) drives through
-the prime gate before running its stall clock. `docs/nuvio/TORRENT-ENGINE.md`'s
+URL is served — had a bypass in practice (dev-set stable log, 2026-12-11:
+`prebuffer skipped (same torrent)` on every restored resume). Fork-owned
+`stremio/src/torrentengine.rs` now buffers on every resolve except a
+same-hash retry (the probe-cache hint and the restored flag no longer
+skip; the 10 s advisory cap is unchanged), and the Dec 15 seedpipe
+prebuffer gate polls the session's own `prebuffer_status` until the
+1 MiB is contiguous-ready before the URL is served. That prebuffer gate
+is the only startup buffering the fork now owns: the second half of this
+entry — the 3 s `PrimeProfile::Initial` gate this tree restored on
+`feed_pump.rs` — was removed on the owner's direction, so a fresh
+progressive load again issues Play at `loadCompleted` exactly as upstream
+does and the player's startup prime is upstream's 700/300 ms accepted
+depth. `docs/nuvio/TORRENT-ENGINE.md`'s
 restored-skip sentence updated to match. Host evidence: plx_play_feed,
 plx_stremio, plx_pmsshim and plx_media suites green; device verification
 is the owner's TV test of the deployed build.
+
+## Post-merge fork work: the startup gate and the stall-hold time release are removed
+
+Owner-directed, to shrink the upstream merge surface: the old fork's
+four-profile startup prime and the three-second progressive stall-hold
+release are gone from this tree, and the player, the feed and the route
+now take upstream's decisions.
+
+Deleted (all fork-only, so no marker and no upstream conflict):
+`play-feed/src/prime_profile.rs` (the policy table and rate sampler),
+`playback-contract/src/prime_plan.rs` (the route facts it read), and
+`play-feed/src/hold_resume.rs` (the time certificate on a progressive
+hold). Upstream surfaces returned to upstream's text:
+`play-feed/src/native_executor.rs` (`try_prime`'s gate term and the
+Preview arm of `decoder_ready`, the rate sampler, `restart_seek_prime` at
+a landing, `prepare_native_open`'s `prime_plan` parameter,
+`ProgressiveRelease::Time`, and the `primed:` line's `rate=`/`profile=`
+fields), `play-feed/src/feed_pump.rs` (`tick_load`'s `|| Initial` term,
+so a fresh progressive load is immediate again), `play-feed/src/feed_state.rs`
+(the four Engine fields and `restart_seek_prime`),
+`playback-contract/src/feed.rs` (`OpenRequest.prime_plan` replaced by the
+`preview` fact the trailer teardown needs), and
+`media/src/player/route_start.rs` (the `PrimePlan` construction).
+`ci/list-caps.ini` lost the three `prime_profile.rs` classifications with
+their constants (upstream-owned; recorded here per the caps rule).
+
+What that costs, stated plainly: a link slower than the file now holds
+the progressive stall once, until a queue reaches its byte cap or the
+stream ends, instead of releasing on three seconds of playable reserve.
+On the fork's torrent sources that is a longer spinner on a slow swarm
+than this tree shipped before. The `resolve_open` 1 MiB prebuffer wait was
+later removed too (see the section above), leaving the streaming reads and
+the player's own prime as the startup path.
+
+Device verification is the owner's TV test of the deployed build.
 
 ## Post-merge fork work: dwell touch-probe (one network probe)
 

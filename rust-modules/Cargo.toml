@@ -391,6 +391,11 @@ codegen-units = 16
 [profile.test]
 debug = "line-tables-only"
 
+# Fork Nuvio: seedpipe's patched librqbit forks are ordinary path dependencies inside
+# the vendored seedpipe manifests (vendor/seedpipe), not [patch] overrides here: the
+# readonly locked-source proof rejects source-override sections in scanned manifests,
+# and a path dependency needs no override to resolve to the fork.
+
 [dev-dependencies]
 # The `cfg(test)` fixtures of the base layer (`testlock`, `testnet`, ...): a dependency is never
 # built `cfg(test)`, so the tests here ask for them by feature.

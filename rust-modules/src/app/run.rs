@@ -344,14 +344,14 @@ impl plx_ui::dispatch::FrameRuntime<AppHost> for ProductFrameRuntime<'_> {
             // the event log synchronously. On a frame it is an unbounded one-shot hitch leaving a
             // film. Run it on an application worker; ordering with a later Start is safe because
             // `resolve_stream` re-lifts the limits at its head after any restored swarm.
-            plx_base::eventlog::log("sbengine: stop queued on worker");
-            if plx_base::task::spawn("sbengine-stop", plx_stremio::sbengine::stop_background).is_none() {
-                plx_base::eventlog::log("sbengine: stop worker refused — engine left running");
+            plx_base::eventlog::log("torrentengine: stop queued on worker");
+            if plx_base::task::spawn("torrentengine-stop", plx_stremio::torrentengine::stop_background).is_none() {
+                plx_base::eventlog::log("torrentengine: stop worker refused — engine left running");
             }
         } else if !was_player && playing {
             // Fork Nuvio: limits + event-log write are IO, not frame work.
-            plx_base::eventlog::log("sbengine: resume queued on worker");
-            let _ = plx_base::task::spawn("sbengine-resume", plx_stremio::sbengine::resume_foreground);
+            plx_base::eventlog::log("torrentengine: resume queued on worker");
+            let _ = plx_base::task::spawn("torrentengine-resume", plx_stremio::torrentengine::resume_foreground);
         }
         content_requests(app, fr);
         crate::dev::scenarios::advance_content_boot(app, fr);
@@ -842,6 +842,7 @@ fn hud_model(
         wall,
         scrub_ns,
         playpos_ns,
+        position_unreported: position_ns.is_none(),
         seek_display_ns: plx_media::player::seek_display_ns(ps).unwrap_or(-1),
         duration_ns: duration_ns.unwrap_or(0),
         loading,
@@ -4755,11 +4756,12 @@ pub(crate) unsafe fn heartbeat(app: &mut App, fr: &mut Frame) {
         }
 }
 
-/// Whether [`shutdown`] quits SDL before the process ends. The executable entry ends the process with
-/// `_exit` (`plx_base::process::exit_now`), never by returning into libc's `exit` (#1115); this is the one
-/// decision left in the teardown, and it is [`release_of`]'s: `SDL_Quit` runs exactly when the
-/// release is `Complete`, so the hosted entry's report cannot say `Complete` where the executable
-/// skipped it.
+/// Whether [`shutdown`] calls `Surface::quit` before the process ends. The executable entry ends the
+/// process with `_exit` (`plx_base::process::exit_now`), never by returning into libc's `exit`
+/// (#1115); this is the one decision left in the teardown, and it is [`release_of`]'s:
+/// `Surface::quit` runs exactly when the release is `Complete`, so the hosted entry's report cannot
+/// say `Complete` where `Surface::quit` was skipped. (On a `SdlQuit::FirmwareOnClose` SDL such as
+/// LG webOS, `Surface::quit` leaves `SDL_Quit` to the platform's close handler.)
 pub(crate) fn quits_sdl(native_exit: plx_media::player::NativeExit) -> bool {
     release_of(native_exit) == Release::Complete
 }

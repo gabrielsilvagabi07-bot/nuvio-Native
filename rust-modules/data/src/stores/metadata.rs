@@ -32,8 +32,9 @@
 //!   failed, so `Failed` carries no cause.
 //! - `active_marker(head: Playhead) -> Option<Marker>`,
 //!   `synthesized_tail_marker(head: Playhead, has_next: bool) -> Option<Marker>` — the
-//!   skip-segment/Up-Next window logic; both take the playhead (`is_playing`, `playpos_ns`,
-//!   `duration_ns`, sampled by the caller — this layer reads no player state). Two free-function neighbours,
+//!   skip-segment/Up-Next window logic; both take the playhead (`is_playing`, `observed_position_ns`,
+//!   `duration_ns`, sampled by the caller — this layer reads no player state). The position is an
+//!   `Option`: `None` until the player has reported one, and neither offer is made then. Two free-function neighbours,
 //!   `tail_marker(pos_ms: i64, dur_ms: i64) -> Option<Marker>` and `marker_at(markers: &[Marker],
 //!   pos_ms: i64) -> Option<Marker>`, take their state explicitly and stay plain `crate::metadata`
 //!   functions — no owner to borrow from.
@@ -182,13 +183,6 @@ use super::StoreEv;
 
 #[derive(Clone)]
 pub enum MetadataCmd {
-    /// Fork Nuvio: a focus-dwell "warm" of a Home card's shim metadata cache. This is a typed
-    /// command, not a spawn: the Home screen emits it once focus rests on a card for the dwell, and
-    /// the application runner executes one `client_for(sid)?.metadata(rk)` GET on a worker and drops
-    /// the body. It deliberately does NOT install a Detail, touch `current()`, move a loading or
-    /// generation counter, or raise a store notice (a notice relayouts a mounted Detail page). The
-    /// runner dedups by `(sid, rk)` with a 60 s TTL. A direct step of this command is inert.
-    Warm { sid: ServerId, rk: String },
     /// Supersede any in-flight load and emit the fetch of `(sid, rk)` as a job the application
     /// starts off-thread; lands through `pump_detail`.
     RequestDetail { sid: ServerId, rk: String },
@@ -246,6 +240,11 @@ pub enum MetadataCmd {
     /// already listed (`Stream::same_subtitle`, under a new id) replaces it rather than joining it.
     AppendPlayingAudio { sid: ServerId, rk: String, tracks: Vec<plx_plex::plex::Stream> },
     AppendPlayingSub { sid: ServerId, rk: String, stream: crate::metadata::Stream },
+    // Fork Nuvio: crowd markers that landed after the play read (the decision is
+    // cache-only now) are appended to the PLAYING item by the player's background
+    // poll — add-only per kind, so a file chapter's own times are never overwritten
+    // by crowd times. Lands only on `(sid, rk)`.
+    AppendPlayingMarkers { sid: ServerId, rk: String, markers: Vec<plx_plex::plex::nuvio::StreamMarker> },
     /// A track pick made BEFORE playback (the Audio & Subtitles panel, #1532) was taken by the
     /// server: held as the store's [`crate::metadata::PreplayPick`] for `(sid, rk)`'s file (every write
     /// of the picks goes through `metadata::pick_step`).
@@ -382,13 +381,6 @@ impl MetadataStore {
     }
 
     fn run_with_optional_keys(&mut self, cmd: MetadataCmd, keys: Option<&plx_plex::plex::ClientKeys>) -> bool {
-        // Fork Nuvio: a warm is executed by the application runner (a worker GET whose body is
-        // dropped), never by this machine. If one reaches a bare step it is inert: no state change,
-        // no notice generation bump. A notice here would relayout a mounted Detail page for a fetch
-        // nobody is looking at.
-        if matches!(&cmd, MetadataCmd::Warm { .. }) {
-            return false;
-        }
         if matches!(&cmd, MetadataCmd::Reset) {
             self.adapter = Arc::new(Default::default());
         }

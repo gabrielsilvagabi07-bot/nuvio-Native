@@ -4,8 +4,8 @@
 //! `*_decodable` verdicts it takes from the TV's codec table (`devcaps`).
 //!
 //! `docs/nuvio/PLAYBACK.md` is the contract: probe at decision time, cache per content (a torrent's
-//! info hash + file index — the C engine mints a random `/stream/<token>` per resolve, so a URL key
-//! never survives a replay — and per host+path for everything else, with signed query params such as
+//! info hash + file index — an engine URL is only stable within one engine run (its port is
+//! ephemeral), so a URL key never survives a restart — and per host+path for everything else, with signed query params such as
 //! debrid expiry stripped), emit the real fields, and refuse (never "transcode") a stream the TV
 //! cannot decode.
 
@@ -353,9 +353,9 @@ fn cache_key(url: &str) -> String {
 /// right one.
 ///
 /// A `torrent:<hash>` marker names the **content**, so it is the key — with the file, because a
-/// season pack holds one probe per episode. The C engine mints a random `/stream/<32 hex>` on
-/// every resolve (`libtorrent_stream_bridge.cpp` `register_stream`), so a URL-keyed entry can
-/// never be reused: every replay re-probed, and since `remove()` on a source switch leaves no
+/// season pack holds one probe per episode. An engine URL is deterministic within a run but
+/// its port changes every restart, so a URL-keyed entry cannot be reused across runs — and
+/// since `remove()` on a source switch leaves no
 /// payload, each probe re-read the container header **and the tail cues** from the swarm. On a
 /// 4K remux that was 5.7 s and then 10.7 s for the same part, spent before DIRECT PLAY.
 ///
@@ -643,6 +643,124 @@ impl ProbeCache {
         }
         self.inflight.lock().unwrap_or_else(|e| e.into_inner()).remove(&hkey);
         Some((r, ms))
+    }
+
+    /// [`probe_head`](Self::probe_head) with a caller budget and abandonment: the
+    /// prober runs on a detached thread handed `budget` as its own deadline (the
+    /// production probers honour it in reads and, since the probe-open watchdog,
+    /// in opens too); if it has not answered by `budget` + a small grace the ask
+    /// returns an abandoned-error verdict at the budget's elapsed instead of
+    /// waiting the prober out. The trailer publish walk runs several pairs'
+    /// probes beside each other under one press deadline — a synchronous probe
+    /// per pair made the walk's wall time the SUM of crawling heads (38 s
+    /// measured on the set), where this bounds it by the budget. No single-flight:
+    /// the publish walk is already single-flight per tile, and a late answer from
+    /// an abandoned thread is simply dropped (its result is not cached; a later
+    /// ask re-probes within its own budget). An on-time Ok result caches exactly
+    /// like `probe_head`'s, stored elapsed included.
+    pub fn probe_head_timed(
+        &self,
+        url: &str,
+        budget: Duration,
+    ) -> Option<(Result<ProbeInfo, String>, u64)> {
+        self.probe_head_timed_cancellable(url, budget, None)
+    }
+
+    /// [`probe_head_timed`](Self::probe_head_timed) with a cancellation flag:
+    /// the publish walk sets it as soon as another pair of the same wave
+    /// published, so this pair's waiting worker returns promptly instead of
+    /// holding the scope join until its own slow head or budget runs out. The
+    /// abandoned probe thread is already detached and drops its late answer.
+    pub fn probe_head_timed_cancellable(
+        &self,
+        url: &str,
+        budget: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(Result<ProbeInfo, String>, u64)> {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Some((
+                Err("probe abandoned at deadline".to_string()),
+                budget.as_millis() as u64,
+            ));
+        }
+        let key = cache_key(url);
+        let hkey = format!("head:{key}");
+        {
+            let now = Instant::now();
+            let mut g = self.head_done.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|_, (at, ms, _)| head_entry_live(at, *ms, now));
+            if let Some((_, ms, r)) = g.get(&hkey) {
+                return Some((r.clone(), *ms));
+            }
+        }
+        let head = self.head_prober.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let prober = match head {
+            Some(h) => h,
+            None => self.prober.lock().unwrap_or_else(|e| e.into_inner()).clone()?,
+        };
+        let (tx, rx) = std::sync::mpsc::channel::<(Result<ProbeInfo, String>, u64)>();
+        let owned_url = url.to_string();
+        if std::thread::Builder::new()
+            .name("pmsshim-probe-timed".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let r = prober(&owned_url, budget);
+                let _ = tx.send((r, started.elapsed().as_millis() as u64));
+            })
+            .is_err()
+        {
+            // No thread, no verdict: report the same unknown as an abandonment
+            // (never the legacy no-prober `None`, which callers treat as
+            // unverified-and-publishable).
+            return Some((
+                Err("probe abandoned at deadline".to_string()),
+                budget.as_millis() as u64,
+            ));
+        }
+        let grace = Duration::from_millis(250);
+        let until = Instant::now() + budget + grace;
+        let outcome = loop {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                break None;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break None;
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(20))) {
+                Ok(v) => break Some(v),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
+            }
+        };
+        match outcome {
+            Some((r, ms)) => {
+                // A prober honouring its deadline returns its OWN error at
+                // ~budget, beating this wrapper's timeout — that is still an
+                // abandonment (unknown pair), not a hard failure: normalise it
+                // to the sentinel so callers don't evict on it.
+                if r.is_err() && ms as u128 >= budget.as_millis() {
+                    return Some((
+                        Err("probe abandoned at deadline".to_string()),
+                        ms,
+                    ));
+                }
+                if r.is_ok() {
+                    let mut g = self.head_done.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = Instant::now();
+                    g.retain(|_, (at, ms, _)| head_entry_live(at, *ms, now));
+                    if g.len() >= MAX_ENTRIES {
+                        g.clear();
+                    }
+                    g.insert(hkey, (now, ms, r.clone()));
+                }
+                Some((r, ms))
+            }
+            None => Some((
+                Err("probe abandoned at deadline".to_string()),
+                budget.as_millis() as u64,
+            )),
+        }
     }
 
     /// Make the content-keyed half of the cache durable at `path`, loading what a previous run
@@ -1351,8 +1469,8 @@ mod tests {
         assert_eq!(fail_calls.load(Ordering::SeqCst), 2);
     }
 
-    /// The C engine mints a random `/stream/<32 hex>` on every resolve, so the same
-    /// torrent file arrives under a NEW URL each replay. Keyed by content it probes
+    /// The same torrent file can arrive under a different engine URL after a restart
+    /// (ephemeral port), so a URL key misses. Keyed by content it probes
     /// once; without that the TV re-read the container header and the tail cues from
     /// the swarm on every replay (5.7 s, then 10.7 s, on one part).
     #[test]

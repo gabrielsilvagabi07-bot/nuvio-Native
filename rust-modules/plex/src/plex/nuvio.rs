@@ -30,14 +30,9 @@ pub struct StreamChoice {
 }
 
 #[derive(Clone, serde::Deserialize)]
-pub struct SubtitleChoice {
-    pub id: i64,
-    pub lang: String,
-    pub title: String,
-}
-
-#[derive(Clone, serde::Deserialize)]
 pub struct StreamList {
+    #[serde(default)] pub markers: Vec<StreamMarker>,
+    #[serde(default,rename="markersComplete")] pub markers_complete: bool,
     #[serde(default)]
     pub complete: bool,
     #[serde(default)]
@@ -45,7 +40,7 @@ pub struct StreamList {
     #[serde(default, rename = "subtitlesComplete")]
     pub subtitles_complete: bool,
     #[serde(default)]
-    pub subtitles: Vec<SubtitleChoice>,
+    pub subtitles: Vec<StreamSubtitle>,
     // a stream-addon fault is not an empty answer. The picker shows a Retry row
     // instead of an empty menu when `failed`, and a partial hint when some addons answered.
     #[serde(default)]
@@ -64,6 +59,7 @@ impl Default for StreamList {
     fn default() -> Self {
         Self {
             complete: false,
+            markers: vec![], markers_complete:false,
             streams: Vec::new(),
             subtitles_complete: false,
             subtitles: Vec::new(),
@@ -110,10 +106,13 @@ impl Client {
 
     /// `retry` asks the shim to drop this item's stream slot and fan out again now,
     /// bypassing the fault backoff. A normal poll leaves the slot alone.
-    pub fn nuvio_streams(&self, rk: &str, retry: bool) -> Option<StreamList> {
+    pub fn nuvio_streams(&self, rk: &str, retry: bool, duration_ms: i64) -> Option<StreamList> {
         if !self.is_nuvio() { return None; }
         let mut q = QueryBuilder::new("/nuvio/streams").str("ratingKey", rk);
         if retry { q = q.int("retry", 1); }
+        // The playing file's probed duration, for the poll's marker parse; 0 (unknown)
+        // sends nothing and the shim falls back to its row duration.
+        q = q.opt_int("durationMs", duration_ms);
         let path = q.build();
         serde_json::from_slice(&self.get_bytes(&path)?).ok()
     }
@@ -263,4 +262,32 @@ mod tests {
         assert!(!super::home_catalogs_custom());
         assert!(!super::set_home_catalogs(vec!["a".into()], Vec::new()));
     }
+}
+/// One crowd marker in a [`StreamList`] answer, in the shim's PMS shape. Its own
+/// cloneable mirror of the models marker (which carries no `Clone`): the player
+/// poll converts it at the append site.
+#[derive(Clone, Default, Debug, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct StreamMarker {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(rename = "startTimeOffset")]
+    pub start_time_offset: i64,
+    #[serde(rename = "endTimeOffset")]
+    pub end_time_offset: i64,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+}
+
+/// One ranked sidecar in a [`StreamList`] answer: the delivery key/codec mirror the
+/// Stream row the decision built for it, so a late append is the same row.
+#[derive(Clone, Default, Debug, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StreamSubtitle {
+    pub id: i64,
+    pub lang: String,
+    pub title: Option<String>,
+    pub selected: bool,
+    pub key: Option<String>,
+    pub codec: Option<String>,
 }

@@ -63,18 +63,18 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   `language.json`) are read once as migration sources and written into redb. DB8 records cannot
   be migrated — no helper is available to read them — so anything that lived only there starts
   fresh.
-- Torrents (`infoHash`): played through the **in-process C++ engine** (`libsbengine.so`, `dlopen`ed
-  beside the binary by `plx_stremio::sbengine`, never linked). `boot::start_p2p_service` starts it
-  on a parked thread with durable swarm state and a RAM-backed payload window; the shim resolves a
-  stream with `sbengine::resolve_stream` and serves it on the engine's own loopback Range URL.
-  When the library cannot load, torrents are unavailable — there is deliberately no Node fallback.
-  Debrid-resolved HTTP links from Torrentio/AIOStreams play directly and need no engine. The
-  shipped `js-service/trailer-decipher.js` is the trailer decipher child, independent of the P2P
-  engine: system Node keeps one persistent child (primed at boot with a spawn + visitor-token
-  mint, lifetime bounded by its stdin pipe) from `<app_dir>/js-service/`.
-  `ci/build-sbengine.sh` builds the engine (Nuvio Engine + libtorrent 2.0.12 + statically linked
-  OpenSSL 1.1.1) and the Makefile stages it in both `deploy` and the `.ipk`, where its bytes are
-  pinned by `pkg/link-evidence/<flavour>/unreceipted.sha256`.
+- Torrents (`infoHash`): played through the **in-process seedpipe engine** (pure Rust, vendored
+  at `vendor/seedpipe`, linked into the app; `docs/nuvio/TORRENT-ENGINE.md` is the contract).
+  `boot::start_p2p_service` starts it on a parked thread with the upstream TV profile (32 MiB
+  RAM slab pool, burst off, in-memory state); the shim resolves a stream with
+  `torrentengine::resolve_stream` and serves it on the engine's own loopback Range URL. When the
+  engine cannot start, torrents are unavailable — there is deliberately no Node fallback.
+  Debrid-resolved HTTP links from Torrentio/AIOStreams play directly and need no engine. Trailers
+  are resolved in-process by `shim_trailer::InnertubeResolver` through the platform's libcurl;
+  there is no child process, no Node dependency and no shipped JavaScript.
+  The engine is ordinary Rust in the ARM staticlib — no separate `.so`, no firmware grading;
+  neither the Makefile nor the CI package workflows stage the retired `libsbengine.so`
+  any more (see TORRENT-ENGINE.md §8).
 - Release discovery permits plaintext credentials for the registered in-process shim
   only when its origin, token and machine identity match the boot registration and
   its address is literal loopback. Identity probing and authenticated library admission
@@ -83,8 +83,8 @@ conflict surface is in `MERGE-AUDIT-HISTORY.md`.
   shim carries the token but validates nothing (`shim_core.rs:26-27`; `PMSSHIM.md` §2–3).
 - Rating-source preference lives in the native canonical session record; the shim
   retains supplied IMDb and Rotten Tomatoes scores so cached details can switch
-  providers. It does not replace a missing RT detail score with IMDb. BetterPosters
-  image URLs request RT directly; these baked-in poster scores are independent of
+  providers. It does not replace a missing RT detail score with IMDb. PostersPlus
+  image URLs carry the service's weighted score; these baked-in poster scores are independent of
   the native detail-score preference. Original artwork is retained as a fetch fallback.
 - My List uses Nuvio's `sync_pull_library`, `sync_push_library_items` and
   `sync_delete_library_items` RPCs. Writes contain one title and the active profile,
@@ -227,22 +227,18 @@ sidecar:
 The opposite direction (`tmdb:<n>` → `tt…`, used by `imdb_base()` for account identity/watch mirroring
 and addon id translation, **not** for hub posters) is deliberately **not** a redb row in this tree:
 `Shim::imdb_ids` is a bounded in-memory map (512 entries, negative answers cached too). A hub row's
-poster is `poster_url(id, original)` with the item's own id; only a literal `tt…` id is rewritten to
-BetterPosters (`shim_backend.rs:158-162`, `shim_pms.rs:6386-6399`; `PMSSHIM.md` §7). See
-`ID-MANAGEMENT.md` and `TMDB.md`. The 50 MiB soft budget sheds expired and oldest cache rows only;
-`IMDB_TMDB` and the durable tables are never discarded to meet it. Meta/enrich rows carry the same
-TTL envelope as catalog/subtitle rows, so all four cache tables participate correctly in the
+poster is `poster_url(type, id, original)` with the item's own id: a literal `tt…` id is rewritten to
+PostersPlus by `AddonBackend::poster`, and a `tmdb:<n>` id is rewritten to the TMDB form by
+`poster_url` itself (`shim_backend.rs`; `PMSSHIM.md` §7). See
+`ID-MANAGEMENT.md` and `TMDB.md`. The 50 MiB soft budget purges expired TTL rows, compacts an
+over-budget file first so redb's copy-on-write free pages are not sized as live data, and only if
+the compacted file is still over
+budget sheds cache rows by priority (expired envelopes first, then trailer/subtitle/series-meta/
+movie-meta/enrichment/catalog). `IMDB_TMDB` and the durable tables are never discarded to meet
+it; in-session enforcement budgets live stored bytes (durable plus cache), not the COW file
+length. Meta/enrich rows carry TTL envelopes too, so all five cache tables (`MetaCache`,
+`EnrichCache`, `SubtitleCache`, `CatalogCache`, `TrailerCache`) participate correctly in the
 boot-time purge and shed (2026-11-26; `PMSSHIM.md` §11).
-
-### Focus-warm (sans-IO)
-
-Home issues one background shim metadata GET when focus rests on a card for 750 ms, so the shim's
-cache is warm before OK. The screen is a machine: it emits the typed `MetadataCmd::Warm { sid, rk }`
-command; the application runner executes a single `client_for(sid)?.metadata(rk)` GET on a worker
-and drops the body. No Detail is installed, `current()` and the loading/generation counters are
-untouched, and no store notice is raised (a notice would relayout a mounted Detail page). The
-runner dedups by `(sid, rk)` for 60 s and releases the key if the worker is refused. A scroll step
-(300-500 ms per card) never reaches the dwell.
 
 ## App identity
 

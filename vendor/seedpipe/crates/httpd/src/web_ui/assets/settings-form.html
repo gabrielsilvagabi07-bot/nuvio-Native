@@ -1,0 +1,31 @@
+<form id="playback-settings" class="flex flex-col gap-4" method="post" action="/ui/settings"
+      data-indicator:_saving data-on:submit__prevent="@post('/ui/settings', {contentType: 'form', retryMaxCount: 0})">
+  <div class="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+    <fieldset class="fieldset min-w-0">
+      <label class="fieldset-legend" for="settings-origin">Playback address <span class="badge badge-xs badge-success badge-soft">Live</span></label>
+      <input id="settings-origin" name="origin" class="input w-full" type="url" maxlength="2048"
+             value="{{origin}}" placeholder="{{fallback}}" aria-describedby="origin-hint">
+      <p id="origin-hint" class="text-xs/normal text-base-content/72">The HTTP(S) address your player can reach. Leave blank to use the default.<span class="block break-all">Default: {{fallback}}</span></p>
+    </fieldset>
+    <fieldset class="fieldset min-w-0">
+      <label class="fieldset-legend" for="settings-ttl-minutes">Signed-link lifetime <span class="badge badge-xs badge-success badge-soft">Live</span></label>
+      <label class="input w-full">
+        <input id="settings-ttl-minutes" name="ttl_minutes" class="grow" type="number" min="1" max="{{maximum}}" step="1"
+               value="{{ttl}}" required aria-describedby="ttl-hint">
+        <span class="text-base-content/70">minutes</span>
+      </label>
+      <p id="ttl-hint" class="text-xs/normal text-base-content/72">Up to {{maximum}} minutes. Applies when token authentication is enabled.<span class="block">Default: {{ttl_default}} minutes</span></p>
+    </fieldset>
+    <fieldset class="fieldset min-w-0">
+      <label class="fieldset-legend" for="settings-prebuffer-secs">Buffer before play <span class="badge badge-xs badge-success badge-soft">Live</span></label>
+      <select id="settings-prebuffer-secs" name="prebuffer_secs" class="select w-full" aria-describedby="prebuffer-hint">{{prebuffer_options}}</select>
+      <p id="prebuffer-hint" class="text-xs/normal text-base-content/72">How much video to load before the player opens. Auto waits just long enough for your connection: a few seconds when it is fast, longer when it is slow. Off starts at once but may pause early.<span class="block">Default: Auto</span></p>
+    </fieldset>
+  </div>
+  <p class="text-sm text-base-content/75">{{hint}}</p>
+  <div class="flex flex-wrap items-center gap-3">
+    <button type="submit" class="btn btn-primary" data-attr:disabled="$_saving"
+            data-text="$_saving ? 'Saving…' : 'Save playback settings'">Save playback settings</button>
+    {{message}}
+  </div>
+</form>

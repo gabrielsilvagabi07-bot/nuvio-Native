@@ -1508,10 +1508,9 @@ fn picker(page: Option<usize>) -> AltSourcesScreen {
     p.stream_choices = two_addons();
     p.rebuild(Sel::Keep, test_store().view());
     if let Some(lead) = page {
-        let pages = plx_appkit::source_list::addon_pages(&p.stream_choices);
-        if let Some(group) = pages.iter().position(|g| g.lead == lead) {
-            p.push_stream_page(group);
-        }
+        p.strip.addon = plx_appkit::source_list::addon_pages(&p.stream_choices)
+            .into_iter().find(|g|g.lead==lead).map(|g|g.name);
+        p.rebuild(Sel::Keep,test_store().view());
     }
     p
 }
@@ -1521,89 +1520,32 @@ fn ids(p: &AltSourcesScreen) -> Vec<AltId> {
 }
 
 #[test]
-fn the_streams_picker_lists_addons_first_and_then_one_addons_streams() {
+fn horizontal_tabs_keep_stream_indices_and_focus() {
     let _serial = plx_base::testlock::serial();
-    let p = picker(None);
-    let pages = plx_appkit::source_list::addon_pages(&p.stream_choices);
-    let shape: Vec<(&str, usize, Vec<usize>)> =
-        pages.iter().map(|g| (g.name.as_str(), g.lead, g.rows.clone())).collect();
-    assert_eq!(shape, vec![("Torrentio", 3, vec![0, 2]), ("Sootio", 5, vec![1])],
-        "groups in ranked order, each named by its lead stream's ranked index");
-
-    let rows = &p.form().table.sections[0].rows;
-    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, [plx_os::i18n::msg::browse_streams_all(), "Torrentio", "Sootio"]);
-    let counts: Vec<Option<String>> = rows.iter().map(|r| r.value.clone()).collect();
-    assert_eq!(counts, [Some("3".into()), Some("2".into()), Some("1".into())]);
-    assert_eq!(p.form().table.title(), None, "the first level carries no band");
-    assert_eq!(ids(&p).len(), 3 + StreamFilter::ALL.len());
-
-    let p = picker(Some(5));
-    assert_eq!(p.form().table.title().as_deref(), Some("Sootio"), "the band names the addon");
-    let rows = &p.form().table.sections[0].rows;
-    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["1080p"], "only that addon's stream");
-    assert!(!rows[0].detail.contains("Sootio"), "the row does not repeat the band");
+    let mut p=picker(None);
+    let rows=&p.form().table.sections[0].rows;
+    let (tabs,selected)=rows[0].segments.as_ref().unwrap();
+    assert_eq!(*selected,0);
+    assert_eq!(tabs[1..],["Torrentio 2","Sootio 1"]);
+    assert_eq!(rows[1].segments.as_ref().unwrap().0.len(),5);
+    assert_eq!(&ids(&p)[2..], &[AltId::stream(3),AltId::stream(7),AltId::stream(5)]);
+    assert!(p.move_strip(ALL_STREAMS_KEY,false));
+    assert_eq!(&ids(&p)[2..], &[AltId::stream(5)]);
+    assert_eq!(p.form().selected_key(),Some(ALL_STREAMS_KEY));
+    assert!(p.move_strip(ALL_STREAMS_KEY,true));
+    assert_eq!(ids(&p).len(),5);
+    assert!(p.move_strip(RowKey(FILTER_KEY_BASE),false));
+    assert_eq!(p.strip.filter,4);
+    assert_eq!(p.form().selected_key(),Some(RowKey(FILTER_KEY_BASE)));
 }
 
 #[test]
-fn the_picker_drills_in_and_back_out_with_the_shared_page_slide() {
-    use plx_base::fontcov::advances::ShippedMeasure;
-
+fn removed_addon_falls_back_to_all() {
     let _serial = plx_base::testlock::serial();
-    let mut p = picker(None);
-    p.menu.step(plx_ui::menu::Event::Tick { dt: 1.0 / 60.0, measure: &ShippedMeasure, focus: None }, &mut &mut |_: Option<usize>| None);
-    assert!(!p.menu.motion().transitioning(), "a fresh panel is at rest");
-
-    // an addon row is a Nav row: a press pushes a page, it does not leave the panel
-    assert_eq!(
-        p.form().index_of_key(RowKey(1)).and_then(|i| p.form().activate(i)),
-        Some(plx_ui::form::Activation::Push(5)),
-    );
-    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
-    p.push_stream_page(1);
-    assert_eq!(p.stream_page(), Some(5), "named by the addon's first RANKED index");
-    assert_eq!(p.form().table.title().as_deref(), Some("Sootio"));
-    assert_eq!(p.menu.top(), Some(5), "one page is banked on the shared Menu");
-    assert!(p.menu.motion().sliding(), "a push slides the pages");
-    assert!(p.menu.motion().live_dx() > 0.0, "the arriving page comes in from the right");
-    assert_eq!(p.form().selected_id(), Some(&AltId::stream(5)), "the page opens on its first stream");
-    assert_eq!(p.menu.pages().next().map(|s| s.return_id.clone()), Some(AltId::addon(1, "Sootio")));
-
-    let mut n = 0;
-    while p.menu.motion().transitioning() {
-        p.menu.step(plx_ui::menu::Event::Tick { dt: 1.0 / 60.0, measure: &ShippedMeasure, focus: None }, &mut &mut |_: Option<usize>| None);
-        n += 1;
-        if n > 240 { panic!("the push never settles"); }
-    }
-    assert_eq!(p.menu.motion().live_dx(), 0.0);
-
-    assert!(p.pop_stream_page(), "BACK pops the page");
-    assert_eq!(p.stream_page(), None);
-    assert_eq!(p.form().table.title(), None, "the band goes with the page");
-    assert_eq!(p.menu.depth(), 0, "the stack is empty again");
-    assert!(p.menu.motion().sliding(), "a pop slides the pages back");
-    assert!(p.menu.motion().live_dx() < 0.0, "the arriving page comes in from the left");
-    assert_eq!(p.form().selected_id(), Some(&AltId::addon(1, "Sootio")), "the opener comes back focused");
-    assert!(!p.pop_stream_page(), "there is nothing to pop at the first level");
-}
-
-#[test]
-fn a_pop_whose_addon_was_dropped_by_a_rerank_goes_back_up() {
-    let _serial = plx_base::testlock::serial();
-    let mut p = picker(None);
-    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
-    p.push_stream_page(1);
-    assert_eq!(p.stream_page(), Some(5));
-
-    p.stream_choices = p.stream_choices.into_iter()
-        .filter(|c| c.addon.as_deref() != Some("Sootio")).collect();
-    p.rebuild(Sel::Keep, test_store().view());
-
-    assert_eq!(p.stream_page(), None, "the emptied page goes back up");
-    assert_eq!(p.menu.depth(), 0);
-    assert_eq!(p.form().selected_id(), Some(&AltId::addon(ALL_STREAMS_PAGE, plx_os::i18n::msg::browse_streams_all())),
-        "the fallback is the first surviving row, not the dropped opener");
+    let mut p=picker(Some(5));
+    p.stream_choices.retain(|c|c.index!=5);
+    p.rebuild(Sel::Keep,test_store().view());
+    assert_eq!(&ids(&p)[2..], &[AltId::stream(3),AltId::stream(7)]);
 }
 
 #[test]
@@ -1715,49 +1657,6 @@ fn the_streams_picker_pages_fit_the_panel_in_every_language() {
     plx_ui::table::assert_no_fit_failures(&out);
 }
 
-/// The second level's title band is a pointer-only stop that pops one page; the engine never
-/// seats a D-pad focus on it, so its key lives outside the form's row range.
-#[test]
-fn clicking_the_addon_title_band_pops_one_page() {
-    use plx_machine::machine::Effects;
-
-    let _serial = plx_base::testlock::serial();
-    let mut p = picker(None);
-    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
-    p.push_stream_page(1);
-    assert_eq!(p.stream_page(), Some(5));
-    let cx = focus_and_hit::fixture_cx(None);
-    let mut present = plx_machine::present::Present::default();
-    let mut buf = Vec::new();
-    {
-        let mut fx: Effects<'_, focus_and_hit::HostFixture> =
-            Effects::new(&mut buf, plx_machine::machine::MachineId::Input, &mut present);
-        assert_eq!(Machine::step(&mut p, &ScreenEvent::Activate(plx_ui::page_stack::TITLE_KEY), &cx, &mut fx), Handled::Yes);
-    }
-    assert_eq!(p.stream_page(), None, "the title band walks back one level");
-    assert_eq!(p.form().selected_id(), Some(&AltId::addon(1, "Sootio")), "the opener is restored");
-}
-
-/// A BACK out of a drill-in leaves the engine holding a focus key from the page that just left.
-/// `pop_stream_page` restores the cursor onto the opener; `reconcile` must honour that restored
-/// selection instead of falling back to the list's first row (which read as "snapped to the top").
-#[test]
-fn a_pop_reconciles_focus_to_the_opener_not_the_first_row() {
-    use plx_machine::machine::FocusKey;
-
-    let _serial = plx_base::testlock::serial();
-    let mut p = picker(None);
-    p.menu.form_mut().table.sel = p.form().index_of_key(RowKey(1)).unwrap() as i32;
-    p.push_stream_page(1);
-    let stale = FocusKey { entry: p.entry, elem: 5 }; // the stream row we drilled into
-    assert!(p.pop_stream_page());
-    assert_eq!(p.form().selected_id(), Some(&AltId::addon(1, "Sootio")));
-
-    let cx = focus_and_hit::fixture_cx(Some(stale));
-    let got = <AltSourcesScreen as Focusable<focus_and_hit::HostFixture>>::reconcile(&p, stale, &cx);
-    assert_eq!(got.elem, 1, "focus returns to the addon row the viewer opened, not row 0");
-}
-
 #[test]
 fn streams_filters_keep_the_shim_index_for_selection() {
     let choices = vec![
@@ -1767,7 +1666,8 @@ fn streams_filters_keep_the_shim_index_for_selection() {
     let mut filters = StreamFilters::default();
     filters.toggle(StreamFilter::Mp4);
     filters.toggle(StreamFilter::Cached);
-    let page = stream_page(&choices, false, false, filters, true, Some(ALL_STREAMS_PAGE)).unwrap();
+    let p=picker(None);
+    let page = build_page(&Strip::default(),true,&choices,false,false,filters,true,&[],&p.arg,None).unwrap();
     let ids: Vec<_> = page.form.slots().into_iter().flatten().map(|binding| binding.id.clone()).collect();
     assert!(ids.contains(&AltId::stream(31)));
     assert!(!ids.contains(&AltId::stream(19)));

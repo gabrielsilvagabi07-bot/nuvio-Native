@@ -221,6 +221,8 @@ pub struct Meta {
     pub genres: Vec<String>,
     #[serde(deserialize_with = "crate::lenient::string_vec")]
     pub cast: Vec<String>,
+    /// Structured credits retained alongside the legacy list of names.
+    pub addon_people: Vec<serde_json::Value>,
     #[serde(deserialize_with = "crate::lenient::string_vec")]
     pub director: Vec<String>,
     #[serde(deserialize_with = "crate::lenient::string_vec")]

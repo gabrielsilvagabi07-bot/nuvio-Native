@@ -35,10 +35,11 @@ decode — are named in the last section and are not counted as fork additions.
 - **Streams instead of "Play Version".** A two-level picker — addon, then that addon's streams —
   is shared by the detail page's Streams pill, the player's `…` menu and Home hero Play. Back walks
   one level at a time. Source rows are grouped by addon; the upstream quality ladder is not used.
-- Torrents are resolved and played by an **in-process C++ engine** (`libsbengine.so`) loaded by the
-  app itself. It is the only streaming engine: there is no Node `server.js` and no separate webOS
-  service. If the library cannot load, torrents are unavailable on that install rather than
-  silently falling back. Debrid-resolved HTTP URLs play directly.
+- Torrents are resolved and played by an **in-process pure-Rust seedpipe engine** behind the
+  `torrentengine` facade, linked into the app itself. It is the only streaming engine: there is no
+  Node `server.js` and no separate webOS service. If the engine cannot start, torrents are
+  unavailable on that install rather than silently falling back. Debrid-resolved HTTP URLs
+  play directly.
 - Settings > Playback has a P2P switch (on when the key is absent) and settings for the engine;
   no server-address row is needed. Settings > Addons lists installed addons and lets the viewer
   enable or disable them. Upstream's Quality, Direct Play and Playback engine rows are hidden,
@@ -56,7 +57,7 @@ decode — are named in the last section and are not counted as fork additions.
   collections) through a key table, so the UI and the shim can address them like library items.
 - Related shelf rows are built from the recommending title's cached TMDB response, never one
   request per linked title; opening a related card's own page is one cached TMDB read for that card.
-- BetterPosters Rotten Tomatoes posters, WebP poster decode, and an RT/IMDb rating-source
+- PostersPlus weighted-score posters, WebP poster decode, and an RT/IMDb rating-source
   preference. The ambient background wash follows the focused poster.
 
 ## Playback
@@ -67,9 +68,10 @@ decode — are named in the last section and are not counted as fork additions.
   endpoint. Credentials never cross origin.
 - TLS roots-mode fallback: addon/debrid hosts are verified against the TV store first and retried
   once against bundled Mozilla roots on a missing-issuer failure.
-- Cold media streams get a first-byte grace period; a torrent resolve waits for metadata and a
-  bounded prebuffer before handing back the loopback URL, except a successful durable
-  content-keyed probe-cache hit skips only the engine prebuffer wait. Startup priming and a
+- Cold media streams get a first-byte grace period; a torrent resolve waits for metadata, starts
+  the prebuffer session and hands back the loopback URL immediately (no byte-threshold wait). The
+  durable content-keyed probe cache still saves the container/tail probe across relaunches.
+  Startup priming and a
   progressive hold smooth the first frames, and the Nuvio `/decision` uses a 30-second deadline
   with no silence watchdog so a cold engine has the full window to answer.
 - Resume plays from the saved position and promotes the still-offered source last played at that
@@ -110,9 +112,13 @@ decode — are named in the last section and are not counted as fork additions.
 
 - A title's detail page lists trailers from TMDB videos, with Cinemeta as fallback, as clip rows
   with deterministic DASH Part keys. No YouTube round-trip is on the detail page's critical path.
-- A short-lived Node child resolves the YouTube DASH video/audio pair; the adaptive stream is then
+- The in-process innertube resolver (through the platform's libcurl) resolves the YouTube DASH
+  video/audio pair; the adaptive stream is then
   demuxed by fork-owned Rust (`plx_nuvio_dash` and the play-feed DASH demux) from a static manifest.
-  A muxed 360p row remains as fallback, and age-restricted trailers are filtered out.
+  A muxed 360p row remains as fallback. An age-gated trailer cannot be played anonymously on any
+  client, so when every id a title's metadata names is refused the resolver searches YouTube for the
+  title and the walk continues over those ids — off the detail page's critical path, in the resolve
+  that the preview or the press already pays.
 - Trailer results are cached with one-at-a-time eviction and a reach gate; autoplay and full-trailer
   modes are available from the player.
 
@@ -177,8 +183,8 @@ These exist to build, verify and drive the app; none of them is a product featur
 The previous fork's file described an earlier tree. The following are no longer true here:
 addon configuration in a DB8 kind via the authenticated storage helper (now one `nuvio.redb`, no
 permissions); a P2P webOS service or Node streaming server (both retired, in-process C++ engine
-only); trailer demuxing by upstream's demuxer (now fork-owned Rust, though the Node resolver for
-the YouTube pair remains); runtime knobs from `/media/developer/plxnative-fork.conf` (no longer
+only); trailer demuxing by upstream's demuxer (now fork-owned Rust, with the YouTube pair
+resolved in-process); runtime knobs from `/media/developer/plxnative-fork.conf` (no longer
 referenced); 50 MiB video / 4 MiB audio decode buffers (current engine budgets are 32 MiB window
 plus 8 MiB cache); and a Collections count with an ellipsis menu in the library header (the header
 now has a Catalogs selector, while the Collections page remains openable by command, restored view

@@ -358,6 +358,12 @@ CFLAGS       = --sysroot=$(SYSROOT) -O2 -fno-omit-frame-pointer -funwind-tables 
 # specific order as RUST_REMAP and the same reasoning: WEBOS_SDK defaults under $(HOME) but is
 # user-overridable to anywhere.
 #
+# Keep BOTH `-fdebug-prefix-map` and `-ffile-prefix-map` for every root. `-fdebug-prefix-map` is
+# what the tagged CI toolchain (GCC 12.2) applies to preprocessed `.S` debug info (ring's ARM
+# assembly); `-ffile-prefix-map` covers preprocessor `__FILE__` too, which a C dependency
+# (aws-lc-sys) bakes into `.rodata` and `strip` cannot remove. The debug-only spelling missed
+# aws-lc-sys; the file-only spelling alone missed ring `.S` paths on the CI NDK.
+#
 # The checkout root ($(CURDIR), where every .c file and -I path this build compiles actually
 # lives) is its OWN specific mapping rather than being left to the $(HOME) catch-all, and it goes
 # LAST for the same tie-break reason RUST_REMAP's comment gives — reproduced directly against this
@@ -380,7 +386,9 @@ CFLAGS       = --sysroot=$(SYSROOT) -O2 -fno-omit-frame-pointer -funwind-tables 
 # fix, if the degradation turns out to matter, is a real directory or symlink at each remapped
 # target path, created in the CI job between the build and the upload step — not a change here.
 CFLAGS_REMAP = -fdebug-prefix-map=$(HOME)=/build -fdebug-prefix-map=$(WEBOS_SDK)=/webos-sdk \
-               -fdebug-prefix-map=$(CURDIR)=/plxnative
+               -fdebug-prefix-map=$(CURDIR)=/plxnative \
+               -ffile-prefix-map=$(HOME)=/build -ffile-prefix-map=$(WEBOS_SDK)=/webos-sdk \
+               -ffile-prefix-map=$(CURDIR)=/plxnative
 
 ifeq ($(DEBUG),1)
 # -DPLX_DEBUG lets the C shim keep core dumps enabled for a post-mortem (src/crashtrace.c's
@@ -1109,10 +1117,13 @@ $(FFABI_STAMP): ci/ffabi-assert.c $(FFMPEG_INC)/libavformat/avformat.h Makefile
 # are linked into the shipped ARM staticlib, so an edit in either crate must be a RUST_INPUTS
 # prerequisite — otherwise `make` would silently keep linking the previous library (exactly what
 # ci/check-rust-inputs.py guards against).
+# Fork Nuvio: the vendored seedpipe crates (vendor/seedpipe) are path dependencies of
+# plx_stremio/the shipped staticlib, so edits there must invalidate the archive too
+# (ci/check-rust-inputs.py guards this list against the dependency graph).
 # Fork Nuvio: nuvio-ffmpeg is the fork-owned crate holding the low-level FFmpeg core moved out
 # of upstream's media/src/ff.rs. It is a path dependency of plx_media and is linked into the ARM
 # library, so an edit there must invalidate the archive just like the other fork crates above.
-RUST_INPUTS := $(shell find rust-modules/src rust-modules/base rust-modules/machine rust-modules/net rust-modules/os rust-modules/gfx rust-modules/ui rust-modules/plex rust-modules/telemetry rust-modules/data rust-modules/session rust-modules/media rust-modules/playback-contract rust-modules/play-uri rust-modules/play-feed rust-modules/media-codecs rust-modules/appkit rust-modules/screens rust-modules/shell-sdl rust-modules/owp rust-modules/platform-webos rust-modules/stremio rust-modules/pmsshim rust-modules/nuvio-probe rust-modules/nuvio-store rust-modules/nuvio-dash rust-modules/nuvio-hls rust-modules/nuvio-ffmpeg rust-modules/build_support locales assets -type f ! -name '*:*' 2>/dev/null)
+RUST_INPUTS := $(shell find rust-modules/src rust-modules/base rust-modules/machine rust-modules/net rust-modules/os rust-modules/gfx rust-modules/ui rust-modules/plex rust-modules/telemetry rust-modules/data rust-modules/session rust-modules/media rust-modules/playback-contract rust-modules/play-uri rust-modules/play-feed rust-modules/media-codecs rust-modules/appkit rust-modules/screens rust-modules/shell-sdl rust-modules/owp rust-modules/platform-webos rust-modules/stremio rust-modules/pmsshim rust-modules/nuvio-probe rust-modules/nuvio-store rust-modules/nuvio-dash rust-modules/nuvio-hls rust-modules/nuvio-ffmpeg rust-modules/build_support vendor/seedpipe/crates vendor/seedpipe/vendor locales assets -type f ! -name '*:*' 2>/dev/null)
 $(RUST_LIB): LICENSE $(RUST_INPUTS) rust-modules/Cargo.toml rust-modules/Cargo.lock rust-modules/build.rs ci/install-identities.json rust-modules/.cargo/config.toml Makefile ci/check-staticlib-artifact.py $(FFABI_STAMP)
 	@# BEFORE the mkdir: the seed is only ever cloned into a target dir that does not exist yet.
 	$(CARGO_SEED) restore $(RUST_TDIR) rust-modules/$(RUST_TDIR)
@@ -1495,13 +1506,9 @@ deploy: pkg/plxnative $(FFMPEG_STAGED) $(SENTRY_NATIVE_STAMP) $(APPINFO) release
 	# television with no separate line to remember here — which is what `pkg/splash.png` needed and
 	# never got: it was staged into every `.ipk` and never scp'd by this recipe.
 	$(SCP) $(DEPLOY_FILES) tv:$(APPDIR)/
-	@# Fork Nuvio: the trailer JS children ride in the app directory's own js-service folder.
-	$(SSH) 'mkdir -p $(APPDIR)/js-service'
-	$(SCP) $(JS_SERVICE_FILES) tv:$(APPDIR)/js-service/
-	@# Fork Nuvio: the C engine sits beside the binary. Absent means torrents unavailable.
-	@if [ -f "$(SBENGINE_SO)" ]; then $(SCP) "$(SBENGINE_SO)" tv:$(APPDIR)/libsbengine.so; \
-	 elif [ -f "$(SBENGINE_SO_ALT)" ]; then $(SCP) "$(SBENGINE_SO_ALT)" tv:$(APPDIR)/libsbengine.so; \
-	 else echo "note: libsbengine.so not built — torrents unavailable (no Node fallback)"; fi
+	@# Fork Nuvio: seedpipe is linked into the binary, so no engine .so is deployed; a stale
+	@# libsbengine.so from an older install is removed so the directory matches the package.
+	$(SSH) 'rm -f $(APPDIR)/libsbengine.so'
 	@# The subtitle faces go to their own directory (see SUBS_FONT_FILES), in one more connection.
 	$(SSH) 'mkdir -p $(APPDIR)/$(SUBS_FONT_DIR)'
 	$(SCP) $(SUBS_FONT_FILES) tv:$(APPDIR)/$(SUBS_FONT_DIR)/
@@ -1532,14 +1539,12 @@ deploy: pkg/plxnative $(FFMPEG_STAGED) $(SENTRY_NATIVE_STAMP) $(APPINFO) release
 # the crash handler and the FFmpeg libraries take their own path to the device above and are just
 # as capable of silently drifting, so they are verified too.
 VERIFY_FILES = pkg/plxnative $(SENTRY_HANDLER) $(FFMPEG_STAGED) $(DEPLOY_FILES) \
-               $(SUBS_FONT_FILES) $(JS_SERVICE_FILES) $(SBENGINE_STAGED) $(if $(LAB),pkg/lab.json,)
+               $(SUBS_FONT_FILES) $(if $(LAB),pkg/lab.json,)
 verify-deploy: tv-lock-require
 	@echo "verify-deploy: comparing $(words $(VERIFY_FILES)) files against $(APPID) [$(FLAVOR)]"
-	@# Fork Nuvio: libsbengine.so is in VERIFY_FILES but must stay in the main md5sum group —
-	@# filtering it out here left no group that hashed it, so deploy always failed with
-	@# "libsbengine.so: MISSING" even after a correct copy. The engine lands in APPDIR itself.
-	@$(SSH) 'cd $(APPDIR) && md5sum $(notdir $(filter-out $(SUBS_FONT_FILES) $(JS_SERVICE_FILES),$(VERIFY_FILES))) 2>&1; \
-	         cd $(APPDIR)/js-service && md5sum $(notdir $(JS_SERVICE_FILES)) 2>&1; \
+	@# Fork Nuvio: libsbengine.so is not deployed or verified any more (seedpipe is linked
+	@# into the binary); `deploy` removes a stale copy from the install directory.
+	@$(SSH) 'cd $(APPDIR) && md5sum $(notdir $(filter-out $(SUBS_FONT_FILES),$(VERIFY_FILES))) 2>&1; \
 	         cd $(APPDIR)/$(SUBS_FONT_DIR) && md5sum $(notdir $(SUBS_FONT_FILES)) 2>&1' | \
 	  python3 ci/verify-deploy.py $(VERIFY_FILES)
 
@@ -1752,6 +1757,25 @@ check-unlocked:
 	@# Last, so only a fully green run (both branches) refreshes the seed from this lane's host
 	@# `target`.
 	$(CARGO_SEED) harvest target rust-modules/target --env-var CARGO_TARGET_DIR --env-base rust-modules
+
+# `make check-scenes` — the fork's scene gate, deliberately NOT part of `make check`. It builds and
+# then drives the simulator, so it does not belong in the host unit gate (and CI runs it from the
+# macOS simulator job, which already has that binary). `tests/nuvio-fork-scenes.json` is the
+# executable inventory of fork-only behavior, and until this target it was only ever run by hand
+# (the release audit records its numbers). It runs the subset the tree can decide on its own:
+# behavior scenes whose pass evidence is a log line or an a11y id, with no host torrent engine, no
+# downloaded fixture MP4 and no frame-rate reading, because each of those is either absent on a
+# fresh clone or measures the machine rather than the change. `tools/nuvio-sim-scenes.py --gate`
+# selects them and fails the run if a scene it selected does not pass; the full set (engine, media,
+# fps) stays a hand run and a release-audit number.
+#
+# The simulator is a host build of the real app, so this target depends on it: `sim-nuvio` on
+# macOS, `sim-nuvio-linux` on Linux/WSLg (the macOS-only host FFmpeg is not staged there).
+SCENES_SIM := $(if $(filter Darwin,$(shell uname -s)),sim-nuvio,sim-nuvio-linux)
+
+.PHONY: check-scenes
+check-scenes: $(SCENES_SIM)
+	@python3 tools/nuvio-sim-scenes.py --scenes tests/nuvio-fork-scenes.json --gate
 
 # `check-cargo` is the serial union of three targets, in this order, and each is also a CI job
 # (.github/workflows/ci.yml runs them as parallel jobs on separate runners; ci/test_ci_split.py
@@ -2258,15 +2282,8 @@ IPK         := pkg/$(APPID)_$(IPK_VERSION)_arm.ipk
 # equals the staged `appinfo.json`'s `id`.
 STAGE       := ipkroot/data/usr/palm/applications/$(APPID)
 
-# Fork Nuvio: the trailer decipher/proxy children run under system Node, spawned per-resolve
-# from `paths::app_dir()/js-service`. The P2P `server.js` is retired — the in-process C engine is
-# the only streaming path. Trailer JS stays because the trailer resolver still needs it.
-JS_SERVICE_FILES = js-service/trailer-decipher.js
-# Fork Nuvio: libsbengine.so is a CMake artifact beside the binary, dlopened by
-# `plx_stremio::sbengine`. Missing is not a build error; it means torrents are unavailable.
-SBENGINE_SO ?= build/sbengine/libsbengine.so
-SBENGINE_SO_ALT := build/sbengine/build/libsbengine.so
-SBENGINE_STAGED = $(if $(wildcard $(SBENGINE_SO)),$(SBENGINE_SO),$(if $(wildcard $(SBENGINE_SO_ALT)),$(SBENGINE_SO_ALT),))
+# Fork Nuvio: the torrent engine is seedpipe, linked into the binary from vendor/seedpipe.
+# The retired C++ libsbengine.so is not built, staged or deployed by any recipe here.
 
 # The .ipk is REPRODUCIBLE: same commit + same toolchain -> same sha256. That matters because the
 # manifest carries that hash and every user's TV verifies it at install time (there is no code
@@ -2368,13 +2385,7 @@ ipk: pkg/plxnative $(APPINFO) release-guard
 	cp $(APP_FILES) $(STAGE)/
 	mkdir -p $(STAGE)/$(SUBS_FONT_DIR) && cp $(SUBS_FONT_FILES) $(STAGE)/$(SUBS_FONT_DIR)/
 	cp $(LICENSE_FILES) $(STAGE)/licenses/
-	@# Fork Nuvio: trailer JS children and the C engine are payload of the app directory.
-	@mkdir -p $(STAGE)/js-service
-	cp $(JS_SERVICE_FILES) $(STAGE)/js-service/
-	@if [ -f "$(SBENGINE_SO)" ]; then cp "$(SBENGINE_SO)" "$(STAGE)/libsbengine.so"; \
-	 elif [ -f "$(SBENGINE_SO_ALT)" ]; then cp "$(SBENGINE_SO_ALT)" "$(STAGE)/libsbengine.so"; \
-	 else echo "note: libsbengine.so not built — the package has no torrent engine"; fi
-	@if [ -f "$(STAGE)/libsbengine.so" ]; then chmod 755 "$(STAGE)/libsbengine.so"; fi
+	@# Fork Nuvio: no engine payload beside the binary — seedpipe is linked in (vendor/seedpipe).
 	@# Strip the STAGED copy only, never pkg/plxnative. ~2.4 MB of .symtab+.strtab (30% of the
 	@# download, on a device whose app partition is 615 MB total and shared with every other app).
 	@# It must not be pkg/plxnative because tools/crash-report.sh symbolizes a crash PC against
@@ -2387,11 +2398,8 @@ ipk: pkg/plxnative $(APPINFO) release-guard
 	  python3 ci/stage-link-evidence.py "$$source" "$(STAGE)/$$(basename "$$source")" --stripped \
 	    --evidence-base "pkg/link-evidence/$(FLAVOR)/$$(basename "$$source")" || exit $$?; \
 	done
-	@# Fork Nuvio: libsbengine.so is built by CMake, outside the Rust link receipt path.
-	@# Pin the exact bytes this package carries so the packaging gate still proves provenance.
-	@if [ -f "$(STAGE)/libsbengine.so" ]; then \
-	  ( cd "$(STAGE)" && $(SHA256SUM) libsbengine.so ) > pkg/link-evidence/$(FLAVOR)/unreceipted.sha256; \
-	fi
+	@# Fork Nuvio: libsbengine.so is no longer payload (seedpipe is linked in), so there is
+	@# no unreceipted engine artifact to pin for this package.
 	@# Only THIS flavour's artifact — packaging one must never delete the other's.
 	rm -f pkg/$(APPID)_*_arm.ipk
 	FLAVOR=$(FLAVOR) python3 ci/mkipk.py

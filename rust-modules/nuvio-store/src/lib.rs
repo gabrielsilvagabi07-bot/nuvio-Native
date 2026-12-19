@@ -27,18 +27,20 @@ pub mod added_at;
 /// the watch state, addon config, key table and caches on the television.
 pub mod erase;
 
-/// the single store's soft budget (50 MiB). It is enforced by removing expired
-/// and oldest TTL cache rows and by compacting at boot — NEVER by truncating a live redb file,
-/// which would destroy the durable records in it. If the non-cache rows alone exceed this, the
-/// store is logged and left intact; no account data is sacrificed to hit a round number.
+/// the single store's soft budget (50 MiB). It is enforced by compacting at boot (redb's
+/// copy-on-write pages are not live data) and by removing expired and then cheapest TTL cache
+/// rows only while the live stored bytes exceed the budget — NEVER by truncating a live redb
+/// file, which would destroy the durable records in it. If the non-cache rows alone exceed this,
+/// the store is logged and left intact; no account data is sacrificed to hit a round number.
 pub const BUDGET_BYTES: u64 = 50 * 1024 * 1024;
 
-/// Boot compaction is skipped unless it can plausibly reclaim something: this
-/// session freed rows, the file is still over budget after shedding, or redb
-/// reports at least this much wasted space — at least a quarter of the file —
-/// left by a previous session's deletions. The 1 MiB floor keeps ordinary
-/// page slack in a small file from triggering a rewrite on every launch; the
-/// ratio keeps "mostly live" files out even when they are large.
+/// Boot compaction is skipped unless it can plausibly reclaim something: the
+/// file was over budget (and was compacted before any shedding), this session
+/// freed rows, or redb reports at least this much wasted space — at least a
+/// quarter of the file — left by a previous session's deletions. The 1 MiB
+/// floor keeps ordinary page slack in a small file from triggering a rewrite
+/// on every launch; the ratio keeps "mostly live" files out even when they
+/// are large.
 const COMPACT_MIN_WASTED_BYTES: u64 = 1024 * 1024;
 
 /// How many over-budget `cache_put`s may arrive between two full budget
@@ -53,7 +55,7 @@ const ENFORCE_PUT_INTERVAL: u64 = 128;
 
 /// The TTL-enveloped tables. `ImdbTmdb` is deliberately absent: its rows never expire and are
 /// expensive to rebuild, so they are durable data, not cache.
-const CACHE_TABLES: [Table; 4] = [Table::MetaCache, Table::EnrichCache, Table::SubtitleCache, Table::CatalogCache];
+const CACHE_TABLES: [Table; 5] = [Table::MetaCache, Table::EnrichCache, Table::SubtitleCache, Table::CatalogCache, Table::TrailerCache];
 
 /// The one file name. Kept here so boot, the shim and the in-process backend cannot disagree.
 pub const FILE_NAME: &str = "nuvio.redb";
@@ -81,12 +83,21 @@ pub const SUBTITLE_CACHE: TableDefinition<&str, &[u8]> = TableDefinition::new("s
 // catalog first pages are durable for one 15-minute window so a TV relaunch with
 // an unchanged addon set does not re-fetch every Home shelf. Faults are never written here.
 pub const CATALOG_CACHE: TableDefinition<&str, &[u8]> = TableDefinition::new("catalog_cache");
+// Trailer resolution memory (age-gate blocked ids, title-search answers, per-tile
+// substitutes) is a bounded TTL cache in the one store, so a restart does not re-pay
+// the gated walk for every title again. The pmsshim trailer state owns the encoding.
+pub const TRAILER_CACHE: TableDefinition<&str, &[u8]> = TableDefinition::new("trailer_cache");
 /// Local first-seen timestamps for addon content; durable, not a cache.
 pub const ADDED_AT: TableDefinition<&str, &[u8]> = TableDefinition::new("added_at");
 /// Pending account-watch pushes that failed their immediate RPC and await a later drain,
 /// one row per (family, profile, key) — the typed encoding is the shim watch store's, this
 /// crate only holds the opaque bytes like every other table.
 pub const WATCH_OUTBOX: TableDefinition<&str, &[u8]> = TableDefinition::new("watch_outbox");
+/// Seedpipe torrent records + info dictionaries for `Engine::restore`, one row per
+/// info hash (plus `kv:` values); the typed encoding is the torrent facade's, this
+/// crate only holds the opaque bytes like every other table. Durable, not a cache:
+/// rows survive until the facade removes the torrent.
+pub const TORRENT_ENGINE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_engine");
 
 /// The tables of the single file. A new feature that needs durable state adds one here rather
 /// than a second file or a new DB8 kind.
@@ -115,6 +126,10 @@ pub enum Table {
     SubtitleCache,
     /// TTL-enveloped catalog pages; cleared when the addon set changes.
     CatalogCache,
+    /// TTL-enveloped trailer resolution memory (blocked ids, search answers, substitutes).
+    TrailerCache,
+    /// Seedpipe `MetaStore` rows (records, info dicts, values) for torrent restore.
+    TorrentEngine,
 }
 
 /// the TTL-aware metadata caches. `cache_get` returns `None` on a miss or an
@@ -127,6 +142,9 @@ pub enum NuvioCache {
     Subtitles,
     /// catalog pages; one 15-minute window, never a provider fault.
     Catalogs,
+    /// trailer resolution memory; each row carries its own TTL (blocked 6 h,
+    /// search 30 min, substitutes 30 days), shed under budget like the others.
+    Trailers,
 }
 
 impl Table {
@@ -147,6 +165,8 @@ impl Table {
             Self::ImdbTmdb => IMDB_TMDB,
             Self::SubtitleCache => SUBTITLE_CACHE,
             Self::CatalogCache => CATALOG_CACHE,
+            Self::TrailerCache => TRAILER_CACHE,
+            Self::TorrentEngine => TORRENT_ENGINE,
         }
     }
 }
@@ -250,8 +270,12 @@ impl Store {
             st.puts_since_run = 0;
         }
         let expired = purge_expired(&self.db);
-        let after = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(len);
-        let shed = if after > self.budget { shed_oldest(&self.db, self.budget, after) } else { 0 };
+        // Budget all live stored bytes (durable + cache), not the redb file length: a
+        // copy-on-write file legitimately grows past the budget with free pages during a
+        // session, while durable rows still count toward the same 50 MiB live budget.
+        let live = live_bytes(&self.db)
+            .unwrap_or_else(|| cache_rows(&self.db).iter().map(|row| row.3 as u64).sum());
+        let shed = if live > self.budget { shed_oldest(&self.db, self.budget, live) } else { 0 };
         {
             let mut st = self.enforce.lock().unwrap_or_else(|e| e.into_inner());
             st.running = false;
@@ -276,6 +300,7 @@ impl Store {
             NuvioCache::Enrich => Table::EnrichCache,
             NuvioCache::Subtitles => Table::SubtitleCache,
             NuvioCache::Catalogs => Table::CatalogCache,
+            NuvioCache::Trailers => Table::TrailerCache,
         };
         let bytes = self.get(table, key)?;
         let (expiry, value) = bytes.split_at_checked(8)?;
@@ -291,6 +316,7 @@ impl Store {
             NuvioCache::Enrich => Table::EnrichCache,
             NuvioCache::Subtitles => Table::SubtitleCache,
             NuvioCache::Catalogs => Table::CatalogCache,
+            NuvioCache::Trailers => Table::TrailerCache,
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64;
         let expiry = now.saturating_add(ttl.as_millis() as u64).to_be_bytes();
@@ -365,6 +391,10 @@ fn expiry_of(value: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(head.try_into().ok()?))
 }
 
+fn unix_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(u64::MAX)
+}
+
 /// Remove TTL cache rows whose envelope has expired. `cache_get` only ignores them; this pass
 /// returns their pages to redb. Durable tables are never touched.
 ///
@@ -382,8 +412,7 @@ fn expiry_of(value: &[u8]) -> Option<u64> {
 /// finds nothing expired commits nothing, so a clean store's file is left
 /// byte-identical.
 fn purge_expired(db: &Database) -> usize {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64).unwrap_or(u64::MAX);
+    let now = unix_millis();
     let Ok(write) = db.begin_write() else { return 0 };
     let mut removed = 0;
     for table in CACHE_TABLES {
@@ -428,13 +457,38 @@ fn cache_rows(db: &Database) -> Vec<(u64, Table, String, usize)> {
     rows
 }
 
-/// Drop the oldest cache rows until the live cache footprint fits the budget. Expired rows were
-/// already removed by [`purge_expired`]; these are live but least recently useful entries.
+/// Which live cache rows to sacrifice first when the live store is over budget.
+/// Cheapest-to-rebuild tables go first; `CatalogCache` and `EnrichCache` are small
+/// and carry the instant-launch and instant-detail paths, so they are protected
+/// behind the bulky `MetaCache` rows. Series metas (full episode lists, often
+/// ~1 MiB each) are shed before movie metas.
+fn shed_priority(table: Table, key: &str) -> u8 {
+    match table {
+        Table::TrailerCache => 0,
+        Table::SubtitleCache => 1,
+        Table::MetaCache if key.starts_with("series\t") => 2,
+        Table::MetaCache => 3,
+        Table::EnrichCache => 4,
+        Table::CatalogCache => 5,
+        _ => 6,
+    }
+}
+
+/// Drop cache rows until the live footprint fits the budget. Rows whose envelope has
+/// already expired go first regardless of table (`purge_expired` exempts `MetaCache`,
+/// so its dead rows — and expired facts stamps — are removed here rather than letting
+/// priority delete fresh trailer/catalog rows); the rest go by shed priority, then
+/// oldest expiry. Legacy raw-JSON rows have no real envelope (their leading JSON bytes
+/// read as a far-future expiry), so they are never mistaken for expired.
 fn shed_oldest(db: &Database, budget: u64, len: u64) -> usize {
     if len <= budget { return 0; }
+    let now = unix_millis();
     let need = (len - budget) as usize;
     let mut rows = cache_rows(db);
-    rows.sort_by_key(|row| row.0);
+    rows.sort_by_key(|row| {
+        let expired = row.0 <= now;
+        (if expired { 0 } else { 1 }, if expired { 0 } else { shed_priority(row.1, &row.2) }, row.0)
+    });
     let mut keys: Vec<(Table, String)> = Vec::new();
     let mut freed = 0usize;
     for (_, table, key, bytes) in rows {
@@ -447,12 +501,15 @@ fn shed_oldest(db: &Database, budget: u64, len: u64) -> usize {
         let selected: Vec<&String> = keys.iter().filter(|(t, _)| *t == table).map(|(_, k)| k).collect();
         if selected.is_empty() { continue; }
         let Ok(write) = db.begin_write() else { continue };
+        let mut table_removed = 0;
         if let Ok(mut t) = write.open_table(table.def()) {
             for key in selected {
-                if t.remove(key.as_str()).is_ok() { removed += 1; }
+                if t.remove(key.as_str()).is_ok() { table_removed += 1; }
             }
         }
-        let _ = write.commit();
+        if write.commit().is_ok() {
+            removed += table_removed;
+        }
     }
     removed
 }
@@ -472,12 +529,13 @@ pub fn maintain(path: &Path) -> Result<Maintenance, String> {
     maintain_with_budget(path, BUDGET_BYTES)
 }
 
-/// Whether boot maintenance should compact. Compacting rewrites the whole
-/// file (up to the 50 MiB budget), so it runs only when it can reclaim
-/// space: this pass freed rows, the file is still over budget after
-/// shedding, or redb reports heavy fragmentation from a previous session's
-/// deletions (see [`COMPACT_MIN_WASTED_BYTES`]). Skipping is never a
-/// deletion — every live row stays exactly where it is.
+/// Whether boot maintenance should compact a file that was NOT compacted
+/// earlier in the pass. Compacting rewrites the whole file (up to the 50 MiB
+/// budget), so it runs only when it can reclaim space: this pass freed rows,
+/// the file is still over budget after shedding, or redb reports heavy
+/// fragmentation from a previous session's deletions (see
+/// [`COMPACT_MIN_WASTED_BYTES`]). Skipping is never a deletion — every live
+/// row stays exactly where it is.
 ///
 /// `wasted` is redb's `fragmented_bytes` (free pages plus in-page slack,
 /// from the pinned redb 4.6 `DatabaseStats`), fetched only when the cheaper
@@ -485,6 +543,17 @@ pub fn maintain(path: &Path) -> Result<Maintenance, String> {
 fn should_compact(freed: usize, file_len: u64, budget: u64, wasted: Option<u64>) -> bool {
     if freed > 0 || file_len > budget { return true; }
     wasted.is_some_and(|w| w >= COMPACT_MIN_WASTED_BYTES && w >= file_len / 4)
+}
+
+/// Live stored bytes across every table (durable and cache), via a write
+/// transaction's `stats()`, aborted without committing so the query itself
+/// writes nothing. This is the in-session budget base; the physical redb file
+/// may be larger from copy-on-write free pages.
+fn live_bytes(db: &Database) -> Option<u64> {
+    let write = db.begin_write().ok()?;
+    let stored = write.stats().ok().map(|s| s.stored_bytes());
+    drop(write);
+    stored
 }
 
 /// redb's wasted-space figure for this database, via a write transaction's
@@ -498,21 +567,56 @@ fn wasted_bytes(db: &Database) -> Option<u64> {
     wasted
 }
 
+/// Compact the file and report whether it made progress or shrank. redb can
+/// drain trailing free pages while returning `false` from `compact()`, so a
+/// smaller file still counts as compacted (and must not be compacted again).
+fn compact_file(db: &mut Database, path: &Path) -> (bool, u64) {
+    let before = file_len(path);
+    let progress = db.compact().unwrap_or(false);
+    let after = file_len(path);
+    (progress || after < before, after)
+}
+
 fn maintain_with_budget(path: &Path, budget: u64) -> Result<Maintenance, String> {
     let before = file_len(path);
     let mut db = Database::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let expired = purge_expired(&db);
-    let shed = if file_len(path) > budget { shed_oldest(&db, budget, file_len(path)) } else { 0 };
+    // Compact FIRST when the raw file is over budget. redb's copy-on-write free pages
+    // inflate file length during a session; letting that length alone trigger shedding
+    // deleted live detail/catalog rows for an artifact compaction reclaims for free.
+    // Only a file that is STILL over budget after compaction owns real excess live data.
+    let mut len_now = file_len(path);
+    let mut compacted = false;
+    if len_now > budget {
+        let (did_compact, after) = compact_file(&mut db, path);
+        compacted = did_compact;
+        len_now = after;
+    }
+    let mut shed = 0usize;
+    while len_now > budget {
+        let removed = shed_oldest(&db, budget, len_now);
+        if removed == 0 {
+            break;
+        }
+        shed += removed;
+        let (did_compact, after) = compact_file(&mut db, path);
+        compacted |= did_compact;
+        let shrank = after < len_now;
+        len_now = after;
+        if !shrank {
+            break;
+        }
+    }
     let freed = expired + shed;
-    let len_now = file_len(path);
-    // Fragmentation stats are only needed when nothing was freed and the
-    // file fits the budget: that is exactly the previous-session case.
-    let wasted = if freed == 0 && len_now <= budget { wasted_bytes(&db) } else { None };
-    let compacted = if should_compact(freed, len_now, budget, wasted) {
-        db.compact().unwrap_or(false)
-    } else {
-        false
-    };
+    if len_now <= budget && !compacted {
+        // Fragmentation stats are only needed when nothing was freed and the
+        // file fits the budget: that is exactly the previous-session case.
+        let wasted = if freed == 0 { wasted_bytes(&db) } else { None };
+        if should_compact(freed, len_now, budget, wasted) {
+            let (did_compact, _) = compact_file(&mut db, path);
+            compacted |= did_compact;
+        }
+    }
     drop(db);
     let after = file_len(path);
     if after > budget {
@@ -822,6 +926,141 @@ mod tests {
         assert!(store.get(Table::EnrichCache, "movie:tt0").is_some());
         assert!(store.get(Table::EnrichCache, "movie:tt1").is_some());
         assert!(store.get(Table::EnrichCache, "movie:tt7").is_none());
+    }
+
+    #[test]
+    fn a_fragmented_file_over_budget_compacts_before_shedding_live_rows() {
+        const BUDGET: u64 = 16 * 1024 * 1024;
+        let dir = plx_base::testscratch::process_dir("nuvio-store-fragmented-over-budget");
+        let path = dir.join("fragmented-over.redb");
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        let payload = vec![4u8; 512 * 1024];
+        let future = now_ms() + 3_600_000;
+        for i in 0..32 {
+            store.put(Table::EnrichCache, &format!("movie:tt{i}"), &enveloped(future, &payload)).unwrap();
+        }
+        // Leave ~1 MiB live but a much larger file from freed COW pages.
+        for i in 2..32 {
+            store.remove(Table::EnrichCache, &format!("movie:tt{i}")).unwrap();
+        }
+        let before = file_len(&path);
+        assert!(before > BUDGET, "fixture file length must exceed the budget: {before}");
+        drop(store);
+
+        let report = maintain_with_budget(&path, BUDGET).unwrap();
+        assert_eq!(report.expired, 0);
+        assert_eq!(report.shed, 0, "live cache payload fits: compaction must not shed rows");
+        assert!(report.after < before, "compaction reclaims free pages: {before} -> {}", report.after);
+        assert!(report.after <= BUDGET, "compaction alone should fit the budget: {}", report.after);
+
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        assert!(store.get(Table::EnrichCache, "movie:tt0").is_some());
+        assert!(store.get(Table::EnrichCache, "movie:tt1").is_some());
+    }
+
+    #[test]
+    fn an_over_budget_file_with_small_live_cache_sheds_nothing_mid_session() {
+        const BUDGET: u64 = 4 * 1024 * 1024;
+        let dir = plx_base::testscratch::process_dir("nuvio-store-live-budget");
+        let path = dir.join("live-budget.redb");
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        let payload = vec![8u8; 512 * 1024];
+        let future = now_ms() + 3_600_000;
+        for i in 0..24 {
+            store.put(Table::EnrichCache, &format!("movie:tt{i}"), &enveloped(future, &payload)).unwrap();
+        }
+        // Delete most rows through `put`/`remove` (which do not enforce): the
+        // file stays large from COW pages while the live cache is ~1 MiB.
+        for i in 2..24 {
+            store.remove(Table::EnrichCache, &format!("movie:tt{i}")).unwrap();
+        }
+        assert!(file_len(&path) > BUDGET);
+        store.cache_put(NuvioCache::Enrich, "movie:tiny", Duration::from_secs(60), b"v").unwrap();
+        assert_eq!(store.enforce_runs(), 1, "the over-budget put ran one scan");
+        assert!(store.get(Table::EnrichCache, "movie:tt0").is_some(), "live rows fit the budget");
+        assert!(store.get(Table::EnrichCache, "movie:tt1").is_some());
+        assert!(store.cache_get(NuvioCache::Enrich, "movie:tiny").is_some());
+    }
+
+    #[test]
+    fn expired_meta_rows_are_shed_before_live_lower_priority_rows() {
+        let dir = plx_base::testscratch::process_dir("nuvio-store-expired-first");
+        let path = dir.join("expired-first.redb");
+        let store = Store::open_at_with_budget(&path, 64 * 1024 * 1024).unwrap();
+        let payload = vec![3u8; 64 * 1024];
+        let now = now_ms();
+        // MetaCache is exempt from purge_expired, so an expired series meta is
+        // still here; it must go before a fresh trailer row (priority 0).
+        store.put(Table::MetaCache, "series\ttt-old", &enveloped(now - 60_000, &payload)).unwrap();
+        store.put(Table::TrailerCache, "trailer", &enveloped(now + 3_600_000, &payload)).unwrap();
+        let live: u64 = cache_rows(&store.db).iter().map(|row| row.3 as u64).sum();
+        let removed = shed_oldest(&store.db, live - 60_000, live);
+        assert_eq!(removed, 1);
+        assert!(store.get(Table::MetaCache, "series\ttt-old").is_none());
+        assert!(store.get(Table::TrailerCache, "trailer").is_some());
+    }
+
+    #[test]
+    fn over_budget_mid_session_shedding_follows_priority() {
+        const BUDGET: u64 = 128 * 1024;
+        let dir = plx_base::testscratch::process_dir("nuvio-store-mid-priority");
+        let path = dir.join("mid-priority.redb");
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        let payload = vec![2u8; 40 * 1024];
+        let future = now_ms() + 3_600_000;
+        store.put(Table::TrailerCache, "trailer", &enveloped(future, &payload)).unwrap();
+        store.put(Table::MetaCache, "series\ttt1", &enveloped(future, &payload)).unwrap();
+        store.put(Table::EnrichCache, "movie:tt1", &enveloped(future, &payload)).unwrap();
+        store.put(Table::CatalogCache, "catalog", &enveloped(future, &payload)).unwrap();
+        assert!(file_len(&path) > BUDGET);
+        store.cache_put(NuvioCache::Subtitles, "tiny", Duration::from_secs(60), b"v").unwrap();
+        assert_eq!(store.enforce_runs(), 1);
+        assert!(store.get(Table::TrailerCache, "trailer").is_none(), "cheap trailer row goes first");
+        assert!(store.get(Table::MetaCache, "series\ttt1").is_some());
+        assert!(store.get(Table::EnrichCache, "movie:tt1").is_some());
+        assert!(store.get(Table::CatalogCache, "catalog").is_some());
+    }
+
+    #[test]
+    fn a_durable_only_over_budget_store_keeps_every_row_and_sheds_nothing() {
+        const BUDGET: u64 = 2 * 1024 * 1024;
+        let dir = plx_base::testscratch::process_dir("nuvio-store-durable-over");
+        let path = dir.join("durable-over.redb");
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        let payload = vec![1u8; 512 * 1024];
+        for i in 0..8 {
+            store.put(Table::Watch, &format!("w{i}"), &payload).unwrap();
+        }
+        drop(store);
+        let report = maintain_with_budget(&path, BUDGET).unwrap();
+        assert_eq!(report.shed, 0, "no cache rows exist to shed");
+        assert!(report.after > BUDGET, "durable rows are kept intact over budget");
+        let store = Store::open_at_with_budget(&path, BUDGET).unwrap();
+        for i in 0..8 {
+            assert_eq!(store.get(Table::Watch, &format!("w{i}")).unwrap().len(), payload.len());
+        }
+    }
+
+    #[test]
+    fn shedding_prefers_cheap_tables_before_enrichment_and_catalogs() {
+        let dir = plx_base::testscratch::process_dir("nuvio-store-shed-priority");
+        let path = dir.join("priority.redb");
+        let store = Store::open_at_with_budget(&path, 64 * 1024 * 1024).unwrap();
+        let payload = vec![6u8; 64 * 1024];
+        let now = now_ms();
+        store.put(Table::TrailerCache, "trailer", &enveloped(now + 3_600_000, &payload)).unwrap();
+        store.put(Table::MetaCache, "series\ttt1", &enveloped(now + 120_000, &payload)).unwrap();
+        store.put(Table::EnrichCache, "movie:tt-enrich", &enveloped(now + 60_000, &payload)).unwrap();
+        store.put(Table::CatalogCache, "catalog", &enveloped(now + 30_000, &payload)).unwrap();
+        let live: u64 = cache_rows(&store.db).iter().map(|row| row.3 as u64).sum();
+        // Need ~100 KiB: the trailer and the series meta go, despite having later expiries
+        // than the enrichment and catalog rows.
+        let removed = shed_oldest(&store.db, live - 100_000, live);
+        assert_eq!(removed, 2);
+        assert!(store.get(Table::TrailerCache, "trailer").is_none());
+        assert!(store.get(Table::MetaCache, "series\ttt1").is_none());
+        assert!(store.get(Table::EnrichCache, "movie:tt-enrich").is_some());
+        assert!(store.get(Table::CatalogCache, "catalog").is_some());
     }
 
     #[test]

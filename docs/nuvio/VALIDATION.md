@@ -42,6 +42,36 @@ self-heal for unreadable canonical records and a 50 MiB cache-only soft budget. 
 stable package built from `84a00aa68` was deployed with `make FLAVOR=stable RELEASE=1 deploy`
 (`verify-deploy: 50 files match`) and the owner confirmed it works.
 
+### Age-gated trailer search fallback (2026-12-14, uncommitted)
+
+YouTube's anonymous age gate is permanent per id, so a title whose whole metadata trailer list is
+red-band had nothing to play. When the resolve walk refuses every metadata candidate the shim now
+searches YouTube for the title (one `youtubei/v1/search` POST through the innertube resolver),
+ranks the answer for what each hit is (naming the film and being a trailer first, music videos and
+scene clips last), and walks those ids through the same block map, decipher cache, quality scan and
+publish gate. Design and device log evidence: `docs/nuvio/TRAILERS.md` §§1, 8.
+
+Host evidence (`make sim-nuvio-linux` + `nuviolive`, three tiles pressed per title, every Part
+requested and scored by HTTP status): Showgirls chip 0 keeps its own `wGvXwCU7i10` (1080p), chip 1
+substitutes the restored French trailer `n_EiSpPjOFM`, chip 2 `4Ui0mBoIXig` ("Showgirls | Trailer"),
+all three `http=200` and three different uploads; Irreversible chips play the 2K-restoration
+official trailer, a German dub and a 2019 trailer, all `http=200`; Jigsaw's chips all land on the
+one anonymously playable Jigsaw trailer, each `http=200` — YouTube surfaces no other Jigsaw upload,
+so the ranking cannot invent a teaser. `plx_pmsshim`'s unit suite includes the fallback walk
+(searched id publishes, healthy title never searches, refused tile substitutes on its own key, two
+tiles keep different copies, a chip whose copy a sibling shows substitutes, a copy that another chip
+plays is reused rather than 404'd, a dead remembered substitute is replaced, a resolved-but-
+unpublishable own copy substitutes, ten gated chips reach ten searched copies, synthetic-key query).
+The resolver's own payload parsing and ranking are pinned by unit fixtures plus the
+`#[ignore]`d live smoke above, not by a stub child.
+
+Device evidence, owner-run: Irreversible's two gated chips play two different videos (confirmed on
+the set), and Goodfellas' second and third chips are both refused metadata ids that each substituted
+and served their Part as an MPD. The fallback's **latency on the television has never been
+measured** — the TV event log is untimed, so the extra resolve time
+on a gated title is a host observation only. Autoplay and full-trailer modes are still TV-only
+behaviours for the reasons in `tests/nuvio-fork-scenes.json`.
+
 ### Pre-release TV gate (2026-11-27, uncommitted)
 
 `tools/nuvio-tv.py gate --scene home-nav-deep` is a **local owner-run** pre-release check, not a CI
@@ -133,7 +163,9 @@ The owner confirmed on the LG `45UR7500PSC` (webOS 10.3.1, board `K8LPN_DVB`):
   Settings, addons, My List and watch state, the startup-prime 1.2× rate and 3 s floor, the
   3 s progressive hold's `reason=time`, the 30 s deadline-only `/decision`, the two-level
   Streams picker's native playback and slide animation, the HUD logo on device, the
-  last-played-source resume, and the in-app reset.
+  last-played-source resume, and the in-app reset. (The startup-prime and `reason=time` items
+  describe what that build did; both mechanisms were removed afterwards on the owner's
+  direction — see `MERGE-AUDIT.md` — so this line is a dated observation, not current policy.)
 - The cold first detail open now meets the ≤800 ms target, and the dedicated
   `plx_nuvio_probe` sim-probe comparison is done. No new phase figures were captured in this
   update; the `ms=1439…2061` figures below belong to the earlier snapshot.
@@ -493,8 +525,9 @@ The old fork's `204ad687f` (in the `3c4bfd60..41cf768f` push) fixed three measur
 costs, two of which were missing from this tree: the per-slot identity hash and moving the decoded
 pixel copy off the render thread onto the worker. Both are now ported into
 `rust-modules/src/app/adapters/poster.rs` with a hash regression test. The oversized-art cap from
-that commit was already present, and the 750 ms focus dwell from the companion `41cf768f` is
-present as `WARM_DWELL_MS`; the companion's off-band shelf cull was restored separately in
+that commit was already present, and the 750 ms focus dwell from the companion `41cf768f` was
+present as `WARM_DWELL_MS` (since removed with the focus warm; see `MERGE-AUDIT.md`); the
+companion's off-band shelf cull was restored separately in
 `1dbb472aa` and is in `ui/src/cards/shelf.rs`.
 
 Simulator, uncapped mode (the only mode where late frames are rare enough to resolve), same

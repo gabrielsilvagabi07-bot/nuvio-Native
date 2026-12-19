@@ -650,22 +650,23 @@ pub(crate) unsafe fn boot(
 #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
 static P2P_SHUTDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
-static SBENGINE_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TORRENTEGINE_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Start the in-process C torrent engine when its library loads. This is the only streaming
-/// engine: there is no Node fallback. When `sbengine::available()` is false (package built without
-/// the engine, or firmware fwcompat has not graded it) torrents are unavailable on that install.
+/// engine: there is no Node fallback. When `torrentengine::available()` is false (the seedpipe
+/// engine failed to start) torrents are unavailable on that install.
 #[allow(dead_code)] // the call sits in start_p2p_service's ARM-only body
-pub(crate) fn start_sbengine() {
+pub(crate) fn start_torrentengine() {
     #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
     {
-        if !plx_stremio::sbengine::available() {
-            plx_base::eventlog::log("sbengine: libsbengine.so not available; torrents unavailable (no Node fallback)");
+        if !plx_stremio::torrentengine::available() {
+            plx_base::eventlog::log("torrentengine: seedpipe engine not available; torrents unavailable (no Node fallback)");
             return;
         }
         let p2p_root = plx_base::paths::runtime_dir().join("nuvio-p2p");
-        let cache = p2p_root.join("payload");
-        // Swarm state (KB-scale) is durable; the payload stays under the RAM-backed runtime root.
+        // Fork Nuvio: the durable state dir is the probe cache's home
+        // (probe-cache.json); seedpipe records live in nuvio.redb
+        // (Engine::restore) and payload in the RAM slab pool.
         let state = plx_base::paths::p2p_state_candidates()
             .into_iter()
             .find(|dir| std::fs::create_dir_all(dir).is_ok());
@@ -675,7 +676,7 @@ pub(crate) fn start_sbengine() {
                 let fallback = p2p_root.join("state");
                 if let Err(e) = std::fs::create_dir_all(&fallback) {
                     plx_base::eventlog::log(&format!(
-                        "sbengine: could not create state {}: {e}",
+                        "torrentengine: could not create state {}: {e}",
                         fallback.display()
                     ));
                     return;
@@ -683,12 +684,8 @@ pub(crate) fn start_sbengine() {
                 fallback
             }
         };
-        if let Err(e) = std::fs::create_dir_all(&cache) {
-            plx_base::eventlog::log(&format!("sbengine: could not create {}: {e}", cache.display()));
-            return;
-        }
         // The /media/developer/temp candidate is world-writable: create it owner-only, as imgcache
-        // does, or the peer addresses it holds are readable by any local process.
+        // does, or the probe cache it holds is writable by any local process.
         if plx_base::paths::p2p_state_dir_is_private(&state) {
             #[cfg(unix)]
             {
@@ -696,32 +693,30 @@ pub(crate) fn start_sbengine() {
                 let _ = std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700));
             }
         }
-        plx_base::eventlog::log(&format!("sbengine: state {} cache {}", state.display(), cache.display()));
-        let state_s = state.to_string_lossy().into_owned();
-        let cache_s = cache.to_string_lossy().into_owned();
-        // start blocks on the C++ shim's internal mutex; this is boot, not a per-frame poll.
-        if plx_stremio::sbengine::start_engine(&state_s, &cache_s) {
-            SBENGINE_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        plx_base::eventlog::log(&format!("torrentengine: state {}", state.display()));
+        // start builds the engine runtime and binds its loopback server; this is boot, not a per-frame poll.
+        if plx_stremio::torrentengine::start_engine() {
+            TORRENTEGINE_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
             plx_base::eventlog::log(&format!(
-                "sbengine: engine started ({})",
-                plx_stremio::sbengine::version()
+                "torrentengine: engine started ({})",
+                plx_stremio::torrentengine::version()
             ));
             // Throughput visibility: one line per 10 s, only while something is moving.
             std::thread::spawn(|| {
                 use std::sync::atomic::Ordering;
                 let mut last = 0u64;
-                while SBENGINE_STARTED.load(Ordering::Relaxed) {
+                while TORRENTEGINE_STARTED.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_secs(10));
-                    if !SBENGINE_STARTED.load(Ordering::Relaxed) {
+                    if !TORRENTEGINE_STARTED.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Some(s) = plx_stremio::sbengine::stats() else { continue };
+                    let Some(s) = plx_stremio::torrentengine::stats() else { continue };
                     if s.peers == 0 && s.down_bps == 0 && s.downloaded == last {
                         continue;
                     }
                     last = s.downloaded;
                     plx_base::eventlog::log(&format!(
-                        "sbengine: peers={} seeds={} down={}KB/s up={}KB/s got={}MB delivered={}MB window={}MB resident={}MB scheduled={} demands={} at={}MB/{}MB piece={}KB mem={}MB refetch={} freed={} unsupported={}",
+                        "torrentengine: peers={} seeds={} down={}KB/s up={}KB/s got={}MB delivered={}MB window={}MB resident={}MB scheduled={} demands={} at={}MB/{}MB piece={}KB mem={}MB refetch={} freed={} unsupported={}",
                         s.peers, s.seeds, s.down_bps / 1024, s.up_bps / 1024,
                         s.downloaded >> 20, s.delivered >> 20, s.window >> 20, s.resident >> 20,
                         s.scheduled, s.active_demands, s.primary_demand_start >> 20,
@@ -731,31 +726,32 @@ pub(crate) fn start_sbengine() {
                 }
             });
         } else {
-            plx_base::eventlog::log("sbengine: start_engine failed; torrents unavailable (no Node fallback)");
+            plx_base::eventlog::log("torrentengine: start_engine failed; torrents unavailable (no Node fallback)");
         }
     }
 }
 
-/// Stop the C torrent engine. Idempotent; safe to call twice.
+/// Stop the torrent engine. Idempotent; safe to call twice.
 #[allow(dead_code)] // the call sits in stop_p2p_service's ARM-only body
-pub(crate) fn stop_sbengine() {
+pub(crate) fn stop_torrentengine() {
     #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
     {
-        if SBENGINE_STARTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            plx_stremio::sbengine::stop_engine();
-            plx_base::eventlog::log("sbengine: engine stopped");
+        if TORRENTEGINE_STARTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            plx_stremio::torrentengine::stop_engine();
+            plx_base::eventlog::log("torrentengine: engine stopped");
         }
     }
 }
 
+// Fork Nuvio: the trailer resolver is in-process, so there is no trailer child to spawn here.
 /// Start the C torrent engine on a parked thread, behind the UI, never on the boot thread and
-/// never on a controlled/replay boot. `js-service/server.js` is NOT spawned — engine only. The
-/// trailer decipher child is separate and owned by the trailer resolver.
+/// never on a controlled/replay boot. There is no Node service to spawn — engine only. The
+/// trailer resolver primes its visitor token separately, in-process.
 pub(crate) fn start_p2p_service() {
     #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
     {
         std::thread::spawn(|| {
-            start_sbengine();
+            start_torrentengine();
             // Park until shutdown: the engine's lifetime is the app's.
             loop {
                 if P2P_SHUTDOWN.load(std::sync::atomic::Ordering::Relaxed) {
@@ -771,7 +767,7 @@ pub(crate) fn start_p2p_service() {
 pub(crate) fn stop_p2p_service() {
     #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "sim"), not(test)))]
     {
-        stop_sbengine();
+        stop_torrentengine();
         P2P_SHUTDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -1132,8 +1128,35 @@ pub(crate) unsafe fn construct(
         }
     });
     let dev_extras = captured_dev_sources(&dev_servers.unwrap_or_default());
+    // Fork Nuvio: `/tmp/plxnative-nuvioaccount[=<name>]` seeds a synthetic signed-in account on a
+    // sealed boot, so the per-profile Settings surfaces (Playback's picks, the profile chip) can be
+    // driven on the host at all — with nobody seated they are read-only by design. See
+    // `dev::scenarios::seed_synthetic_account`; nothing is persisted and the shim's account stays
+    // signed out, so no account request leaves the process.
+    let seeded_account = {
+        #[cfg(feature = "devtriggers")]
+        {
+            if synthetic_boot { crate::dev::scenarios::seeded_account_name() } else { None }
+        }
+        #[cfg(not(feature = "devtriggers"))]
+        {
+            None::<String>
+        }
+    };
+    #[cfg(feature = "devtriggers")]
+    let mut session = session;
+    #[cfg(feature = "devtriggers")]
+    if let Some(name) = seeded_account.as_deref() {
+        crate::dev::scenarios::seed_synthetic_account(&mut session, name, &host_s, pms_port, &dev_token);
+        log("nuvio: seeded synthetic account — Settings reads the seated profile");
+    }
     let session_init = match &initial {
         Some(initial) => initial.session.clone(),
+        // Fork Nuvio: a seeded account boots as an Account authority, so the stored-session arm
+        // below seats the profile instead of the dev bootstrap taking it to Home signed out.
+        None if synthetic_boot && seeded_account.is_some() => {
+            captured_nuvio_boot(session.clone(), dev_extras.clone())
+        }
         // Fork Nuvio: synthetic boots are deliberately DevPms boots. `captured_boot` cleans
         // the persisted credentials, so even a TV with a signed-in household account cannot leak
         // that identity into a headless run.
@@ -1197,7 +1220,7 @@ pub(crate) unsafe fn construct(
     // seated, so a Nuvio boot resumes its stored sign-in (or opens the Nuvio QR sign-in) instead.
     // A SYNTHETIC boot is the one exception: it has no account to resume, so it deliberately uses
     // the shim's dev identity to reach Home. This is the only change to the upstream boot gate.
-    } else if !dev_token.is_empty() && (!nuvio_local || synthetic_boot) {
+    } else if !dev_token.is_empty() && (!nuvio_local || synthetic_boot) && seeded_account.is_none() {
         // `Origin::http` names the assumption out loud: the host and port compiled into the
         // C shim are a plaintext address, with no scheme to read off them.
         //
@@ -1985,7 +2008,7 @@ pub(crate) unsafe fn construct(
             maybe_ask_consent(&mut app.pages, &mut app.runtime.consent.machine.ask);
         }
     }
-    // Fork Nuvio: start the C engine behind the UI, never on a controlled/replay boot.
+    // Fork Nuvio: start the seedpipe engine behind the UI, never on a controlled/replay boot.
     if !controlled {
         start_p2p_service();
     }

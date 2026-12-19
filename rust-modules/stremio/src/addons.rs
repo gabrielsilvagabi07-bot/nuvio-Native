@@ -340,7 +340,13 @@ fn normalise_videos(meta: &mut Value) {
 
 pub fn parse_meta(mut v: Value) -> Option<Meta> {
     normalise_videos(&mut v);
+    let people = ["/app_extras/cast", "/appExtras/cast", "/credits/cast", "/cast"]
+        .into_iter().filter_map(|path| v.pointer(path)?.as_array())
+        .find(|items| items.iter().any(|item| item["name"].as_str().is_some()))
+        .map(|items| items.iter().filter(|item| item.is_object()).take(40).cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
     let mut m: Meta = lenient::decode(v)?;
+    m.addon_people = people;
     if m.id.trim().is_empty() {
         return None;
     }

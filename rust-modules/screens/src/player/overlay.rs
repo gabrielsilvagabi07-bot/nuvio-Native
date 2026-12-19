@@ -28,7 +28,8 @@
 //! only BACK at the root dismisses; its replay canon carries the page path like Tracks'.
 //!
 //! **The `Focusable` half is real now (restructure phase 12, D2).** Each panel is the one menu component
-//! ([`plx_ui::menu::Menu`], `Host::Video`: a flat card over the picture, no glass and no morph), which answers the
+//! ([`plx_ui::menu::Menu`], `Host::Video`: the video-face card over the picture — the glass face
+//! with no frost, no morph; Fork Nuvio), which answers the
 //! Engine's query protocol (§7.1) over its real row geometry, and the card, its stack of pages, its sizing and its
 //! radius are the component's, never this screen's; what stays here is the HUD's timing, the key ladder and the
 //! transport keys. And [`PlayerOverlayScreen::step`] no
@@ -531,6 +532,9 @@ impl PlayerOverlayScreen {
             delay_ms,
             reply: NuvioReply { to: fx.from(), request: req },
             retry,
+            // Fork Nuvio: the menu poll carries no duration; the player screen's own
+            // background poll is the one that appends late markers/sidecars.
+            duration_ms: 0,
         })));
     }
 
@@ -621,6 +625,8 @@ impl PlayerOverlayScreen {
                         let (sid, rk, delay_ms, req, retry) = p.nuvio_arm_retry_request(plx_media::route::cur_sid(ps), &rk);
                         fx.push(Fx::App(AppFx::Nuvio(NuvioReq::Streams {
                             sid, rk, delay_ms, retry,
+                            // Fork Nuvio: duration 0 — see `request_nuvio_streams`.
+                            duration_ms: 0,
                             reply: NuvioReply { to: fx.from(), request: req },
                         })));
                     }
@@ -887,7 +893,7 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                             id: sub.id,
                             lang: plx_plex::plex::languages::label(&sub.lang).to_owned(),
                             lang_code: sub.lang.clone(),
-                            title: sub.title.clone(),
+                            title: sub.title.clone().unwrap_or_default(),
                             external: true,
                             codec: "srt".into(),
                             key: format!("/library/streams/{}.srt", sub.id),
@@ -908,6 +914,7 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                 if !list.subtitles_complete && *remaining > 0 {
                     *remaining -= 1;
                     fx.push(Fx::App(AppFx::Nuvio(NuvioReq::Streams {
+                        duration_ms: 0,
                         sid: *sid, rk: rk.clone(), delay_ms: 750,
                         reply: NuvioReply { to: fx.from(), request: TRACK_SUBTITLE_POLL },
                         retry: false,
@@ -1021,6 +1028,7 @@ impl<H: crate::registry::PlayerLike + crate::registry::MetadataLike> Machine<H> 
                             if !rk.is_empty() {
                                 self.subtitle_poll = Some((sid, rk.clone(), 8));
                                 fx.push(Fx::App(AppFx::Nuvio(NuvioReq::Streams {
+                                    duration_ms: 0,
                                     sid, rk, delay_ms: 0,
                                     reply: NuvioReply { to: fx.from(), request: TRACK_SUBTITLE_POLL },
                                     retry: false,

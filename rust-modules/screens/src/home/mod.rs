@@ -17,9 +17,6 @@ use std::sync::Arc;
 use plx_data::pms::{HeroRef, HubIdentity, HubRef, HubsView, HubsViewKey, PmsMovie};
 use plx_ui::a11y::{A11y, A11yPath, Role as A11yRole, Seg};
 use plx_data::stores::hubs::HubsCmd;
-// Fork Nuvio: the focus-warm dwell emits a typed `MetadataCmd::Warm` instead of spawning on
-// this machine; the application runner does the shim GET off-frame.
-use plx_data::stores::metadata::MetadataCmd;
 use plx_data::stores::{StoreCmd, StoreId, StoreWork};
 use plx_ui::cards::{self as ui_cards, RowStyle};
 use plx_ui::cards::{CardSource, SectionFrame, Shelf};
@@ -322,53 +319,11 @@ fn may_read_hero_ground(live: bool, row: Rect, page_alpha: f32) -> bool {
     live && page_alpha >= 0.999 && row.x >= 0.0 && row.x + row.w <= SCR_W
 }
 
-/// Fork Nuvio: the focus-warm dwell, one lifecycle field rather than a phase plus loose flags.
-/// A card the viewer rests on long enough gets ONE background shim metadata GET so the shim's cache
-/// is warm before OK opens its Detail. Time is the `Tick.ms` handed to the screen — never a clock.
-/// A scroll step crosses cards in 300-500 ms, well under the dwell, so it never fires a warm.
-#[derive(Default)]
-struct WarmDwell {
-    key: Option<(u16, String)>,
-    since_ms: u32,
-    emitted: bool,
-}
-
-/// Fork Nuvio: how long focus must rest on one Home card before its `(sid, rk)` is warmed.
-/// Well above a scroll step's per-card time and well below a deliberate pause before OK.
-const WARM_DWELL_MS: u32 = 750;
-
-impl WarmDwell {
-    /// Fork Nuvio: advance the dwell with this tick's focused card. Returns the card exactly
-    /// once — on the tick the rest first reaches [`WARM_DWELL_MS`]. A different card (or no card)
-    /// restarts the clock and re-arms the one-shot, so focus moving away and back can warm again;
-    /// the APPLICATION's dedup decides whether that second warm is actually issued within 60 s.
-    fn tick(&mut self, item: Option<&PmsMovie>, ms: u32) -> Option<(u16, String)> {
-        let key = item.map(|m| (m.sid.raw(), m.rk.clone()));
-        if self.key != key {
-            self.key = key.clone();
-            self.since_ms = ms;
-            self.emitted = false;
-        }
-        if key.is_some() && !self.emitted && ms.wrapping_sub(self.since_ms) >= WARM_DWELL_MS {
-            self.emitted = true;
-            key
-        } else {
-            None
-        }
-    }
-
-    /// Fork Nuvio: a focus move retires the rest even when the engine still reports a card.
-    fn reset(&mut self) {
-        self.key = None;
-        self.emitted = false;
-    }
-}
-
 /// Fork Nuvio: **the hero's art box — the panel's own resolution, the same box Detail's backdrop
 /// asks for.** One key per title, so the billboard's own draw is also the detail page's prefetch.
 /// Upstream asks 1280×720 here, which drew the same picture at 1.5× upscale AND made a second
 /// cache entry: every title a viewer rested on was fetched and decoded twice, once for the
-/// billboard and once by the dwell probe for the detail page.
+/// billboard and once by the detail page.
 pub(crate) const HERO_ART_W: i32 = plx_ui::detail_layout::BACKDROP_W;
 pub(crate) const HERO_ART_H: i32 = plx_ui::detail_layout::BACKDROP_H;
 
@@ -390,7 +345,7 @@ fn detail_backdrop_key(item: &PmsMovie) -> Option<(u16, &str, i32, i32)> {
 /// already resident instead of showing flat ground for one solo-upload frame.
 ///
 /// One caller left, [returning to a page](Self::event): the hero's own draw demands this exact
-/// key every frame, so a dwell-time probe would repeat it. What it still buys is the ordering —
+/// key every frame, so a second probe would repeat it. What it still buys is the ordering —
 /// the probe is queued as the first frame's solo take, before the fade-in asks for it.
 fn probe_detail_backdrop(item: &PmsMovie) {
     if let Some((srv, path, w, h)) = detail_backdrop_key(item) {
@@ -927,9 +882,6 @@ pub struct HomeScreen {
     tint: HeroTint,
     backdrop: Backdrop,
     grid: Grid,
-    /// Fork Nuvio: focus-rest dwell for the one-shot shim metadata warm (paint/background
-    /// state, not logical state — no input, focus or reveal decision reads it).
-    warm: WarmDwell,
     /// Wall-clock airing phase stamp of the Home Recent channels row (`0` when absent or without wall time); paint/input reason, not canon.
     live_clock_stamp: u64,
 }
@@ -988,7 +940,6 @@ impl HomeScreen {
             tint: HeroTint::default(),
             backdrop: Backdrop::new(),
             grid: Grid::new(),
-            warm: WarmDwell::default(),
             live_clock_stamp: 0,
         }
     }
@@ -1847,7 +1798,7 @@ impl HomeScreen {
 
     /// The row style row `row`'s shelf is drawn in ([`style_of`]).
     fn row_style(&self, row: usize) -> &'static RowStyle {
-        self.rows.get(row).map_or(&RowStyle::HOME, |r| style_of(&r.identity))
+        self.rows.get(row).map_or(&RowStyle::EPISODE, |r| style_of(&r.identity))
     }
 
     /// **Is `row` the Continue Watching row standing at the head of the page?** Its stills are in
@@ -2287,26 +2238,6 @@ impl HomeScreen {
             dt,
             t.ms,
         );
-        // Fork Nuvio (old-fork DETAIL-LATENCY Stage 1C, sans-IO): a card the viewer has rested
-        // on for WARM_DWELL_MS issues ONE typed `MetadataCmd::Warm` — the application runner does a
-        // single shim `client_for(sid)?.metadata(rk)` GET on a worker and drops the body, so the
-        // shim's cache is warm before OK. No spawn here, no Detail installed, no current()/counter
-        // touched and no store notice raised (a notice would relayout a mounted Detail page). A
-        // scroll step crosses cards in 300-500 ms, under the dwell, so it never fires a warm.
-        if !self.covered && !snap_moving {
-            if let Some((sid_raw, rk)) = self.warm.tick(grid_item, t.ms) {
-                fx.push(Fx::App(AppFx::Store(StoreId::Metadata,
-                    StoreCmd::Metadata(MetadataCmd::Warm {
-                        sid: plx_plex::plex::ServerId::from_raw(sid_raw),
-                        rk,
-                    }))));
-                // The command above warms the shim's DATA caches. The backdrop needs no probe here:
-                // the billboard draws this card's art at HERO_ART_W×HERO_ART_H, which IS the box
-                // Detail's backdrop asks for, so the hero's own draw already demanded the key.
-            }
-        } else {
-            self.warm.reset();
-        }
         self.prefetch(view);
         let hint = self.hint_input(cx, snap_moving);
         if let Some(event) = self.hold_hint.step(hint, t.ms, dt, &mut |ev| fx.note(ev), cx.hold_hint, cx.modal) {
@@ -2698,7 +2629,10 @@ impl HomeScreen {
     /// hero's own (`None` once the hero has faded out). One place builds it, for the draw and for the
     /// name the backdrop's cached picture is looked up by (`Backdrop::ground_key`).
     fn backdrop_shade(&self, env: &Env) -> Option<plx_ui::widgets::WashScrim> {
-        (env.hero_a > 0.01).then(|| home_shade(self.shelf_fade(env.hero_a), env.hero_a))
+        let art_a = reveal(self.backdrop.tex.0, &self.backdrop.art)
+            .max(reveal(self.backdrop.outgoing_tex.0, &self.backdrop.outgoing_art));
+        let k = env.hero_a * art_a;
+        (k > 0.01).then(|| home_shade(self.shelf_fade(k), k))
     }
 
     fn draw_hero(
@@ -2747,7 +2681,7 @@ impl HomeScreen {
         let draw = |hero: &PmsMovie, index: usize, p: Painter| {
             if let Some((dots, pager)) = self.pager(view, hero, index, measure) {
                 dots.centered_y(pager.dots_x, HERO_PAGER_CY).draw(env, p);
-                plx_ui::icons::draw(p, Icon::Chevron, pager.chevron, theme::TEXT_SECONDARY);
+                plx_ui::icons::draw(p, Icon::Chevron, pager.chevron, theme::hero::INK_SECONDARY);
             }
         };
         // Fork Nuvio: pagers follow their page's drift AND cross-fade alpha in the dissolve, not a
@@ -3176,10 +3110,6 @@ impl LogicalState for HomeScreen {
             // The hold hint is a paint-only standing note on a `Tick` timer: no input, reveal or
             // focus decision reads it, and it is not hashed (the way `status_ms` is not).
             hold_hint: _,
-            // Fork Nuvio: the focus-warm dwell is the same kind of tick-timer paint state;
-            // it decides no replayed input, focus or reveal and is deliberately not hashed (SHAPE
-            // and the committed replay fixtures stay unchanged).
-            warm: _,
             // Wall-clock airing phase stamp of the Live TV row: invalidation tracker only.
             live_clock_stamp: _ } = self;
         c.f32(self.snap_target)
@@ -3222,7 +3152,7 @@ impl LogicalState for HomeScreen {
             // a row with no shelf yet (the grid trails the rows by a sync) hashes as a resting one
             match self.grid.shelves.get(index) {
                 Some(shelf) => shelf.write(c),
-                None => Shelf::new(self.entry, RowStyle::HOME).write(c),
+                None => Shelf::new(self.entry, RowStyle::EPISODE).write(c),
             }
         }
         c.seq(self.restored_scroll.len());
@@ -3880,7 +3810,7 @@ impl<H: HomeLike> Machine<H> for HomeScreen {
                 }
                 self.free = true;
                 let max = self.max_scroll();
-                let to = self.grid.scroll_target - dy * ROW_PITCH;
+                let to = self.grid.scroll_target - dy * RowStyle::EPISODE.pitch_fixed();
                 if *dy > 0.0 {
                     if self.snap_target >= 0.5 && self.grid.scroll_target > 0.0 {
                         self.grid.scroll_target = to.max(0.0);
@@ -3981,9 +3911,6 @@ impl<H: HomeLike> Machine<H> for HomeScreen {
                 Handled::Yes
             }
             ScreenEvent::FocusMoved { from, to, by } => {
-                // Fork Nuvio: a focus move ends the warm rest even when the engine still
-                // reports a card, so the next card starts a fresh 750 ms dwell.
-                self.warm.reset();
                 if let Some((row, _)) = self.focused_grid(*from) {
                     if self.focused_grid(Some(*to)).is_none_or(|(next, _)| next != row) {
                         self.cancel_row_page(row, cx, fx);
@@ -4538,13 +4465,13 @@ fn kind_style(kind: HomeRowKind) -> &'static RowStyle {
     match kind {
         HomeRowKind::Deck => &RowStyle::STILL,
         HomeRowKind::Live => &RowStyle::CHANNEL,
-        HomeRowKind::Poster => &RowStyle::HOME,
+        HomeRowKind::Poster => &RowStyle::EPISODE,
     }
 }
 
 /// **The row style a hub's shelf is drawn in**: the Continue Watching row is a row of landscape
 /// stills ([`RowStyle::STILL`]), Live TV's Recent channels row uses 250×140 channel plates
-/// ([`RowStyle::CHANNEL`]), and every other hub a poster shelf ([`RowStyle::HOME`]).
+/// ([`RowStyle::CHANNEL`]), and every other hub a landscape shelf ([`RowStyle::EPISODE`]).
 fn style_of(identity: &HomeHubIdentity) -> &'static RowStyle {
     kind_style(row_kind(identity))
 }
@@ -5152,7 +5079,7 @@ impl<H: HomeLike> CardSource<H> for HomeCards<'_, '_, '_> {
 }
 
 #[cfg(test)]
-mod warm_dwell_tests {
+mod backdrop_key_tests {
     use super::*;
 
     fn item(sid: u16, rk: &str) -> PmsMovie {
@@ -5164,7 +5091,7 @@ mod warm_dwell_tests {
     }
 
     #[test]
-    fn the_dwell_probe_names_the_exact_key_the_detail_page_draws() {
+    fn the_backdrop_probe_names_the_exact_key_the_detail_page_draws() {
         // Fork Nuvio: a different box — or the portrait `thumb` — is a different store slot,
         // so the probe would warm the wrong picture and the page would still open on flat ground.
         let mut card = item(7, "rk-7");
@@ -5181,8 +5108,7 @@ mod warm_dwell_tests {
 
     /// **One key, not two.** The billboard and the Detail page must name the same art box, or
     /// every title a viewer rests on is fetched, decoded and cached twice — which is exactly what
-    /// the hero's old 1280×720 box against Detail's 1920×1080 did (and the dwell probe below it
-    /// existed only to pay that second time).
+    /// the hero's old 1280×720 box against Detail's 1920×1080 did.
     #[test]
     fn the_billboard_and_the_detail_page_share_one_backdrop_key() {
         let mut card = item(7, "rk-7");
@@ -5194,49 +5120,5 @@ mod warm_dwell_tests {
         );
         assert_eq!(HERO_ART_W, plx_ui::detail_layout::BACKDROP_W);
         assert_eq!(HERO_ART_H, plx_ui::detail_layout::BACKDROP_H);
-    }
-
-    #[test]
-    fn one_warm_only_after_the_dwell_and_only_once_per_rest() {
-        let card = item(1, "rk-1");
-        let mut dwell = WarmDwell::default();
-        assert_eq!(dwell.tick(Some(&card), 0), None, "arriving starts the clock");
-        assert_eq!(dwell.tick(Some(&card), WARM_DWELL_MS - 1), None, "one ms short");
-        assert_eq!(dwell.tick(Some(&card), WARM_DWELL_MS), Some((1, "rk-1".into())));
-        assert_eq!(dwell.tick(Some(&card), WARM_DWELL_MS + 1), None, "one warm per rest");
-        assert_eq!(dwell.tick(Some(&card), WARM_DWELL_MS * 10), None, "still no second warm");
-    }
-
-    #[test]
-    fn a_scroll_step_across_cards_never_reaches_the_dwell() {
-        let a = item(1, "a");
-        let b = item(1, "b");
-        let c = item(2, "c");
-        let mut dwell = WarmDwell::default();
-        assert_eq!(dwell.tick(Some(&a), 0), None);
-        assert_eq!(dwell.tick(Some(&b), 400), None, "400 ms per card");
-        assert_eq!(dwell.tick(Some(&c), 800), None, "another scroll step");
-        assert_eq!(dwell.tick(Some(&c), 800 + WARM_DWELL_MS), Some((2, "c".into())),
-            "the dwell is from the LAST move");
-    }
-
-    #[test]
-    fn focus_leaving_and_returning_rearms_the_rest() {
-        let a = item(1, "a");
-        let mut dwell = WarmDwell::default();
-        assert_eq!(dwell.tick(Some(&a), 0), None);
-        assert_eq!(dwell.tick(None, 100), None, "focus off the shelves");
-        assert_eq!(dwell.tick(Some(&a), 200), None, "return starts a fresh clock");
-        assert_eq!(dwell.tick(Some(&a), 200 + WARM_DWELL_MS), Some((1, "a".into())));
-    }
-
-    #[test]
-    fn an_explicit_focus_move_resets_the_rest() {
-        let a = item(1, "a");
-        let mut dwell = WarmDwell::default();
-        assert_eq!(dwell.tick(Some(&a), 0), None);
-        dwell.reset();
-        assert_eq!(dwell.tick(Some(&a), 0), None, "reset re-arms even on the same card");
-        assert_eq!(dwell.tick(Some(&a), WARM_DWELL_MS), Some((1, "a".into())));
     }
 }

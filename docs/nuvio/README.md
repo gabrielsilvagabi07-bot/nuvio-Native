@@ -36,7 +36,7 @@ Your watch progress lives in your account, so you'll pick up where you left off.
   TV, inside a bounded memory window. The stream picker shows resolution, codec, HDR, size and
   bitrate before you choose, so you know what you're getting.
 - **Detail pages with the extras.** Cast and crew, trailers, collections and person pages, with
-  TMDB metadata and BetterPosters artwork. Skip-intro and skip-credits buttons show up when
+  TMDB metadata and PostersPlus artwork. Skip-intro and skip-credits buttons show up when
   timings exist for that file. Not every title has them — when they don't, nothing is hidden
   about that.
 - **Live TV from your addons.** Channel catalogues from your addons become a Live TV lineup you
@@ -59,6 +59,10 @@ Your watch progress lives in your account, so you'll pick up where you left off.
 <tr>
 <td align="center" width="560" style="width: 560px;"><img src="screenshot/whos-watching.png" width="560" style="width: 560px;" alt="Profile picker"><br><strong>Profiles</strong></td>
 <td align="center" width="560" style="width: 560px;"><img src="screenshot/detail-enrichment.png" width="560" style="width: 560px;" alt="Cast and extras"><br><strong>Cast &amp; extras</strong></td>
+</tr>
+<tr>
+<td align="center" width="560" style="width: 560px;"><img src="screenshot/settings.png" width="560" style="width: 560px;" alt="Settings"><br><strong>Settings</strong></td>
+<td align="center" width="560" style="width: 560px;"><img src="screenshot/search.png?v=2" width="560" style="width: 560px;" alt="Search"><br><strong>Search</strong></td>
 </tr>
 </table>
 
@@ -102,9 +106,9 @@ Nuvio Native is a fork of Płyń, formerly PlxNative (GPL-3.0-or-later); upstrea
 contributors.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Posters by
-BetterPosters; Rotten Tomatoes scores come from that addon. Torrent playback is powered by
-[Nuvio Engine](https://github.com/NuvioMedia/nuvio-engine) (GPL-3.0-or-later), built on
-libtorrent; third-party notices ship with each release.
+PostersPlus. Torrent playback is powered by
+[seedpipe](https://github.com/lieranderl/seedpipe) (Apache-2.0), a pure-Rust BitTorrent
+engine vendored under `vendor/seedpipe`; third-party notices ship with each release.
 
 Independent and unofficial; not affiliated with Plex, Inc., LG Electronics Inc., Stremio or Nuvio.
 

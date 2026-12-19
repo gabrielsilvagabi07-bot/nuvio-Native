@@ -1305,8 +1305,8 @@ fn every_settled_row_keeps_its_focused_label_block_above_the_overscan_bottom() {
                 // The deck's own block is the status line and bar inside the still: nothing under it.
                 for focus_row in usize::from(deck_first)..rows {
                     let row_y = GRID_TOP_Y + col.top(focus_row, Some(focus_row), band_open_of(false)) - col.rest(focus_row);
-                    assert!(row_y + CARD_DY + CARD_H + block <= SCR_H - MARGIN_Y,
-                        "deck {deck_first}, title {title}, {details:?}: row {focus_row} of {rows} ends its {lines}-line block at {}", row_y + CARD_DY + CARD_H + block);
+                    assert!(row_y + CARD_DY + col.style(focus_row).h + block <= SCR_H - MARGIN_Y,
+                        "deck {deck_first}, title {title}, {details:?}: row {focus_row} of {rows} ends its {lines}-line block at {}", row_y + CARD_DY + col.style(focus_row).h + block);
                 }
             }
         }
@@ -1321,12 +1321,12 @@ fn the_poster_shelf_under_the_stills_ends_its_two_line_block_inside_the_bottom_o
     for rows in 2..=SWEEP_ROWS {
         let col = column(rows, true);
         let at_zero = GRID_TOP_Y + col.top(1, Some(1), band_open_of(false));
-        let overrun = at_zero + CARD_DY + CARD_H + two_lines - (SCR_H - MARGIN_Y);
-        assert!(overrun > 0.0);
-        assert_eq!(col.rest(1), overrun, "rows {rows}: the shelf scrolls just what its block overruns");
+        let overrun = at_zero + CARD_DY + col.style(1).h + two_lines - (SCR_H - MARGIN_Y);
+        assert!(overrun <= 0.0);
+        assert_eq!(col.rest(1), overrun.max(0.0), "rows {rows}: the shelf scrolls just what its block overruns");
         let row_y = at_zero - col.rest(1);
-        let end = row_y + CARD_DY + CARD_H + two_lines;
-        assert_eq!(end, SCR_H - MARGIN_Y, "rows {rows}: the focused block ends on the bottom overscan edge");
+        let end = row_y + CARD_DY + col.style(1).h + two_lines;
+        assert!(end <= SCR_H - MARGIN_Y, "rows {rows}: the focused block fits inside overscan");
     }
 }
 
@@ -2285,7 +2285,7 @@ fn a_landing_the_row_cannot_honour_clamps_the_scroll_and_the_pop_follows() {
     s.snap_target = 1.0;
     let key = FocusKey { entry: s.entry, elem: s.rows[0].elems[1] };
     pop_card(&mut s, snapshot.view(), key, 120);
-    let max = RowStyle::HOME.max_scroll(8);
+    let max = s.row_style(0).max_scroll(8);
     assert!(max > 0.0);
     plx_data::pms::reverse_test_shelves(&mut state);
     let landed = plx_data::pms::hubs_snapshot(&state);
@@ -4570,7 +4570,7 @@ fn scrolling_inside_the_held_band_does_not_send_the_store_a_new_band() {
     // Down, one row at a time: the shelves scroll by a row pitch per press.
     let presses: usize = 12;
     for press in 1..=presses {
-        let scroll = press as f32 * ui_cards::ROW_PITCH_FIXED;
+        let scroll = press as f32 * s.row_style(0).pitch_fixed();
         s.grid.scroll_y.pos = scroll;
         s.grid.scroll_target = scroll;
         s.layout_grid();
@@ -4578,7 +4578,7 @@ fn scrolling_inside_the_held_band_does_not_send_the_store_a_new_band() {
         let visible: Vec<usize> = (0..s.rows.len()).filter(|&row| {
             let shelf = &s.grid.shelves[row];
             let top = heading_y(shelf.base_y(), shelf.heading_lift());
-            on_axis(top, shelf.base_y() + CARD_H + shelf.under_band() - top, SCR_H, 0.0)
+            on_axis(top, shelf.base_y() + s.row_style(row).h + shelf.under_band() - top, SCR_H, 0.0)
         }).collect();
         let seen = (*visible.first().unwrap(), *visible.last().unwrap());
         let need = ui_cards::hold_band(seen, s.rows.len());
@@ -5796,7 +5796,6 @@ fn a_released_rows_remembered_card_is_seated_again_when_the_row_returns() {
 #[test]
 fn a_held_right_over_a_sliding_window_never_moves_the_row_under_the_focus() {
     let _guard = plx_base::testlock::serial();
-    const PITCH: f32 = CARD_W + GAP;
     let mut landings = 0;
     for (key_ms, page_ms, key_first) in [(100u32, 500u32, true), (100, 500, false), (100, 300, true), (100, 800, true), (130, 500, true), (90, 430, false)] {
         let mut state = plx_data::pms::PmsState::default();
@@ -5841,7 +5840,7 @@ fn a_held_right_over_a_sliding_window_never_moves_the_row_under_the_focus() {
             let col = s.item_col(0, key.elem).expect("the focused card is in its row");
             assert_eq!(s.item_at(view, 0, col).unwrap().rk, walked.to_string(), "{at}: focus is on the card the keys walked to");
             let focused = drawn_rect(&s, view, Some(key), 0, col);
-            assert!(focused.x + focused.w > 0.0 && focused.x < SCR_W + PITCH,
+            assert!(focused.x + focused.w > 0.0 && focused.x < SCR_W + (s.row_style(0).w + s.row_style(0).gap),
                 "{at}: the focused card and its caption left the screen: x {}", focused.x);
             let mut now = HashMap::new();
             for i in 0..s.rows[0].elems.len() {
@@ -5849,7 +5848,7 @@ fn a_held_right_over_a_sliding_window_never_moves_the_row_under_the_focus() {
                 if rect.x + rect.w <= 0.0 || rect.x >= SCR_W { continue; }
                 let item = s.item_at(view, 0, i).unwrap();
                 if let Some((x, art)) = shown.get(&item.rk) {
-                    assert!((rect.x - x).abs() < PITCH / 2.0,
+                    assert!((rect.x - x).abs() < (s.row_style(0).w + s.row_style(0).gap) / 2.0,
                         "{at}: card {} jumped {} px in one frame (window offset {offset}, cell {i})", item.rk, rect.x - x);
                     assert_eq!(&item.thumb, art, "{at}: card {} changed its artwork", item.rk);
                 }
@@ -7356,7 +7355,7 @@ fn the_continue_watching_row_is_a_row_of_420_by_236_stills_under_no_label_block(
     assert_eq!(below, RowStyle::STILL.pitch_fixed() + ui_cards::LABEL_BAND_COLLAPSED,
         "the poster shelf below follows by the stills' own pitch, not a poster row's");
     assert!(below < ui_cards::ROW_PITCH_FIXED + ui_cards::LABEL_BAND_COLLAPSED);
-    assert_eq!(drawn_rect(&s, view, None, 1, 0).w, CARD_W, "poster shelves are unchanged");
+    assert_eq!(drawn_rect(&s, view, None, 1, 0).w, 420.0, "catalog shelves use the landscape width");
 }
 
 /// **Only the Continue Watching deck opts in to the deck's art walk**, with the keys its projection
@@ -7498,7 +7497,7 @@ fn the_page_rests_at_the_hero_or_the_grid_and_moves_only_when_a_move_leaves_the_
     // its focused two-line label block inside the bottom overscan edge (the stills' footers make the
     // row taller, so the block would otherwise cross it), not at the poster shelves' own line
     let rest = s.column().block_overrun(1);
-    assert!(rest > 0.0 && rest < 60.0, "the premise: a small, real overrun ({rest})");
+    assert_eq!(rest, 0.0, "both landscape rows fit above overscan");
     assert_eq!(s.grid.scroll_target, rest, "the stills stay the top row, the next shelf under them");
     // Up from the shelf: back on the stills, and the page stays where it was
     moved(&mut s, view, Some(poster), still, By::Dir);
@@ -7680,8 +7679,9 @@ fn a_settled_backdrop_is_named_by_everything_it_draws() {
     // the dive and the hero's own fade
     differs("the dive", name(&settled_backdrop(), &env_at(0.1)));
     differs("the hero's fade alone", name(&settled_backdrop(), &Env { hero_a: 0.5, ..env }));
-    // the shade over it: where the shelf stands (the ramp rides the first shelf's live top) and how
-    // far the hero has faded, both by value
+    // the shade over it: how far the hero has faded, by value. Home's shade is a whole screen-space
+    // vignette field (`SideShade::Vignette`), so it has no shelf, top fade or side of its own to
+    // place: the shelf ramp names its ink alone, and its two gains are `hero_a`'s.
     let b = settled_backdrop();
     let shaded = |tiles_top: f32, hero_a: f32| {
         b.ground_key(&env, None, Some(home_shade(shelf_fade(tiles_top, hero_a), hero_a)), true)
@@ -7689,8 +7689,22 @@ fn a_settled_backdrop_is_named_by_everything_it_draws() {
     let shade = shaded(SHELF_TOP, 1.0);
     differs("a shade", shade);
     assert_eq!(shaded(SHELF_TOP, 1.0), shade, "the same shade, the same name");
-    differs("a shade whose shelf stands elsewhere", shaded(SHELF_TOP + 40.0, 1.0));
+    assert_eq!(
+        shaded(SHELF_TOP + 40.0, 1.0),
+        shade,
+        "Home's field covers the panel wherever the shelf stands, so moving the shelf under it is the same picture"
+    );
     differs("a fainter shade", shaded(SHELF_TOP, 0.5));
+    // A joined field — a side shade with a shelf ramp, Detail's (`detail_shade`) — DOES name the
+    // shelf's geometry along with every other part of it: those are its uniforms.
+    let joined = |logo_progress: f32| {
+        let shade = plx_ui::landing_hero::detail_shade(1.0, 1.0, 1.0, logo_progress);
+        b.ground_key(&env, None, Some(shade), true)
+    };
+    let field = joined(0.5);
+    differs("a joined shade", field);
+    assert_eq!(joined(0.5), field, "the same field, the same name");
+    differs("a joined shade whose ramp and side have moved", joined(1.0));
 }
 
 /// **A backdrop that is moving has no name**, so it is drawn live and fills nothing: a name that moved
@@ -7818,6 +7832,45 @@ fn art_that_arrives_at_the_draw_is_not_named_until_it_has_dissolved_in() {
         s.backdrop.ground_key(&env, s.flip_art(), s.backdrop_shade(&env), s.dive_rests()),
         None,
         "art that has just arrived is still to dissolve in: that frame is drawn live"
+    );
+}
+
+/// **Home's backdrop vignette fades in with the art's reveal spring instead of snapping on.**
+/// When `tex` is bound with `art` still at 0.0, `backdrop_shade` returns `None`; at mid-reveal it
+/// scales proportionally (taking the max of incoming and outgoing layers) up to full strength.
+#[test]
+fn home_backdrop_shade_fades_in_with_art_reveal() {
+    let mut s = HomeScreen::new(EntryId(1), InstanceId(1));
+    let env = s.env(0.0);
+    s.backdrop.tex = (42, 16.0, 9.0);
+    s.backdrop.outgoing_tex = (0, 0.0, 0.0);
+
+    s.backdrop.art = Spring::at(0.0);
+    assert!(
+        s.backdrop_shade(&env).is_none(),
+        "unrevealed art must not flash a full-strength vignette"
+    );
+
+    s.backdrop.art = Spring::at(0.5);
+    let mid = s.backdrop_shade(&env).expect("mid-reveal art carries a partial vignette");
+    s.backdrop.art = Spring::at(1.0);
+    let full = s.backdrop_shade(&env).expect("settled art carries the full vignette");
+    assert!(
+        mid.alpha(96.0, 600.0) > 0.0 && mid.alpha(96.0, 600.0) < full.alpha(96.0, 600.0),
+        "vignette should scale with art reveal ({} vs {})",
+        mid.alpha(96.0, 600.0),
+        full.alpha(96.0, 600.0)
+    );
+
+    // During a hero crossfade, the outgoing layer keeps the vignette alive proportionally.
+    s.backdrop.art = Spring::at(0.0);
+    s.backdrop.outgoing_tex = (7, 16.0, 9.0);
+    s.backdrop.outgoing_art = Spring::at(0.6);
+    let outgoing = s.backdrop_shade(&env).expect("outgoing layer keeps the vignette proportional");
+    assert!(
+        outgoing.alpha(96.0, 600.0) > mid.alpha(96.0, 600.0)
+            && outgoing.alpha(96.0, 600.0) < full.alpha(96.0, 600.0),
+        "outgoing reveal 0.6 sits between 0.5 and 1.0"
     );
 }
 
@@ -8249,4 +8302,13 @@ fn recent_channels_row_draws_channel_plates_live_caption_and_places_at_bottom_by
     assert_eq!(label.title.as_deref(), Some(c"On now: Morning Show"));
     let expected_line = plx_ui::fmt::airing_line(plx_ui::fmt::Airing::Tile, 1_000, 4_600, wall).unwrap();
     assert_eq!(label.caption.as_ref().map(|s| s.to_str().unwrap()), Some(expected_line.as_str()));
+}
+
+#[test]
+fn catalog_shelves_use_wide_tiles_without_resizing_channels() {
+    let style = kind_style(HomeRowKind::Poster);
+    assert_eq!((style.w, style.h), (420., 236.));
+    assert_eq!(kind_style(HomeRowKind::Live).w, RowStyle::CHANNEL.w);
+    assert_eq!(kind_style(HomeRowKind::Deck).h, RowStyle::STILL.h);
+    assert!(style.w * style.focus_scale + style.w < 2. * (style.w + style.gap));
 }

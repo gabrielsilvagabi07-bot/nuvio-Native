@@ -425,9 +425,9 @@ pub(crate) fn boot() {
         data_dir: Some(data.join("shim")),
         torrent_server: settings.torrent_server.clone(),
         // the persisted Settings switch is now authoritative, but the engine is
-        // still the only streaming path, so a build without libsbengine.so never lists picks it
+        // still the only streaming path, so a build whose engine failed to start never lists picks it
         // cannot play. An absent `p2pEnabled` key deserializes ON, preserving today's behavior.
-        p2p_enabled: settings.p2p_enabled && plx_stremio::sbengine::available(),
+        p2p_enabled: settings.p2p_enabled && plx_stremio::torrentengine::available(),
         ..Default::default()
     };
     // the devtrig choice was latched before the session was read. Fake gets a
@@ -468,9 +468,9 @@ pub(crate) fn boot() {
     // serves some signed URLs only up to a prefix, and such a pair passes the probe and then fails
     // mid-playback (see `Shim::trailer_tracks_reachable`).
     handle.shim.set_trailer_reacher(trailer_reacher());
-    // Prime the trailer decipher child now (spawn + visitor token, background
-    // thread): the viewer is still on Home, so the first trailer click finds a
-    // warm child instead of paying spawn + probe inside its own latency. Fake
+    // Prime the trailer resolver now (visitor token, background thread): the
+    // viewer is still on Home, so the first trailer click finds a warm token
+    // instead of paying the probe inside its own latency. Fake
     // boots stay network-free and deterministic, so they never prime; Live is
     // sealed but network-real and primes like Normal.
     if mode != nuvio_debug::Mode::Fake {

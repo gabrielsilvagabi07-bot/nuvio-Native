@@ -643,70 +643,6 @@ pub(crate) struct Bridge<'a> {
     pub(super) retained: &'a mut BridgeRetained,
 }
 
-/// Fork Nuvio: the app-side dedup for focus-dwell shim metadata warms. One worker per
-/// `(sid, rk)` per 60 s; a worker the runner could not start gives its key back so the next rest
-/// retries. Time is a monotonic `Instant` the runner supplies (this is the app layer, not a
-/// machine step), kept as a parameter so the TTL is gradeable without sleeping.
-#[derive(Default)]
-pub(crate) struct WarmDedup {
-    seen: std::collections::HashMap<(u16, String), std::time::Instant>,
-}
-
-impl WarmDedup {
-    fn new() -> Self { Self::default() }
-
-    /// True when this key should be started now; a hit records the claim.
-    pub(crate) fn claim(&mut self, key: (u16, String), now: std::time::Instant) -> bool {
-        const TTL: std::time::Duration = std::time::Duration::from_secs(60);
-        if self.seen.get(&key).is_some_and(|at| now.duration_since(*at) < TTL) {
-            return false;
-        }
-        self.seen.insert(key, now);
-        true
-    }
-
-    /// A refused job releases its key ahead of the TTL.
-    pub(crate) fn release(&mut self, key: &(u16, String)) {
-        self.seen.remove(key);
-    }
-}
-
-#[cfg(test)]
-mod warm_dedup_tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn one_warm_per_key_within_the_ttl() {
-        let mut dedup = WarmDedup::new();
-        let now = Instant::now();
-        let key = (1u16, "rk".to_string());
-        assert!(dedup.claim(key.clone(), now));
-        assert!(!dedup.claim(key.clone(), now + Duration::from_secs(59)), "still inside 60 s");
-        assert!(dedup.claim(key.clone(), now + Duration::from_secs(60)), "TTL elapsed");
-    }
-
-    #[test]
-    fn keys_are_independent() {
-        let mut dedup = WarmDedup::new();
-        let now = Instant::now();
-        assert!(dedup.claim((1, "a".into()), now));
-        assert!(dedup.claim((1, "b".into()), now));
-        assert!(dedup.claim((2, "a".into()), now));
-        assert!(!dedup.claim((1, "a".into()), now));
-    }
-
-    #[test]
-    fn a_refused_job_releases_its_key() {
-        let mut dedup = WarmDedup::new();
-        let now = Instant::now();
-        let key = (3u16, "rk".to_string());
-        assert!(dedup.claim(key.clone(), now));
-        dedup.release(&key);
-        assert!(dedup.claim(key, now + Duration::from_millis(1)), "next rest may retry");
-    }
-}
-
 /// Per-App publications, capture scratch and resource bookkeeping, never machine owners.
 /// These remain separate from RuntimeOwners and are lent at the same App boundary.
 type CatalogKey = (u64, String, String, Vec<plx_plex::plex::session::CachedServerCatalog>);
@@ -760,9 +696,6 @@ pub(crate) struct BridgeRetained {
     // here and wakes the frame gate; `take_live_results` drains them into `AppResults`, and the
     // dispatcher delivers each as `ScreenEvent::Async` to the exact screen instance that asked.
     nuvio_results: std::sync::Arc<std::sync::Mutex<Vec<(plx_machine::machine::Addr, plx_screens::registry::NuvioResult)>>>,
-    // Fork Nuvio: the (sid, rk) dedup for focus-dwell shim metadata warms, with a 60 s TTL.
-    // Lives in the app runner (not the screen machine), so a refused worker can release its key.
-    warm_dedup: WarmDedup,
     /// Host IO chosen at boot: production trigger reader, or an explicit neutral/scripted reader.
     metadata_alt_host: fn(plx_data::metadata::AltStandInReq, Option<&str>) -> plx_data::metadata::AltStandInAnswer,
     /// How many store jobs a pump had to start because their sender left them on a store's outbox
@@ -1205,7 +1138,6 @@ impl BridgeRetained {
             huds_notice: None,
             trace_save: None,
             nuvio_results: Default::default(),
-            warm_dedup: WarmDedup::new(),
             media_delete: Default::default(),
             deleted_media: Vec::new(),
             metadata_alt_host: crate::dev::scenarios::metadata_alt_stand_in,
@@ -2584,6 +2516,8 @@ impl Bridge<'_> {
     /// The catalog page mounted (or read again) for `hex`: the store's `open` handed
     /// `watchlist_input()`, then its read started in this call.
     pub(crate) fn catalog_open(&mut self, hex: [u8; 12]) {
+        // Fork Nuvio: My List identities map a synthetic Detail key to the slot key its row uses.
+        let hex = super::watchlist_io::canonical_hex(hex);
         let input = Self::watchlist_input();
         { let _step = plx_base::step::StepScope::enter(); self.stores.catalog.open(hex, &input); }
         self.start_store_jobs_of(StoreId::Catalog);
@@ -3973,10 +3907,8 @@ impl Bridge<'_> {
         crate::dev::watch_party_log(self.watch_party);
     }
 
-    pub(crate) fn watch_party_leave_for_exit(&mut self) {
-        self.watch_party.leave_for_exit(super::clock::now, || {
-            plx_shell_sdl::init::delay_ms(plx_machine::motion::report::IDLE_POLL_MS)
-        });
+    pub(crate) fn watch_party_leave_for_exit(&mut self, now: impl Fn() -> u32, sleep: impl Fn()) {
+        self.watch_party.leave_for_exit(now, sleep);
     }
 
     pub(crate) fn companion_set_identity(&mut self, tick_ms: u32, identity: super::companion::CompanionIdentity) {
@@ -4080,24 +4012,7 @@ impl Bridge<'_> {
         Some((to, status))
     }
 
-    /// Fork Nuvio: hand one focus-dwell warm to the store-runner adapter. The clock read, the
-    /// `client_for` registry read and the worker start live there (an IO port, not this machine);
-    /// the dedup state itself is retained on this Bridge so a refused job can release its key.
-    fn warm_detail(&mut self, sid: plx_plex::plex::ServerId, rk: &str) {
-        super::adapters::stores::launch_detail_warm(&mut self.retained.warm_dedup, sid, rk);
-    }
-
     fn app_effect(&mut self, from: MachineId, fx: InlineAppFx, out: &mut Effects<'_, AppHost>) {
-        // Fork Nuvio: a warm is a best-effort background GET that installs nothing and that
-        // no replay fixture records, so handle it BEFORE the controlled codec check (a scene that
-        // rests on a card must not fail on an effect it has no spelling for). The screen emits only
-        // this typed command; the worker start and the registry read are here in the app layer.
-        if let InlineAppFx::Store(StoreId::Metadata, StoreCmd::Metadata(
-            plx_data::stores::metadata::MetadataCmd::Warm { sid, rk })) = &fx
-        {
-            self.warm_detail(*sid, rk);
-            return;
-        }
         // Replay status never consults the live recorder.
         if self.retained.home_io.is_some() && matches!(fx,
             InlineAppFx::PlaybackTrace(plx_os::playback_trace::Command::Status)) {
@@ -4184,9 +4099,9 @@ impl Bridge<'_> {
             // Fork Nuvio: `retry` bypasses the shim's fault backoff for an explicit viewer
             // Fork Nuvio: `retry` bypasses the shim's fault backoff for an explicit viewer
             // Retry; an ordinary poll leaves the cached slot alone.
-            NuvioReq::Streams { sid, rk, delay_ms, retry, .. } => plx_base::task::spawn("nuvio-stream-list", move || {
+            NuvioReq::Streams { sid, rk, delay_ms, retry, duration_ms, .. } => plx_base::task::spawn("nuvio-stream-list", move || {
                 if delay_ms > 0 { std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64)); }
-                let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_streams(&rk, retry));
+                let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_streams(&rk, retry, duration_ms));
                 emit(NuvioResult::Streams(list));
             }),
             NuvioReq::Select { sid, rk, index, .. } => plx_base::task::spawn("nuvio-stream-select", move || {

@@ -3412,8 +3412,7 @@ impl DetailScreen {
             // Fork Nuvio: the panel's own logical resolution, which is what upstream asks for.
             // A 1280x720 backdrop stretched across the 1920x1080 rect read soft; what that box
             // saved was one 8.3 MB `Residency` upload on the open frame, a scheduling cost the
-            // frame budget pays and Home's dwell probe pre-warms (same key, same box) — not a
-            // reason to ship a smaller picture.
+            // frame budget pays — not a reason to ship a smaller picture.
             plx_ui::widgets::resolve_tex_wh_on(sid.raw(), path,
                 plx_ui::detail_layout::BACKDROP_W, plx_ui::detail_layout::BACKDROP_H, 0)
         } else {
@@ -3455,8 +3454,9 @@ impl DetailScreen {
             uv: plx_gfx::gfx::UV_FULL,
             tint: theme::with_a(theme::dim(theme::TINT_WHITE, 1.0 - sf * 0.55), art_alpha),
         };
-        let visible = hero_alpha(self.scroll.pos, HERO_FADE);
-        let shade = (visible > 0.01).then(|| self.hero_shade(visible));
+	let ground_vis = if preview.picture { 1.0 } else { art_alpha };
+	let visible = hero_alpha(self.scroll.pos, HERO_FADE) * ground_vis;
+	let shade = ((preview.picture || texture != 0) && visible > 0.01).then(|| self.hero_shade(visible));
         let shade_in_ground = if keyed_ground_over_plane(preview.picture, texture, art_alpha, ground_flat) {
             self.ground.draw_ground(p, Rect::FULL, Some(art), None, shade)
         } else {

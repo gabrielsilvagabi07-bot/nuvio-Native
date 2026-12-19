@@ -125,6 +125,7 @@ pub struct Row {
     pub detail_origin: Origin,
     /// Neutral focus and per-card surface in the playback picker only.
     pub playback_card: bool,
+    pub segments: Option<(Vec<String>, usize)>,
     /// Optional detail ink off the focus pill, leaving its contrast treatment intact.
     pub detail_ink: Option<[f32; 4]>,
     pub badges: Vec<Badge>,
@@ -213,6 +214,7 @@ impl Row {
             detail: String::new(),
             detail_origin: Origin::default(),
             playback_card: false,
+            segments: None,
             detail_ink: None,
             badges: Vec::new(),
             checked: false,
@@ -2382,7 +2384,25 @@ impl TableView {
             // such as a subtitle release can be read in full. Every other row elides as before.
             let (msz, mbold) = if two_line { (tsz, tbold) } else { (lsz, lbold) };
             let full_w = if focused { measure.width_str(&row.label, msz, mbold != 0) } else { 0.0 };
-            if focused && full_w > text_w {
+            if let Some((tabs, selected)) = &row.segments {
+                let visible = tabs.len().min(if tabs.len() == 5 { 5 } else { 4 });
+                let width = text_w / visible.max(1) as f32;
+                let start = selected.saturating_sub(visible.saturating_sub(1));
+                for (i, name) in tabs.iter().enumerate().skip(start).take(visible) {
+                    let x = label_x + (i-start) as f32 * width;
+                    let size = if measure.width_str(name,theme::size::CAPTION,true)>width-14. {
+                        theme::size::CAPTION-2
+                    } else {theme::size::CAPTION};
+                    let label = plx_gfx::text::elide_by(name, width-14., false, |t| measure.width_str(t,size,true));
+                    if let Ok(cs) = CString::new(label) {
+                        let (top, baseline) = plx_gfx::text::text_cap_band(size,1);
+                        row_text(p,&cs,x,cyc-(top+baseline)*0.5,size,label_ink,1,true,measure);
+                    }
+                    if i == *selected {
+                        p.rect(Rect::new(x,sy+h-9.,width-16.,3.),1.5,label_ink,label_ink,0.);
+                    }
+                }
+            } else if focused && full_w > text_w {
                 let m = crate::marquee::ROW;
                 let t_ms = m.phase(ROW_MARQUEE.with(|c| c.read(&row.label)), full_w, text_w);
                 m.report(t_ms, full_w, text_w);
@@ -3851,42 +3871,77 @@ Three");
     }
 }
 
-// The webOS font atlas supplies monochrome glyphs. Tint only the symbol runs;
-// the text and focus contrast remain the menu's own.
-fn source_symbol(c: char) -> Option<[f32;3]> {
-    Some(match c {
-        '⚡'|'⭐'|'🌟'|'✨'|'💫'|'🏆'|'🔑'|'🟡'|'💡' => [1.,0.83,0.12],
-        '🧩'|'🟢'|'✅'|'💚'|'🟩'|'🌱' => [0.38,0.88,0.34],
-        '🟣'|'🟪'|'💜'|'🔮' => [0.76,0.39,1.],
-        '💗'|'💖'|'💕'|'🌸'|'🩷' => [1.,0.39,0.71],
-        '🔴'|'🟥'|'❌'|'❤'|'📌'|'🚨' => [1.,0.26,0.24],
-        '🔥'|'🔊'|'🟠'|'🎧'|'🍊' => [1.,0.59,0.13],
-        '👤'|'👥'|'🔵'|'🟦'|'🌎'|'🌍'|'🌐'|'💧'|'💙' => [0.23,0.65,1.],
-        '📀'|'💿'|'📄'|'⚙'|'🔗'|'❄'|'💾'|'📊' => [0.65,0.88,1.],
-        _ => return None,
-    })
-}
 
-fn row_text(p: Painter, text: &std::ffi::CStr, mut x:f32, y:f32, size:i32, ink:[f32;4], bold:i32, color:bool, measure:&dyn plx_machine::machine::Measure) {
+// Noto Color Emoji, 32px per Unicode scalar. UVs are origin + extent.
+// Keep unsupported characters on the normal text path.
+fn row_text(
+    p: Painter,
+    text: &std::ffi::CStr,
+    mut x: f32,
+    y: f32,
+    size: i32,
+    ink: [f32; 4],
+    bold: i32,
+    color: bool,
+    measure: &dyn plx_machine::machine::Measure,
+) {
+    static CODES: &[u32] = &include!("noto_codes.in");
+    std::thread_local! { static ATLAS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
     let s = text.to_str().unwrap_or_default();
-    if !color || !s.chars().any(|c| source_symbol(c).is_some()) {
+    if !color || s.is_ascii() {
         p.text(text.as_ptr(), x, y, size, ink, 0, bold);
         return;
     }
     let mut start = 0;
-    let mut tint = ink;
-    for (i,c) in s.char_indices().chain(std::iter::once((s.len(),' '))) {
-        if matches!(c, '\u{fe0f}'|'\u{fe0e}') { continue; }
-        let next = source_symbol(c).map_or(ink, |[r,g,b]| [r,g,b,ink[3]]);
-        if i != s.len() && next == tint { continue; }
-        if i > start {
-            let run = &s[start..i];
-            if let Ok(cs) = CString::new(run) {
-                p.text(cs.as_ptr(), x, y, size, tint, 0, bold);
-                x += measure.width_str(run, size, bold != 0);
-            }
+    for (i, c) in s.char_indices() {
+        if c < '\u{2000}' {
+            continue;
         }
-        start = i;
-        tint = next;
+        let Ok(index) = CODES.binary_search(&(c as u32)) else {
+            continue;
+        };
+        let suffix = &s[i + c.len_utf8()..];
+        if suffix.starts_with('\u{fe0e}') {
+            continue;
+        }
+        let tex = if p.is_recording() {
+            0
+        } else {
+            ATLAS.with(|cache| {
+                if cache.get() == 0 {
+                    cache.set(plx_gfx::img::img_upload_rgba(
+                        include_bytes!("noto.rgba").as_ptr(),
+                        1024,
+                        1408,
+                    ));
+                }
+                cache.get()
+            })
+        };
+        if tex == 0 && !p.is_recording() {
+            continue;
+        }
+        let run = &s[start..i];
+        if !run.is_empty() {
+            if let Ok(cs) = CString::new(run) {
+                p.text(cs.as_ptr(), x, y, size, ink, 0, bold);
+            }
+            x += measure.width_str(run, size, bold != 0);
+        }
+        let advance = measure.width_str(&s[i..i + c.len_utf8()], size, bold != 0).max(1.);
+        let side = (size as f32).min(advance + 2.);
+        let uv = [(index % 32) as f32 / 32., (index / 32) as f32 / 44., 1. / 32., 1. / 44.];
+        p.tex_uv(
+            tex,
+            uv,
+            Rect::new(x + (advance - side) * 0.5, y + (size as f32 - side) * 0.5, side, side),
+            0.,
+            [1., 1., 1., ink[3]],
+        );
+        x += advance;
+        start = i + c.len_utf8() + if suffix.starts_with('\u{fe0f}') { 3 } else { 0 };
+    }
+    if let Ok(cs) = CString::new(&s[start..]) {
+        p.text(cs.as_ptr(), x, y, size, ink, 0, bold);
     }
 }

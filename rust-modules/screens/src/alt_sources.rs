@@ -270,6 +270,7 @@ pub enum Action {
     // Fork Nuvio: the Streams picker's second level. A pick on one addon's streams reports this;
     // the application commits the shim's ranked index. The first level drills in via `RowKind::Nav`.
     Stream(usize),
+    CycleAddon,
     ToggleFilter(StreamFilter),
 }
 
@@ -356,9 +357,9 @@ pub struct AltSourcesScreen {
     arg: AltSourcesArg,
     rows: Vec<AltRow>,
     /// The panel: a sheet hung under or above the pill that opened it, on shared `plx_ui::menu::Menu`.
-    // Fork Nuvio: a two-level `Menu`; the fork's Streams picker pushes one page, the addon.
     pub menu: StreamsMenu,
     stream_choices: Vec<plx_plex::plex::nuvio::StreamChoice>,
+    strip: Strip,
     stream_filters: StreamFilters,
     stream_colored_descriptions: bool,
     // Fork Nuvio: correlation of the one outstanding Nuvio shim effect (0 = none).
@@ -371,9 +372,15 @@ pub struct AltSourcesScreen {
     stream_selecting: bool,
 }
 
-/// Fork Nuvio: the page builder every `menu.step` takes, pure over the captured list. `None` asks
-/// for the root; `Some(lead)` for one addon's page; `None` when that page can no longer be built.
+/// Horizontal controls keep provider identity across partial results and reranking.
+#[derive(Default, Clone)]
+struct Strip {
+    addon: Option<String>,
+    filter: usize,
+}
+
 fn build_page(
+    strip: &Strip,
     stream_mode: bool,
     stream_choices: &[plx_plex::plex::nuvio::StreamChoice],
     stream_error: bool,
@@ -385,7 +392,86 @@ fn build_page(
     page: Option<usize>,
 ) -> Option<Page<AltId, Action, usize>> {
     if stream_mode {
-        Some(stream_page(stream_choices, stream_error, stream_pending, filters, colored_descriptions, page)?)
+        if page.is_none() && !stream_choices.is_empty() {
+            use plx_os::i18n::msg;
+            let mut groups = plx_appkit::source_list::addon_pages(stream_choices);
+            groups.sort_by_key(|g| std::cmp::Reverse(g.rows.len()));
+            let active = groups.iter().position(|g| Some(&g.name) == strip.addon.as_ref());
+            let all = msg::browse_streams_all();
+            let count = |idx: usize| filters.matches(&stream_choices[idx]);
+            let mut names = vec![format!(
+                "{all} {}",
+                (0..stream_choices.len()).filter(|&i| count(i)).count()
+            )];
+            names.extend(
+                groups
+                    .iter()
+                    .map(|g| format!("{} {}", g.name, g.rows.iter().filter(|&&i| count(i)).count())),
+            );
+            let selected = active.map_or(0, |i| i + 1);
+            let mut tabs = Row::new(names[selected].clone()).server_label();
+            tabs.segments = Some((names, selected));
+            let filter = StreamFilter::ALL[strip.filter];
+            let mut chips = Row::new(filter.label());
+            chips.segments = Some((
+                StreamFilter::ALL
+                    .iter()
+                    .map(|&f| format!("{}{}", if filters.active(f) { "✓ " } else { "" }, f.label()))
+                    .collect(),
+                strip.filter,
+            ));
+            let mut section = FormSection::new("")
+                .item_keyed(
+                    AltId::addon(ALL_STREAMS_PAGE, all),
+                    ALL_STREAMS_KEY,
+                    RowKind::Choice,
+                    Action::CycleAddon,
+                    tabs,
+                )
+                .item_keyed(
+                    AltId::filter(filter),
+                    RowKey(FILTER_KEY_BASE),
+                    RowKind::Choice,
+                    Action::ToggleFilter(filter),
+                    chips,
+                );
+            let mut empty = true;
+            for (_, group) in groups
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| active.is_none_or(|a| a == *i))
+            {
+                for &idx in group.rows.iter().filter(|&&i| count(i)) {
+                    empty = false;
+                    let c = &stream_choices[idx];
+                    section = section.item_keyed(
+                        AltId::stream(c.index),
+                        RowKey(c.index as u32),
+                        RowKind::Choice,
+                        Action::Stream(c.index),
+                        plx_appkit::source_list::playback_card(c, active.is_none(), colored_descriptions),
+                    );
+                }
+            }
+            if stream_error {
+                section = stream_error_rows(section);
+            } else if empty {
+                section = section.note(msg::browse_streams_filter_empty());
+            }
+            return Some(Page::root(Form::new().section(section)));
+        }
+        if page.is_some() {
+            return None;
+        }
+        let section = FormSection::new("");
+        let section = if stream_error {
+            stream_error_rows(section)
+        } else if stream_pending {
+            section.note(plx_os::i18n::msg::browse_streams_loading())
+        } else {
+            section.note(plx_os::i18n::msg::browse_streams_empty())
+        };
+        Some(Page::root(Form::new().section(section)))
     } else {
         let form = form_for(rows, arg.sid, &arg.rk);
         if page.is_some() {
@@ -396,84 +482,10 @@ fn build_page(
     }
 }
 
-/// Fork Nuvio: build the Streams picker page for `page` (`None` = the addon list). `None` when a
-/// pushed page's addon can no longer be built.
-fn stream_page(
-    choices: &[plx_plex::plex::nuvio::StreamChoice],
-    stream_error: bool,
-    stream_pending: bool,
-    filters: StreamFilters,
-    colored_descriptions: bool,
-    page: Option<usize>,
-) -> Option<Page<AltId, Action, usize>> {
-    use plx_appkit::source_list::{addon_pages, playback_card};
-    use plx_os::i18n::msg;
-
-    let mut pages: Vec<_> = addon_pages(choices).into_iter().enumerate().collect();
-    pages.sort_by_key(|(_, group)| std::cmp::Reverse(group.rows.len()));
-    let matching = |choice: &plx_plex::plex::nuvio::StreamChoice| filters.matches(choice);
-    if let Some(page) = page {
-        let all = page == ALL_STREAMS_PAGE;
-        let (title, positions) = if all {
-            (msg::browse_streams_sources().to_owned(), (0..choices.len()).collect::<Vec<_>>())
-        } else {
-            let (_, group) = pages.into_iter().find(|(_, group)| group.lead == page)?;
-            (group.name, group.rows)
-        };
-        let mut section = FormSection::new("");
-        let mut visible = false;
-        for choice in positions.into_iter().map(|pos| &choices[pos]).filter(|choice| matching(choice)) {
-            visible = true;
-            section = section.item_keyed(AltId::stream(choice.index), RowKey(choice.index as u32),
-                RowKind::Choice, Action::Stream(choice.index), playback_card(choice, all, colored_descriptions));
-        }
-        if stream_error {
-            section = stream_error_rows(section);
-        } else if !visible {
-            section = section.note(msg::browse_streams_filter_empty());
-        }
-        return Some(Page::new(Form::new().section(section).section(filter_rows(filters)), title));
-    }
-    let mut section = FormSection::new("");
-    if !choices.is_empty() {
-        let all = msg::browse_streams_all();
-        section = section.item_keyed(AltId::addon(ALL_STREAMS_PAGE, all), ALL_STREAMS_KEY,
-            RowKind::Nav(ALL_STREAMS_PAGE), Action::None,
-            Row::new(all).value(choices.iter().filter(|choice| matching(choice)).count().to_string()));
-    }
-    for (index, group) in pages {
-        let count = group.rows.iter().filter(|&&pos| matching(&choices[pos])).count();
-        let row = Row::new(group.name.clone()).server_label().value(count.to_string());
-        section = section.item_keyed(AltId::addon(index, &group.name), RowKey(index as u32),
-            RowKind::Nav(group.lead), Action::None, row);
-    }
-    if stream_error {
-        section = stream_error_rows(section);
-    } else if choices.is_empty() {
-        section = section.note(if stream_pending {
-            plx_os::i18n::msg::browse_streams_loading()
-        } else {
-            plx_os::i18n::msg::browse_streams_empty()
-        });
-    }
-    let mut form = Form::new().section(section);
-    if !choices.is_empty() {
-        form = form.section(filter_rows(filters));
-    }
-    Some(Page::root(form))
-}
-
 fn stream_error_rows(section: FormSection<AltId, Action, usize>) -> FormSection<AltId, Action, usize> {
     section.note(plx_os::i18n::msg::browse_streams_failed())
         .item_keyed(AltId::retry(), RETRY_KEY, RowKind::Choice, Action::Retry,
             Row::new(plx_os::i18n::msg::settings_audio_retry()))
-}
-
-fn filter_rows(filters: StreamFilters) -> FormSection<AltId, Action, usize> {
-    StreamFilter::ALL.into_iter().fold(FormSection::new(""), |section, filter| {
-        section.item_keyed(AltId::filter(filter), RowKey(FILTER_KEY_BASE + filter as u32),
-            RowKind::Toggle, Action::ToggleFilter(filter), Row::new(filter.label()).toggle(filters.active(filter)))
-    })
 }
 
 /// Fork Nuvio: **the host the picker stands on, chosen by the argument's `grows`/`consume`** —
@@ -530,6 +542,7 @@ impl AltSourcesScreen {
             rows: Vec::new(),
             menu,
             stream_choices: Vec::new(),
+            strip: Strip::default(),
             stream_filters: StreamFilters::default(),
             stream_colored_descriptions: true,
             stream_req: 0,
@@ -546,11 +559,6 @@ impl AltSourcesScreen {
     /// The panel's table and cursor.
     pub fn form(&self) -> &plx_ui::form::FormTable<AltId, Action, usize> {
         self.menu.form()
-    }
-
-    /// Fork Nuvio: which addon's page is showing — `menu.top()`. `None` is the addon list.
-    pub fn stream_page(&self) -> Option<usize> {
-        self.menu.top()
     }
 
     fn next_req(&mut self) -> u32 {
@@ -571,44 +579,20 @@ impl AltSourcesScreen {
             delay_ms,
             reply: crate::registry::NuvioReply { to: fx.from(), request: req },
             retry,
+            // Fork Nuvio: the picker poll carries no playing-file duration; only the
+            // player's background poll parses late markers against one.
+            duration_ms: 0,
         })));
     }
 
     /// **The Streams picker, as the page that is showing.** Pure over the panel's own captured list.
     pub fn stream_form(&self) -> Form<AltId, Action, usize> {
         // placeholder-exempt: this declares rows; draw() counts the visible waiting caption.
-        match stream_page(&self.stream_choices, self.stream_error, self.stream_pending, self.stream_filters, self.stream_colored_descriptions, self.menu.top()) {
+        match build_page(&self.strip,true,&self.stream_choices,self.stream_error,self.stream_pending,
+            self.stream_filters,self.stream_colored_descriptions,&self.rows,&self.arg,self.menu.top()) {
             Some(page) => page.form,
             None => Form::new().section(FormSection::new("")),
         }
-    }
-
-    /// The second level's title band: the addon whose streams are showing, else none.
-    pub fn stream_root(&self) -> Option<String> {
-        let page = self.menu.top()?;
-        if page == ALL_STREAMS_PAGE {
-            return Some(plx_os::i18n::msg::browse_streams_sources().into());
-        }
-        plx_appkit::source_list::addon_pages(&self.stream_choices)
-            .into_iter().find(|g| g.lead == page).map(|g| g.name)
-    }
-
-    /// Fork Nuvio: drill into one addon. `menu` banks the opener and scroll, pushes the page and
-    /// slides. Nothing is reported to the Detail page.
-    pub fn push_stream_page(&mut self, group: usize) {
-        let key = match self.menu.form().index_of_key(RowKey(group as u32))
-            .and_then(|i| self.menu.form().key_at(i)) {
-            Some(k) => k.0,
-            None => return,
-        };
-        let _ = self.step_menu(Event::Ok(key));
-    }
-
-    /// Fork Nuvio: pop one page. `false` at the root means the caller should dismiss the panel.
-    pub fn pop_stream_page(&mut self) -> bool {
-        if self.menu.top().is_none() { return false }
-        let _ = self.step_menu(Event::Left);
-        true
     }
 
     /// Fork Nuvio: commit row `elem`. `menu` decides (`Event::Ok`); `perform` does the answer.
@@ -617,7 +601,31 @@ impl AltSourcesScreen {
         self.perform(out, fx);
     }
 
+    fn move_strip(&mut self, key: RowKey, right: bool) -> bool {
+        let next = |i: usize, n: usize| if right { (i + 1) % n } else { (i + n - 1) % n };
+        let keep = if key == ALL_STREAMS_KEY {
+            let mut groups = plx_appkit::source_list::addon_pages(&self.stream_choices);
+            groups.sort_by_key(|g| std::cmp::Reverse(g.rows.len()));
+            let pos = groups
+                .iter()
+                .position(|g| Some(&g.name) == self.strip.addon.as_ref())
+                .map_or(0, |i| i + 1);
+            self.strip.addon = next(pos, groups.len() + 1)
+                .checked_sub(1)
+                .map(|i| groups[i].name.clone());
+            AltId::addon(ALL_STREAMS_PAGE, plx_os::i18n::msg::browse_streams_all())
+        } else if key == RowKey(FILTER_KEY_BASE) {
+            self.strip.filter = next(self.strip.filter, StreamFilter::ALL.len());
+            AltId::filter(StreamFilter::ALL[self.strip.filter])
+        } else {
+            return false;
+        };
+        let _ = self.step_menu(Event::Refresh { keep: Some(keep) });
+        true
+    }
+
     fn step_menu(&mut self, ev: Event<'static, AltId>) -> Out<Action> {
+        let strip=&self.strip;
         let stream_choices = &self.stream_choices;
         let stream_error = self.stream_error;
         let stream_pending = self.stream_pending;
@@ -628,7 +636,7 @@ impl AltSourcesScreen {
         let arg = &self.arg;
         let menu = &mut self.menu;
         let mut build = move |page: Option<usize>| {
-            build_page(stream_mode, stream_choices, stream_error, stream_pending, filters, colored_descriptions, rows, arg, page)
+            build_page(strip, stream_mode, stream_choices, stream_error, stream_pending, filters, colored_descriptions, rows, arg, page)
         };
         menu.step(ev, &mut build)
     }
@@ -670,8 +678,6 @@ impl AltSourcesScreen {
         };
         match sel_mode {
             Sel::Keep => {
-                // `menu.refresh` drops a page that can no longer be built (a re-ranked addon) and
-                // lands on the page beneath; it re-derives the title from `stream_root`.
                 let _ = self.step_menu(Event::Refresh { keep });
             }
             Sel::OnTheCopyYouAreOn => {
@@ -713,6 +719,10 @@ impl AltSourcesScreen {
                 ));
             }
             // Fork Nuvio: re-arm the SAME typed effect with the shim's `retry` flag, in the open panel.
+            Out::Picked(Action::CycleAddon) => {
+                self.move_strip(ALL_STREAMS_KEY,true);
+                fx.invalidate(plx_machine::present::Provenance::Input);
+            }
             Out::Picked(Action::ToggleFilter(filter)) => {
                 self.stream_filters.toggle(filter);
                 let _ = self.step_menu(Event::Refresh { keep: Some(AltId::filter(filter)) });
@@ -777,6 +787,15 @@ impl<H: AppLike<Memory = PageMemory> + crate::registry::MetadataLike> Machine<H>
                 self.stream_error = list.as_ref().map_or(true, |l| l.failed);
                 if let Some(list) = list {
                     self.menu.set_solid_surface(!list.frosted_glass);
+                    // Background polls often change only subtitles or completion.
+                    // Leave the scroll spring and warmed text alone in that case.
+                    if !self.stream_error && !self.stream_choices.is_empty()
+                        && self.stream_colored_descriptions == list.colored_descriptions
+                        && self.stream_choices == list.streams {
+                        if !list.complete { self.request_streams(fx,false); }
+                        fx.invalidate(plx_machine::present::Provenance::Landing(fx.from()));
+                        return Handled::Yes;
+                    }
                     self.stream_colored_descriptions = list.colored_descriptions;
                     self.stream_choices = if self.stream_error { Vec::new() } else { list.streams.clone() };
                     if !list.complete && !self.stream_error { self.request_streams(fx, false); }
@@ -818,8 +837,18 @@ impl<H: AppLike<Memory = PageMemory> + crate::registry::MetadataLike> Machine<H>
             _ => {
                 // Fork Nuvio: re-delivered LEFT/RIGHT at the root are inert but answered, never a
                 // dead press and never a dismiss. `menu` already swallows them; keep `Handled::Yes`.
+                if let ScreenEvent::Input(input)=ev {
+                    if self.stream_mode && self.menu.top().is_none() {
+                        if let menu::Keyed::Event(direction @ (Event::Left | Event::Right(_)))=menu::keyed::<_,AltId>(&input.kind,None) {
+                            if self.menu.form().selected_key().is_some_and(|key|self.move_strip(key,matches!(direction,Event::Right(_)))) {
+                                fx.invalidate(plx_machine::present::Provenance::Input);
+                                return Handled::Yes;
+                            }
+                        }
+                    }
+                }
                 match self.menu.on_screen(ev, cx, self.entry, fx, &mut |page: Option<usize>| {
-                    build_page(self.stream_mode, &self.stream_choices, self.stream_error, self.stream_pending, self.stream_filters, self.stream_colored_descriptions, &self.rows, &self.arg, page)
+                    build_page(&self.strip, self.stream_mode, &self.stream_choices, self.stream_error, self.stream_pending, self.stream_filters, self.stream_colored_descriptions, &self.rows, &self.arg, page)
                 }) {
                     Some(glued) => {
                         self.perform(glued.out, fx);
@@ -910,9 +939,8 @@ impl LogicalState for AltSourcesScreen {
         table.write_motion(c);
         // Fork Nuvio: `stream_req` is the in-flight shim-effect correlation.
         c.bool(self.stream_mode).bool(self.stream_pending).bool(self.stream_error).u32(self.stream_attempts).u32(self.stream_req);
-        // The two-level picker: page named by lead ranked index + addon name; unchanged replay.
-        c.option(self.stream_page().as_ref(), |c, page| { c.u32(*page as u32); });
-        c.option(self.stream_root().as_deref(), |c, root| { c.str(root); });
+        c.option(self.strip.addon.as_deref(), |c, name| { c.str(name); });
+        c.u32(self.strip.filter as u32);
         c.u32(u32::from(self.stream_filters.mask()));
         c.seq(self.stream_choices.len());
         for choice in &self.stream_choices {

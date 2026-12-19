@@ -133,10 +133,10 @@ related/collection fallback row (`tmdb_fallback_row`) may publish a TMDB `art` f
 detail-page child shelf; it is not an addon catalog row. The poster is chosen by the
 item's **own** id, not by a
 resolved IMDb id, in `poster_url(type, id, original)`: a literal `tt…` id of at least seven digits
-is rewritten by `AddonBackend::poster` to the BetterPosters IMDb-form `?rs=RT` URL, and a
+is rewritten by `AddonBackend::poster` to the PostersPlus IMDb-form portrait URL, and a
 `tmdb:<n>` id is rewritten in `poster_url` itself to the TMDB form of the same generated poster
-(`https://btttr.cc/poster/tmdb/poster-default/{movie|series}-{n}.jpg?rs=RT` — btttr resolves the
-TMDB id server-side; the bytes are identical to the IMDb form). The TMDB form is a pure string
+(`https://postersplus.cc/poster?tmdb_id={n}&type={movie|series}&…` — PostersPlus selects by
+TMDB id server-side). The TMDB form is a pure string
 build from the id the card already carries: stable for the title's life, so the URL-keyed image
 cache reuses the one fetched image, and no IMDb pairing is ever looked up for a poster. The
 original addon/TMDB poster is registered as the `/photo` fallback either way. Every other id
@@ -151,7 +151,10 @@ cached) and the durable `IMDB_TMDB` table are those two directions, not a poster
 detail rows (`shim_pms.rs:5580-5585`, `:5639-5644` via `tmdb_image`/`tmdb_logo` at `:947-967`), with
 one fallback: when TMDB names no logo, a synthetic row draws the same title's addon-meta wordmark
 instead of omitting `clearLogo`; enrichment never overwrites a real row's artwork
-(`:4174-4268`). `UltraBlurColors` is derived from
+(`:4174-4268`). A vector (`.svg`) wordmark is not a candidate on either side: the app's decoder
+is raster-only, so `tmdb_logo` (and every later serve/backfill decision, `drawable_logo`) skips
+the vectors TMDB often lists first and takes the raster, or the addon's raster logo.
+`UltraBlurColors` is derived from
 the poster actually chosen. The complete shipped behavior, including `/photo` fallbacks and
 app-side logo ink fitting, is in `PMSSHIM.md` §7–8.
 
@@ -165,9 +168,10 @@ cast-only filmography the `/library/people/{id}/media` route uses.
 ## Single-flight choice
 
 This fork has **no** `plx_base::flight`, so `addons_tmdb.rs` implements a tiny local per-key
-single-flight (a `Mutex<HashMap<key, Arc<Flight>>>` of `Condvar` gates) inside the module. A detail
-prefetch and the click it warmed miss the cache together; the second waits for the first download
-instead of issuing a duplicate request. On error the key is released so a waiter retries rather
+single-flight (a `Mutex<HashMap<key, Arc<Flight>>>` of `Condvar` gates) inside the module.
+Concurrent detail reads miss the cache together — the item leg and the related/extras legs
+beside it ask for the same TMDB answers; the second waits for the first download instead of
+issuing a duplicate request. On error the key is released so a waiter retries rather
 than inheriting a failure. The `concurrent_misses_share_one_fetch` test proves one fetch for four
 simultaneous misses.
 

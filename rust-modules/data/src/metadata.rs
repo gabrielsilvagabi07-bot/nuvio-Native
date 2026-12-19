@@ -175,7 +175,7 @@ impl<'a> MetadataView<'a> {
         if !head.playing {
             return None;
         }
-        let m = marker_at(self.playing_markers(), head.pos_ns / 1_000_000)?;
+        let m = marker_at(self.playing_markers(), head.pos_ns? / 1_000_000)?;
         (!self.skipped(&m)).then_some(m)
     }
     pub fn synthesized_tail_marker(&self, head: Playhead, has_next: bool) -> Option<Marker> {
@@ -186,7 +186,7 @@ impl<'a> MetadataView<'a> {
             return None;
         }
         let dur_ms = head.dur_ns / 1_000_000;
-        let pos_ms = head.pos_ns / 1_000_000;
+        let pos_ms = head.pos_ns? / 1_000_000;
         tail_marker(pos_ms, dur_ms).filter(|m| !self.skipped(m))
     }
     pub fn alt_copies(&self, sid: plx_plex::plex::ServerId, rk: &str) -> &'a [AltCopy] {
@@ -199,15 +199,17 @@ impl<'a> MetadataView<'a> {
 
 /// The playhead facts [`MetadataView::active_marker`] and [`MetadataView::synthesized_tail_marker`]
 /// window the skip-segment and Up Next offers against. The data layer does not read the player: the
-/// caller samples `player::is_playing(ps)`, `player::playpos_ns()` and `player::duration_ns()` once
+/// caller samples `player::is_playing(ps)`, `player::observed_position_ns()` and `player::duration_ns()` once
 /// per frame (the HUD's `slot`) and passes them in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Playhead {
     /// The pipeline is presenting frames — not resolving, connecting, buffering or seeking
     /// (`player::is_playing`).
     pub playing: bool,
-    /// The playback position, nanoseconds (`player::playpos_ns`).
-    pub pos_ns: i64,
+    /// The playback position, nanoseconds (`player::observed_position_ns`); `None` until the player
+    /// has reported one. A resumed episode reports Playing before that, and reading the gap as 0
+    /// offered the intro it had been resumed past.
+    pub pos_ns: Option<i64>,
     /// The media duration, nanoseconds (`player::duration_ns`).
     pub dur_ns: i64,
 }
@@ -3526,6 +3528,52 @@ fn retire_playing_item(state: &mut MetadataState) {
 /// **One entry per subtitle, not per id:** PMS gives a re-downloaded subtitle a NEW stream id, so a
 /// landing that is [`Stream::same_subtitle`] as an entry already listed REPLACES it in place (its
 /// position, hence the active index, stays) instead of listing the subtitle twice until a reload.
+// Fork Nuvio: late crowd markers for the PLAYING item (the decision read is
+// cache-only; the background warm lands after the open). ADD-ONLY per kind: a
+// kind already listed — notably a file chapter's own intro/credits times, which
+// outrank crowd times graded for a different cut — is never overwritten, and a
+// re-sent decision marker is identical so it no-ops. Lands only on `(sid, rk)`.
+fn append_playing_markers(
+    state: &mut MetadataState,
+    sid: plx_plex::plex::ServerId,
+    rk: &str,
+    markers: &[plx_plex::plex::nuvio::StreamMarker],
+) -> bool {
+    let duration_ms = match &state.playing {
+        Some(pt) if plx_plex::plex::same_item((pt.sid, &pt.rk), (sid, rk)) => {
+            pt.duration_ms.map_or(0, |d| d as i64)
+        }
+        _ => return false,
+    };
+    // The wire mirror converts to the models marker `convert_markers` already reads.
+    let wire: Vec<plx_plex::plex::Marker> = markers
+        .iter()
+        .map(|m| plx_plex::plex::Marker {
+            kind: m.kind.clone(),
+            start_time_offset: m.start_time_offset,
+            end_time_offset: m.end_time_offset,
+            is_final: i64::from(m.is_final),
+        })
+        .collect();
+    let converted = convert_markers(&wire, duration_ms);
+    let mut changed = false;
+    for m in converted {
+        let pt = state.playing.as_mut().expect("playing checked above");
+        if pt.markers.iter().any(|x| x.kind == m.kind) {
+            continue;
+        }
+        pt.markers.push(m);
+        changed = true;
+    }
+    if changed {
+        plx_base::eventlog::log(&format!(
+            "playing item: rk={rk} gained {} marker(s)",
+            state.playing.as_ref().map_or(0, |p| p.markers.len())
+        ));
+    }
+    changed
+}
+
 fn append_playing_sub(state: &mut MetadataState, sid: plx_plex::plex::ServerId, rk: &str, stream: Stream) -> bool {
     let Some(pt) = state.playing.as_mut() else { return false };
     if !plx_plex::plex::same_item((pt.sid, &pt.rk), (sid, rk)) || pt.subs.iter().any(|s| s.id == stream.id) {
@@ -4912,16 +4960,6 @@ pub fn finish_detail_fetch(
     port.done(addr, (key, d));
 }
 
-/// Fork Nuvio: the worker body of a focus-dwell warm. It is the SAME GET the detail fetch
-/// opens with (`Client::metadata(rk)` -> `GET /library/metadata/{rk}` against the in-process shim),
-/// so the shim's cache is warm before a later OK asks for the page. The parsed body is deliberately
-/// dropped: a warm builds no `Detail`, lands no port and raises no store notice. The caller (the
-/// application runner) resolves the client from the captured `sid` on the worker; this function
-/// knows nothing about registries or machines.
-pub fn warm_detail_get(client: &'static plx_plex::plex::Client, rk: &str) {
-    let _ = client.metadata(rk);
-}
-
 /// `stores::metadata`'s one door onto every [`MetadataCmd`](crate::stores::metadata::MetadataCmd)
 /// variant (D3): the match used to live in `stores/metadata.rs::run`, calling `pub`
 /// mutators across the module boundary. Relocating it here is what lets those go private. The
@@ -4936,9 +4974,6 @@ pub fn run_with_keys(state: &mut MetadataState, adapter: &std::sync::Arc<Metadat
     use crate::stores::metadata::MetadataCmd;
     let _ = keys;
     match cmd {
-        // Fork Nuvio: a warm is executed by the application runner's worker, not this machine.
-        // A bare step is a no-op: no Detail is installed, no counter or generation moves, no notice.
-        MetadataCmd::Warm { .. } => false,
         MetadataCmd::RequestDetail { sid, rk } => {
             let prefer = selected_season_number(state, sid, &rk);
             state.detail_stamp = state.ledger.stamp();
@@ -5005,6 +5040,10 @@ pub fn run_with_keys(state: &mut MetadataState, adapter: &std::sync::Arc<Metadat
             item.audio.len() != before
         }
         MetadataCmd::AppendPlayingSub { sid, rk, stream } => append_playing_sub(state, sid, &rk, stream),
+        // Fork Nuvio: see the variant — late crowd markers appended live.
+        MetadataCmd::AppendPlayingMarkers { sid, rk, markers } => {
+            append_playing_markers(state, sid, &rk, &markers)
+        }
         MetadataCmd::PatchTracks { sid, rk, pick } => pick_step(state, PickEvent::Chose { sid, rk: &rk, pick }),
         MetadataCmd::SpendPick { sid, rk, part_id } => pick_step(state, PickEvent::Started { sid, rk: &rk, part_id }),
         MetadataCmd::MarkSkipped(m) => {
@@ -6972,7 +7011,7 @@ mod marker_tests {
         let dur_ms = 22 * 60 * 1_000;
         let head = Playhead {
             playing: true,
-            pos_ns: (dur_ms - TAIL_WINDOW_MS + 1) * 1_000_000,
+            pos_ns: Some((dur_ms - TAIL_WINDOW_MS + 1) * 1_000_000),
             dur_ns: dur_ms * 1_000_000,
         };
         let marker = view(&state, &adapter)
@@ -6998,7 +7037,7 @@ mod marker_tests {
         });
         let head = |pos_ms: i64| Playhead {
             playing: true,
-            pos_ns: pos_ms * 1_000_000,
+            pos_ns: Some(pos_ms * 1_000_000),
             dur_ns: 3_200_000 * 1_000_000,
         };
         mark_skipped(&mut state, intro);
@@ -7009,6 +7048,21 @@ mod marker_tests {
             Some(MarkerKind::Credits),
             "BACK dismissed the intro segment, not every offer in the episode"
         );
+    }
+
+    /// A resumed episode is Playing before the player has reported a position; that gap must not
+    /// read as position 0 and offer the intro the viewer has been resumed past.
+    #[test]
+    fn an_unreported_position_offers_no_marker() {
+        let adapter = MetadataAdapter::default();
+        let mut state = MetadataState::default();
+        let intro = Marker { kind: MarkerKind::Intro, start_ms: 0, end_ms: 90_000, final_seg: false };
+        state.playing = Some(PlayingItem { markers: vec![intro], ..PlayingItem::with_subs(Vec::new()) });
+        let v = view(&state, &adapter);
+        let head = |pos_ns| Playhead { playing: true, pos_ns, dur_ns: 1_600_000_000_000 };
+        assert!(v.active_marker(head(None)).is_none());
+        assert!(v.synthesized_tail_marker(head(None), true).is_none());
+        assert_eq!(v.active_marker(head(Some(0))), Some(intro), "a reported 0 is still the intro");
     }
 }
 

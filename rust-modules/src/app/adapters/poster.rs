@@ -1509,8 +1509,8 @@ impl tex::Source for PosterSource {
         match built_key(srv, path, w, h, png) {
             Some(k) => {
                 if trace::armed() { trace::set_current(trace::draw_id(srv.raw(), path, w, h, png)); }
-                // Fork Nuvio: a hero warm (the dwell probe ahead of a click) keeps its
-                // tier through the warm path, below drawn demand (see `next_wanted`).
+                // Fork Nuvio: a hero warm keeps its tier through the warm path, below
+                // drawn demand (see `next_wanted`).
                 let r = lookup_art(srv, &k, Touch::Warm, derive, hero_request(path, w)).1;
                 if trace::armed() { trace::set_current(0); }
                 r
@@ -1616,8 +1616,8 @@ fn next_wanted(slots: &[Pslot; PT_CAP]) -> Option<usize> {
     // and clearLogo in the same first frame as a screenful of cast/related/poster demand,
     // and draw order alone let headshots take the workers while the hero ground stayed
     // blank seconds longer. Tiers, highest first: drawn hero, drawn ordinary, warming
-    // hero (a dwell probe ahead of the click), warming ordinary. Frame/LRU order applies
-    // inside a tier exactly as above, so ordinary demand keeps its anti-starvation rule.
+    // hero, warming ordinary. Frame/LRU order applies inside a tier exactly as above, so
+    // ordinary demand keeps its anti-starvation rule.
     //
     // At most ONE cover is in flight store-wide: a cover is a plex.tv read plus a fetch from Plex's
     // image host (a WAN round-trip pair, up to the transport's whole budget when the link is down),
@@ -2191,7 +2191,7 @@ fn request_box(key: &str) -> Option<(c_int, c_int)> {
 const CAP_BOX_MAX_PX: i64 = 500 * 750;
 
 /// Fork Nuvio: downscale a decoded RGBA image in place (the old fork's `cap_dims` follow-up).
-/// Some addon CDNs (btttr.cc) answer 500×750 for a 250×375 card: 1.5 MB of RGBA, over
+/// Some addon CDNs (postersplus.cc) answer 500×750 for a 250×375 card: 1.5 MB of RGBA, over
 /// `tex::RESIDENCY_BYTES`, which makes every fast-scroll poster a solo `Residency` frame (fps
 /// 44–54 with `budget …/solo:residency` on the TV). Keeping it under the threshold leaves it an
 /// ordinary `Poster` take — no spinner, no frame stall.
@@ -2350,7 +2350,7 @@ fn poster_worker() {
                 let loaded = load_art(client, srv, &key_s, cache_gen, decode_owned_rgba);
                 raw = loaded.art.map(|(dw, dh, buf)| {
                     // Fork Nuvio: the old fork's oversized-art cap, now on owned buffers. Without
-                    // it a btttr.cc card decode is a solo `Residency` take on every fast scroll.
+                    // it a postersplus.cc card decode is a solo `Residency` take on every fast scroll.
                     match request_box(&key_s).and_then(|(bw, bh)| cap_dims(dw, dh, bw, bh)) {
                         Some((cw, ch)) => {
                             let (b, cw, ch) = downscale_owned(buf, dw, dh, cw, ch);
@@ -2493,17 +2493,9 @@ pub(crate) fn shutdown() {
         // so an app exit against a stalled PMS waits out SO_RCVTIMEO here. Measured, not fixed.
         plx_base::task::join("poster", h);
     }
-    // free pending decodes, then every resident texture (main thread for GL); workers are joined
-    let mut to_free = Vec::with_capacity(PT_CAP);
-    {
-        let mut g = store();
-        for i in 0..PT_CAP {
-            to_free.push(g.slots[i].decoded.take());
-            g.slots[i] = Pslot::ZERO;
-        }
-    }
-    drop(to_free);
-    tex::shutdown(&mut GfxUploader);
+    // Resident GL textures and pending decodes are intentionally left for context teardown /
+    // process exit: `App` is leaked (`app/exit.rs`) and calling GL after waits on LG webOS would
+    // overlap LG's `callback_forceQuit` `SDL_Quit` timer.
 }
 
 #[cfg(test)]
@@ -4740,7 +4732,7 @@ mod tests {
         slots[9] = want(40, 400, true); // ordinary drawn, newest frame
         slots[20] = want(1, 1, true); // hero drawn, stalest stamps in the store
         slots[20].hero = true;
-        slots[1] = want(60, 5, false); // hero warm (dwell probe), never drawn
+        slots[1] = want(60, 5, false); // hero warm, never drawn
         slots[1].hero = true;
         slots[2] = want(60, 6, false); // ordinary warm
         assert_eq!(next_wanted(&slots), Some(20), "drawn hero beats every ordinary draw");
