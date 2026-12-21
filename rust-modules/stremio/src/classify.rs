@@ -394,6 +394,9 @@ fn seeders_from_text(text: &str) -> Option<u32> {
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(n) = digits.parse() {
                 return Some(n);
+            } else if marker.starts_with("seed") {
+                let before=lower[..pos].trim_end().rsplit(|c:char| !c.is_ascii_digit()).next().unwrap_or("");
+                if let Ok(n)=before.parse(){return Some(n)}
             }
         }
     }

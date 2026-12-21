@@ -508,7 +508,7 @@ impl Account {
     }
 
     pub fn set_source_formatter(&self, mode: String, template: String) -> bool {
-        if !["native", "addon", "custom"].contains(&mode.as_str())
+        if !["native", "addon", "custom", "quality", "instant", "seeds"].contains(&mode.as_str())
             || crate::shim_source_format::parse(&template).is_err() { return false; }
         self.update_extra(|extra| {
             extra.insert("sourceFormatter".into(), Value::String(mode));

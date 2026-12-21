@@ -661,6 +661,28 @@ impl TmdbClient {
         Ok(trimmed_imdb_id(&response))
     }
 
+    /// Resolve an addon-only cast entry without guessing between namesakes.
+    pub fn resolve_person(&self, name: &str, imdb: &str) -> Option<u64> {
+        let (path, list) =
+            if imdb.starts_with("nm") && imdb.len() > 2 && imdb[2..].bytes().all(|b| b.is_ascii_digit()) {
+                (format!("/find/{imdb}?external_source=imdb_id"), "person_results")
+            } else {
+                (
+                    format!("/search/person?query={}", addon_http::encode_component(name)),
+                    "results",
+                )
+            };
+        let body = self.cached(&path).ok()?;
+        let mut matches = body[list].as_array()?.iter().filter(|p| {
+            list == "person_results"
+                || p["name"]
+                    .as_str()
+                    .is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
+        });
+        let id = matches.next()?["id"].as_u64()?;
+        (id > 0 && matches.next().is_none()).then_some(id)
+    }
+
     /// `/person/{id}` — the biography and life facts the person page's header draws.
     pub fn person_details(&self, id: u64) -> Result<TmdbPerson> {
         self.get(&format!("/person/{id}"))

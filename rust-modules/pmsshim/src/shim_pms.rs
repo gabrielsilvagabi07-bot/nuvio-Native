@@ -3241,6 +3241,23 @@ mod tmdb_metadata_tests {
     }
 
     #[test]
+    fn addon_person_media_keeps_known_movies_and_shows_without_an_external_id() {
+        let shim = Shim::new(Arc::new(TmdbMetaBackend),Config::default());
+        let mut id=0;
+        for (kind,key) in [("movie","tt0000001"),("series","tt0000002")] {
+            let meta=Arc::new(Meta {id:key.into(),type_:kind.into(),name:key.into(),
+                cast:vec!["Local Actor".into()],..Default::default()});
+            shim.metas.insert(kind,key,meta.clone());
+            id=shim.addon_roles(&meta)[0]["id"].as_i64().unwrap();
+        }
+        let rows=shim.actor_media(RatingKey(id));
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0]["type"],"movie");
+        assert_eq!(rows[1]["type"],"show");
+        assert_eq!(rows[0]["Role"][0]["id"],id);
+    }
+
+    #[test]
     fn a_catalog_row_carries_the_runtime_and_content_rating_it_was_sent() {
         let shim = Shim::new(Arc::new(TmdbMetaBackend), Config::default());
         let p: MetaPreview = serde_json::from_value(json!({
@@ -8652,12 +8669,12 @@ impl Shim {
     }
 
     fn addon_roles(&self, m: &Meta) -> Value {
-        if m.addon_people.is_empty() {
-            return tags(&m.cast, true);
-        }
+        let plain: Vec<_> = if m.addon_people.is_empty() {
+            m.cast.iter().take(20).map(|name|json!({"name":name})).collect()
+        } else {vec![]};
         let mut roles = Vec::new();
         let mut profiles = self.handoff_state.profiles.lock().unwrap_or_else(|e| e.into_inner());
-        for person in &m.addon_people {
+        for person in m.addon_people.iter().chain(&plain) {
             let Some(name) = person["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) else {
                 continue;
             };
@@ -8695,7 +8712,7 @@ impl Shim {
             let guid = role["tagKey"]
                 .as_str()
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("nuvio://addon-person/{}", tag_id(name)));
+                .unwrap_or_else(|| format!("addon-person-{}", tag_id(name)));
             if role["id"].is_null() {
                 role["id"] = json!(tag_id(name));
                 role["filter"] = json!(format!("actor={}", tag_id(name)));
@@ -8705,7 +8722,13 @@ impl Shim {
             if profiles.len() >= 512 && !profiles.contains_key(&guid) {
                 profiles.clear();
             }
-            profiles.insert(guid,json!({"title":name,"thumb":thumb,"summary":person["biography"].as_str().unwrap_or(""),
+            let mut works=profiles.get(&guid).and_then(|v|v["works"].as_array()).cloned().unwrap_or_default();
+            if !m.id.is_empty() && !works.iter().any(|w| w["id"]==m.id && w["type"]==m.type_) {
+                if works.len()>=64 {works.remove(0);}
+                works.push(json!({"id":m.id,"type":m.type_,"character":character}));
+            }
+            let imdb=["imdb_id","imdbId","id"].iter().filter_map(|k|person[*k].as_str()).find(|v|v.starts_with("nm")).unwrap_or("");
+            profiles.insert(guid,json!({"works":works,"imdb":imdb,"title":name,"thumb":thumb,"summary":person["biography"].as_str().unwrap_or(""),
                     "bornAt":person["birthday"].as_str().unwrap_or(""),"birthPlace":person["place_of_birth"].as_str().unwrap_or(""),
                     "knownFor":character,"CreditType":[]}));
             roles.push(role);
@@ -10797,6 +10820,114 @@ impl Shim {
     /// `guid` is the synthetic [`person_guid`] a cast row carried as `tagKey`. Anything else is an
     /// EMPTY container, the same answer a real Discover provider gives for a person it has never
     /// heard of: the page settles on portrait + name rather than retrying forever.
+    fn resolve_actor(&self, guid: &str) -> Option<u64> {
+        if let Some(id) = person_id_of_guid(guid) {
+            return Some(id);
+        }
+        let profile = self
+            .handoff_state
+            .profiles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(guid)?
+            .clone();
+        self.tmdb_client()?
+            .resolve_person(profile["title"].as_str()?, profile["imdb"].as_str().unwrap_or(""))
+    }
+
+    fn actor_media(&self, key: RatingKey) -> Vec<Value> {
+        let guid = key
+            .synthetic_person_id()
+            .map(person_guid)
+            .unwrap_or_else(|| format!("addon-person-{}", key.0));
+        if let Some(id) = self
+            .resolve_actor(&guid)
+            .filter(|v| *v < (i64::MAX - TMDB_PERSON_KEY_BASE.0) as u64)
+        {
+            if let Some(credits) = self
+                .tmdb_client()
+                .and_then(|client| client.person_credits(id).ok())
+                .filter(|v| !v.is_empty())
+            {
+                let mut rows = self.person_credit_rows(id, &credits);
+                if key.synthetic_person_id().is_none() {
+                    for row in &mut rows {
+                        if row["Role"][0].is_object() {
+                            row["Role"][0]["id"] = json!(key.0);
+                        }
+                    }
+                    *self
+                        .handoff_state
+                        .credit_rows
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = rows.clone();
+                }
+                return rows;
+            }
+        }
+        let profile = self
+            .handoff_state
+            .profiles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&guid)
+            .cloned()
+            .unwrap_or_default();
+        let Some(name) = profile["title"].as_str() else {
+            return vec![];
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut result = Vec::new();
+        // Keep known credits even if the provider has no cast search. Never turn a
+        // title-only search hit into a credit without checking its cast.
+        for work in profile["works"].as_array().into_iter().flatten() {
+            if let (Some(kind), Some(id)) = (work["type"].as_str(), work["id"].as_str()) {
+                if let Some(meta) = self.metas.get(kind, id) {
+                    seen.insert((kind.to_owned(), id.to_owned()));
+                    let mut row = self.preview_row(&preview_from_meta(&meta, id));
+                    row["Role"] = json!([{"id":key.0,"tag":name,"role":work["character"]}]);
+                    result.push(row);
+                }
+            }
+        }
+        let started = std::time::Instant::now();
+        for hit in self
+            .backend
+            .search(name)
+            .into_iter()
+            .flat_map(|(_, hits)| hits)
+            .take(16)
+        {
+            if started.elapsed().as_secs() >= 6 {
+                break;
+            }
+            if !seen.insert((hit.type_.clone(), hit.id.clone())) {
+                continue;
+            }
+            let Some(meta) = self.meta(&hit.type_, &hit.id) else {
+                continue;
+            };
+            let actor = meta.addon_people.iter().find(|a| {
+                a["name"]
+                    .as_str()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case(name))
+            });
+            if actor.is_none() && !meta.cast.iter().any(|v| v.trim().eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            let mut row = self.preview_row(&hit);
+            row["Role"] =
+                json!([{"id":key.0,"tag":name,"role":actor.and_then(|a|a["character"].as_str()).unwrap_or("")}]);
+            result.push(row);
+        }
+        *self
+            .handoff_state
+            .credit_rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = result.clone();
+        result
+    }
+
     fn person_profile_page(&self, guid: &str) -> Response {
         let fallback = || {
             self.handoff_state
@@ -10806,7 +10937,7 @@ impl Shim {
                 .get(guid)
                 .map(|profile| Response::json(&container(json!({"Metadata":[profile]}))))
         };
-        let Some(person_id) = person_id_of_guid(guid) else {
+        let Some(person_id) = self.resolve_actor(guid) else {
             if let Some(response) = fallback() {
                 return response;
             }
@@ -10849,7 +10980,7 @@ impl Shim {
     /// department. Cast leads, then the crew departments by size; each group's rows carry the
     /// character (cast) or the job (crew) and the `tmdb:<id>` identity the library join speaks.
     fn person_career_page(&self, guid: &str) -> Response {
-        let Some(person_id) = person_id_of_guid(guid) else {
+        let Some(person_id) = self.resolve_actor(guid) else {
             return Response::json(&container(json!({"CreditGroup": []})));
         };
         let Some(client) = self.tmdb_client() else {
@@ -13603,15 +13734,7 @@ impl Shim {
             // the filmography is the answer; any other id is a library person this shim has never
             // had, which is an empty container — an answer, not an error.
             (_, ["library", "people", id, "media"]) => {
-                let rows = id
-                    .parse()
-                    .ok()
-                    .and_then(|rk: RatingKey| rk.synthetic_person_id())
-                    .and_then(|person_id| {
-                        let credits = self.tmdb_client()?.person_credits(person_id).ok()?;
-                        Some(self.person_credit_rows(person_id, &credits))
-                    })
-                    .unwrap_or_default();
+                let rows = id.parse::<RatingKey>().map(|key|self.actor_media(key)).unwrap_or_default();
                 Response::json(&container(json!({"Metadata": rows})))
             }
             // The person page's two GLOBAL reads. On a real PMS they are plex.tv Discover calls
@@ -14006,8 +14129,11 @@ impl Shim {
                 crate::shim_source_format::filter_ranked(&mut ranked, &mode, &pattern);
                 let template = crate::shim_source_format::parse(&template).ok();
                 let (markers, markers_complete) = self.cached_markers(&ident, duration_ms);
+                let media = self.row(rk).unwrap_or_default();
                 let summaries: Vec<_> = ranked.iter().map(|(i, source)| {
                     let mut row = shim_media::summary_json(*i, source);
+                    row["displayTitle"] = json!(format!("{}   {}", media["title"].as_str().unwrap_or("Fontes"), media["year"].as_i64().map(|n|n.to_string()).unwrap_or_default()));
+                    row["pickerMode"] = json!(format);
                     crate::shim_source_format::apply(&mut row, source, &format, template.as_ref());
                     row
                 }).collect();

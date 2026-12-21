@@ -375,10 +375,13 @@ pub struct AltSourcesScreen {
 /// Horizontal controls keep provider identity across partial results and reranking.
 #[derive(Default, Clone)]
 struct Strip {
+    choice: Option<(usize,usize)>,
     addon: Option<String>,
     filter: usize,
 }
 
+mod native;
+use native::{releases,native_card};
 fn build_page(
     strip: &Strip,
     stream_mode: bool,
@@ -411,12 +414,24 @@ fn build_page(
             let selected = active.map_or(0, |i| i + 1);
             let mut tabs = Row::new(names[selected].clone()).server_label();
             tabs.segments = Some((names, selected));
+            tabs.heading = Some(stream_choices[0].display_title.clone());
             let filter = StreamFilter::ALL[strip.filter];
             let mut chips = Row::new(filter.label());
             chips.segments = Some((
                 StreamFilter::ALL
                     .iter()
-                    .map(|&f| format!("{}{}", if filters.active(f) { "✓ " } else { "" }, f.label()))
+                    .map(|&f| {
+                        format!(
+                            "{}{}",
+                            if filters.active(f) { "✓ " } else { "" },
+                            match f {
+                                StreamFilter::Portuguese => "Áudio PT",
+                                StreamFilter::Cached => "Instantâneas",
+                                StreamFilter::Mp4 => "Só MP4",
+                                _ => f.label(),
+                            }
+                        )
+                    })
                     .collect(),
                 strip.filter,
             ));
@@ -436,6 +451,7 @@ fn build_page(
                     chips,
                 );
             let mut empty = true;
+            let mut candidates = Vec::new();
             for (_, group) in groups
                 .iter()
                 .enumerate()
@@ -443,15 +459,28 @@ fn build_page(
             {
                 for &idx in group.rows.iter().filter(|&&i| count(i)) {
                     empty = false;
-                    let c = &stream_choices[idx];
-                    section = section.item_keyed(
-                        AltId::stream(c.index),
-                        RowKey(c.index as u32),
-                        RowKind::Choice,
-                        Action::Stream(c.index),
-                        plx_appkit::source_list::playback_card(c, active.is_none(), colored_descriptions),
-                    );
+                    candidates.push(&stream_choices[idx]);
                 }
+            }
+            let native = !matches!(stream_choices[0].picker_mode.as_str(), "addon" | "custom");
+            for (pos, variants) in releases(candidates, native).into_iter().enumerate() {
+                let c = variants[0];
+                let selected = strip
+                    .choice
+                    .filter(|x| x.0 == c.index)
+                    .and_then(|x| variants.iter().position(|v| v.index == x.1))
+                    .unwrap_or(0);
+                section = section.item_keyed(
+                    AltId::stream(c.index),
+                    RowKey(c.index as u32),
+                    RowKind::Choice,
+                    Action::Stream(c.index),
+                    if native {
+                        native_card(&variants, selected, pos == 0)
+                    } else {
+                        plx_appkit::source_list::playback_card(c, active.is_none(), colored_descriptions)
+                    },
+                );
             }
             if stream_error {
                 section = stream_error_rows(section);
@@ -618,7 +647,30 @@ impl AltSourcesScreen {
             self.strip.filter = next(self.strip.filter, StreamFilter::ALL.len());
             AltId::filter(StreamFilter::ALL[self.strip.filter])
         } else {
-            return false;
+            // Fork Nuvio: keep the list spring, bindings and other 199 cards intact.
+            let form = self.menu.form();
+            let Some(pos) = form.index_of(&AltId::stream(key.0 as usize)) else {
+                return false;
+            };
+            let Some(row) = self.menu.release_row_mut(pos) else { return false };
+            let Some(card) = row.release.as_ref() else {
+                return false;
+            };
+            if card.indices.len() < 2 {
+                return false;
+            }
+            let selected = next(card.selected, card.indices.len());
+            let variants: Vec<_> = card
+                .indices
+                .iter()
+                .filter_map(|i| self.stream_choices.iter().find(|s| s.index == *i))
+                .collect();
+            if variants.len() != card.indices.len() {
+                return false;
+            }
+            self.strip.choice = Some((key.0 as usize, variants[selected].index));
+            *row = native_card(&variants, selected, card.best);
+            return true;
         };
         let _ = self.step_menu(Event::Refresh { keep: Some(keep) });
         true
@@ -737,6 +789,10 @@ impl AltSourcesScreen {
             // Fork Nuvio: a pick commits the shim's ranked index; only a pick ALREADY committing
             // refuses a second. `menu` already seated focus on the row.
             Out::Picked(Action::Stream(index)) => {
+                let form=self.menu.form();
+                let index=form.index_of(&AltId::stream(index))
+                    .and_then(|i|form.table.sections.first()?.rows.get(i)?.release.as_ref())
+                    .and_then(|card|card.indices.get(card.selected)).copied().unwrap_or(index);
                 if self.stream_selecting || !self.stream_choices.iter().any(|s| s.index == index) { return; }
                 self.stream_selecting = true;
                 self.stream_pending = false;
@@ -941,6 +997,7 @@ impl LogicalState for AltSourcesScreen {
         c.bool(self.stream_mode).bool(self.stream_pending).bool(self.stream_error).u32(self.stream_attempts).u32(self.stream_req);
         c.option(self.strip.addon.as_deref(), |c, name| { c.str(name); });
         c.u32(self.strip.filter as u32);
+        c.option(self.strip.choice, |c,(key,index)|{c.u32(key as u32).u32(index as u32);});
         c.u32(u32::from(self.stream_filters.mask()));
         c.seq(self.stream_choices.len());
         for choice in &self.stream_choices {

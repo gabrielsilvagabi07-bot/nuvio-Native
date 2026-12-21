@@ -206,9 +206,12 @@ fn addons_form(
             Row::new(msg::settings_sources_filter_save()).detail(msg::settings_sources_filter_hint())).disabled(pending);
     let mut format = FormSection::new(msg::settings_sources_formatter());
     for (index, (mode, label, detail)) in [
-        ("native", msg::settings_sources_native(), msg::settings_sources_native_hint()),
+        ("native", "Visual Native", "Dublado PT-BR, instantâneas, qualidade e seeds"),
         ("addon", msg::settings_sources_addon(), msg::settings_sources_addon_hint()),
         ("custom", msg::settings_sources_custom(), msg::settings_sources_custom_hint()),
+        ("quality","Visual Native · Qualidade","Maior resolução primeiro"),
+        ("instant","Visual Native · Instantâneas","Priorizar fontes em cache"),
+        ("seeds","Visual Native · Seeds","Priorizar a maior quantidade de seeds"),
     ].iter().enumerate() {
         format = format.item(AddonId::SourceFormat(index), RowKind::Choice,
             AddonAction::SourceFormat(index), Row::new(*label).detail(*detail)
@@ -416,7 +419,7 @@ impl AddonsPage {
             }
             Some(AddonAction::SourceFormat(index)) => {
                 if let Some(home) = &self.state.home {
-                    let mode = ["native", "addon", "custom"].get(index).copied().unwrap_or("native");
+                    let mode = ["native", "addon", "custom", "quality", "instant", "seeds"].get(index).copied().unwrap_or("native");
                     self.request_home_rows(Some(HomeRowsEdit::SourceFormatter {
                         mode: mode.into(), template: home.source_template.clone(),
                     }), fx);

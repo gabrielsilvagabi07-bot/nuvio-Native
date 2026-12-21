@@ -5,6 +5,9 @@ use super::client::QueryBuilder;
 #[derive(Clone, Default, Debug, PartialEq, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StreamChoice {
+    pub display_title: String,
+    pub picker_mode: String,
+    pub atmos: bool,
     pub index: usize,
     pub label: String,
     pub formatted_title: Option<String>,

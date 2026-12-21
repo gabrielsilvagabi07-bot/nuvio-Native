@@ -483,17 +483,33 @@ pub fn media_json(rk: RatingKey, idx: usize, c: &Classified, duration_ms: i64, s
 
 // Classify only explicit Portuguese audio tags carried in source text.
 fn advertised_languages(c: &Classified) -> Vec<&'static str> {
-    let is_portuguese = |value: &str| {
-        value.split(|ch: char| !ch.is_alphanumeric() && ch != '-')
-            .any(|tag| matches!(tag.to_lowercase().as_str(), "português" | "portuguese" | "pt-br" | "pt-pt" | "ptbr" | "dublado"))
-    };
-    if [c.stream.name.as_deref(), c.stream.description.as_deref(), c.stream.title.as_deref(), c.info.filename.as_deref()]
-        .into_iter().flatten().any(is_portuguese)
+    let mut langs = Vec::new();
+    for value in [
+        c.stream.name.as_deref(),
+        c.stream.description.as_deref(),
+        c.stream.title.as_deref(),
+        c.info.filename.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
     {
-        vec!["pt"]
-    } else {
-        Vec::new()
+        for token in value.split(|ch: char| !ch.is_alphanumeric() && ch != '-') {
+            let lang = match token.to_lowercase().as_str() {
+                "pt" | "por" | "português" | "portuguese" | "pt-br" | "pt-pt" | "ptbr" | "dublado" => "pt",
+                "eng" | "english" | "inglês" => "en",
+                "esp" | "spa" | "español" | "spanish" => "es",
+                "fra" | "fre" | "french" => "fr",
+                "jpn" | "japanese" => "ja",
+                "ita" | "italian" => "it",
+                "deu" | "ger" | "german" => "de",
+                _ => continue,
+            };
+            if !langs.contains(&lang) {
+                langs.push(lang);
+            }
+        }
     }
+    langs
 }
 
 /// The picker's view of one stream (`/nuvio/streams`).

@@ -1527,7 +1527,7 @@ fn horizontal_tabs_keep_stream_indices_and_focus() {
     let (tabs,selected)=rows[0].segments.as_ref().unwrap();
     assert_eq!(*selected,0);
     assert_eq!(tabs[1..],["Torrentio 2","Sootio 1"]);
-    assert_eq!(rows[1].segments.as_ref().unwrap().0.len(),5);
+    assert_eq!(rows[1].segments.as_ref().unwrap().0.len(),6);
     assert_eq!(&ids(&p)[2..], &[AltId::stream(3),AltId::stream(7),AltId::stream(5)]);
     assert!(p.move_strip(ALL_STREAMS_KEY,false));
     assert_eq!(&ids(&p)[2..], &[AltId::stream(5)]);
@@ -1535,7 +1535,7 @@ fn horizontal_tabs_keep_stream_indices_and_focus() {
     assert!(p.move_strip(ALL_STREAMS_KEY,true));
     assert_eq!(ids(&p).len(),5);
     assert!(p.move_strip(RowKey(FILTER_KEY_BASE),false));
-    assert_eq!(p.strip.filter,4);
+    assert_eq!(p.strip.filter,5);
     assert_eq!(p.form().selected_key(),Some(RowKey(FILTER_KEY_BASE)));
 }
 
@@ -1671,4 +1671,24 @@ fn streams_filters_keep_the_shim_index_for_selection() {
     let ids: Vec<_> = page.form.slots().into_iter().flatten().map(|binding| binding.id.clone()).collect();
     assert!(ids.contains(&AltId::stream(31)));
     assert!(!ids.contains(&AltId::stream(19)));
+}
+
+#[test]
+fn right_then_ok_plays_the_selected_provider_of_one_file() {
+    let _serial = plx_base::testlock::serial();
+    let mut p=picker(None);
+    for c in &mut p.stream_choices {
+        c.filename=Some("Example.2026.mkv".into());
+        c.size_bytes=Some(777);
+    }
+    p.rebuild(Sel::Keep,test_store().view());
+    assert_eq!(ids(&p).len(),3);
+    assert!(p.move_strip(RowKey(3),true));
+    let mut present=plx_machine::present::Present::default();
+    let mut buf=Vec::new();
+    let mut fx: plx_machine::machine::Effects<'_,focus_and_hit::HostFixture>=
+        plx_machine::machine::Effects::new(&mut buf,plx_machine::machine::MachineId::Input,&mut present);
+    p.commit(3,&mut fx);
+    assert!(buf.iter().any(|s|matches!(&s.fx,plx_machine::machine::Fx::App(
+        AppFx::Nuvio(crate::registry::NuvioReq::Select{index:7,..})))));
 }

@@ -241,6 +241,20 @@ class Fixture:
                 "subtitles": self.subtitle_rows(item_id),
                 "behaviorHints": {"videoSize": int(size * 1024 * 1024 * 1024)},
             })
+            if getattr(self.args, "rich_sources", False):
+                release = i // 4 if i < 8 else i - 6
+                provider = ["Debrid Qyra", "Comet", "FenixFlix", "Torrentio"][i % 4]
+                spec = ["REMUX.DV.TrueHD.Atmos", "BluRay.HDR10.DTS", "WEB-DL.HDR10.EAC3"][release % 3]
+                if release == 2:
+                    spec = "Recording.Indexes"
+                height = "2160p" if release < 4 else "1080p"
+                lang = "PT-BR" if release < 3 else "English"
+                file = f"Golden.Meridian.2024.{height}.{spec}.HEVC.{lang}.R{release+1}.mkv"
+                rows[-1].update(
+                    name=f"{provider} {height}" + (" ⚡" if i % 3 != 1 else ""),
+                    description=f"{file}\nseeds: {950 - release * 4 - i % 4}",
+                    behaviorHints={"filename": file, "videoSize": int(82e9 / (1 + release * 0.8)),
+                                   "sourceAddon": provider})
         return rows
 
 
@@ -304,7 +318,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/manifest.json":
             resources = ["catalog", "meta", "stream", "subtitles"]
             manifest = {
-                "id": "org.local.fixture", "version": "1.0.0", "name": fx.args.addon_name,
+                "id": "org.local.aiostreams" if getattr(fx.args, "rich_sources", False) else "org.local.fixture", "version": "1.0.0", "name": fx.args.addon_name,
                 "description": "Deterministic hermetic Stremio fixture for Nuvio Native",
                 "types": ["movie", "series"] + (["tv"] if fx.channels else []),
                 "resources": resources,
@@ -432,6 +446,7 @@ def parse_args(argv: list[str]):
     p.add_argument("--per-page", type=int, default=100)
     p.add_argument("--featured", default="tt33764258")
     p.add_argument("--media", help="local MP4 served with Range support")
+    p.add_argument("--rich-sources", action="store_true", help="grouped files from multiple simulated providers")
     p.add_argument("--sources", type=int, default=8, help="source rows in the detail picker")
     p.add_argument("--trailer", action="append", default=[], metavar="YTID",
                    help="a YouTube trailer id every item's meta names (repeatable); "

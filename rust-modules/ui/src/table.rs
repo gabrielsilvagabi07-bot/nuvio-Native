@@ -118,7 +118,20 @@ impl RowMove {
     }
 }
 
+// Fork Nuvio: precompute facts once per stream answer, paint visible cards only.
+pub struct ReleaseCard {
+    pub best: bool,
+    pub lang: String,
+    pub stats: String,
+    pub facts: String,
+    pub indices: Vec<usize>,
+    pub providers: Vec<(String, bool)>,
+    pub selected: usize,
+}
+
 pub struct Row {
+    pub release:Option<Box<ReleaseCard>>,
+    pub heading:Option<String>,
     pub label: String,
     pub label_origin: Origin,
     pub detail: String, // optional sub-line ("" = none)
@@ -213,7 +226,7 @@ impl Row {
             label_origin: Origin::default(),
             detail: String::new(),
             detail_origin: Origin::default(),
-            playback_card: false,
+            playback_card: false, release:None, heading:None,
             segments: None,
             detail_ink: None,
             badges: Vec::new(),
@@ -383,6 +396,8 @@ impl Row {
     /// `tall` is the TABLE's two-line measure — see [`TableView::tall_rows`]. A row cannot answer
     /// this alone: 92 and 98 are both correct, and which one applies is a property of the LIST.
     fn height_in(&self, tall: f32) -> f32 {
+        if self.release.is_some(){return 152.}
+        if self.heading.is_some(){return 104.}
         if self.sep && self.label.is_empty() {
             SEP_H // the hairline
         } else if self.is_note() {
@@ -1068,7 +1083,7 @@ impl TableView {
             if gi != i || gi < 0 || !self.rows_at(gi).selectable() {
                 return;
             }
-            let sy = top0 + cy - scroll;
+            let sy = top0 + cy - if cy<self.pinned(){0.}else{scroll};
             let h = self.rows_at(gi).height_in(self.tall_row_h());
             out = Some(Rect::new(frame.x + SIDE, sy, frame.w - 2.0 * SIDE, h));
         });
@@ -1110,7 +1125,8 @@ impl TableView {
             if gi < 0 || !self.rows_at(gi).selectable() {
                 return; // headers and grouping hairlines are not click targets
             }
-            let sy = top0 + cy - scroll;
+            let sy = top0 + cy - if cy<self.pinned(){0.}else{scroll};
+            if cy>=self.pinned() && self.pinned()>0. && my<top0+self.pinned(){return;}
             if my >= sy && my <= sy + self.rows_at(gi).height_in(self.tall_row_h()) {
                 hit = Some(gi);
             }
@@ -1759,6 +1775,9 @@ impl TableView {
         }
     }
 
+    fn pinned(&self)->f32{
+        if self.sections.first().and_then(|s|s.rows.first()).is_some_and(|r|r.heading.is_some()){104.+ROW_H}else{0.}
+    }
     fn row_top(&self, target: i32) -> f32 {
         let mut out = 0.0;
         self.walk(|y, gi, _| {
@@ -1808,14 +1827,21 @@ impl TableView {
         let content_h = self.content_h();
         let max_scroll = (content_h - visible_h).max(0.0);
         let mut sc = self.scroll.pos;
+        let pinned=self.pinned();
+        if pinned>0. {
+            if self.sel<3 {sc=0.} else {
+                sc=sc.min(top-pinned-8.).max(top+rh+8.-visible_h);
+            }
+        } else {
         if top - rh < sc {
             sc = top - rh;
         }
         if top + 2.0 * rh > sc + visible_h {
             sc = top + 2.0 * rh - visible_h;
         }
+        }
         sc = sc.clamp(0.0, max_scroll);
-        self.scroll.step(sc, 300.0, dt);
+        self.scroll.step(sc, if pinned>0. {440.} else {300.}, dt);
         self.step_glide(dt);
         self.step_lift(dt);
     }
@@ -2045,7 +2071,7 @@ impl TableView {
             frame.w - 2.0 * SIDE,
             (py1 - py0).max(1.0),
         );
-        if self.shared_pill() && pill.y + pill.h > vis_top && pill.y < vis_bot {
+        if self.pinned()==0. && self.shared_pill() && pill.y + pill.h > vis_top && pill.y < vis_bot {
             // fades with its row's ink under the top edge (focus keeps a row of context above it,
             // so this only shows while the scroll is still catching up)
             let fade = Self::top_edge_alpha(py0 - PILL_INSET + ROW_INK_PAD, vis_top);
@@ -2064,7 +2090,7 @@ impl TableView {
         let paint = |cy: f32, gi: i32, si: usize, late: bool| {
             // ONE alpha over the whole group (see `Section::dim`) — pushed here, at the top of the
             // walk, so header, accessory, rows, marks and read-outs can never dim out of step.
-            let sy = top0 + cy - scroll;
+            let sy = top0 + cy - if cy<self.pinned(){0.}else{scroll};
             let p = self.event_painter(p, gi, si);
             if gi == WALK_DIVIDER {
                 // the hairline between this section and the one above, headed or not, centred in
@@ -2166,9 +2192,13 @@ impl TableView {
             if sy + h < vis_top || sy > vis_bot {
                 return; // fully scrolled out; a partial edge row is drawn and scissor-clipped to `frame`
             }
+            let pinned=self.pinned();
+            let boundary=if pinned>0. && gi>=2{top0+pinned}else{vis_top};
+            if sy+h<=boundary{return}
+            let _cards_clip=(boundary>vis_top).then(||crate::screen::ClipScope::open_in(p,Rect::new(frame.x,boundary,frame.w,vis_bot-boundary)));
             // …dissolved under the TOP edge, and (a panel's rows only) faded out at the BOTTOM edge
             // before the scissor can reach its ink
-            let edge = bottom_alpha(sy + h - ROW_INK_PAD, ROW_INK_PAD) * Self::top_edge_alpha(sy + ROW_INK_PAD, vis_top);
+            let edge = bottom_alpha(sy + h - ROW_INK_PAD, ROW_INK_PAD) * Self::top_edge_alpha(sy + ROW_INK_PAD, if pinned>0. {boundary-TOP_PAD} else {boundary});
             if edge <= 0.0 {
                 return;
             }
@@ -2178,6 +2208,11 @@ impl TableView {
             let p = p.translate(0.0, self.glide_at(gi));
             // Source cards keep light ink on the native frosted panel. Their neutral
             // focus belongs to the card, independent of the filter controls' pill.
+            if row.segments.is_some() || row.release.is_some(){
+                paint_picker(p,row,Rect::new(frame.x+SIDE,sy,frame.w-2.*SIDE,h),self.list_focused && self.sel==gi,self.solid_cards,measure,
+                    if gi==0 && self.sel>=2 && self.sel<self.n_rows(){self.rows_at(self.sel).release.as_deref()}else{None});
+                return;
+            }
             if row.playback_card {
                 let focused = self.list_focused && self.sel == gi;
                 let fill = theme::stream_card_fill(self.solid_cards, focused);
@@ -2384,25 +2419,7 @@ impl TableView {
             // such as a subtitle release can be read in full. Every other row elides as before.
             let (msz, mbold) = if two_line { (tsz, tbold) } else { (lsz, lbold) };
             let full_w = if focused { measure.width_str(&row.label, msz, mbold != 0) } else { 0.0 };
-            if let Some((tabs, selected)) = &row.segments {
-                let visible = tabs.len().min(if tabs.len() == 5 { 5 } else { 4 });
-                let width = text_w / visible.max(1) as f32;
-                let start = selected.saturating_sub(visible.saturating_sub(1));
-                for (i, name) in tabs.iter().enumerate().skip(start).take(visible) {
-                    let x = label_x + (i-start) as f32 * width;
-                    let size = if measure.width_str(name,theme::size::CAPTION,true)>width-14. {
-                        theme::size::CAPTION-2
-                    } else {theme::size::CAPTION};
-                    let label = plx_gfx::text::elide_by(name, width-14., false, |t| measure.width_str(t,size,true));
-                    if let Ok(cs) = CString::new(label) {
-                        let (top, baseline) = plx_gfx::text::text_cap_band(size,1);
-                        row_text(p,&cs,x,cyc-(top+baseline)*0.5,size,label_ink,1,true,measure);
-                    }
-                    if i == *selected {
-                        p.rect(Rect::new(x,sy+h-9.,width-16.,3.),1.5,label_ink,label_ink,0.);
-                    }
-                }
-            } else if focused && full_w > text_w {
+            if focused && full_w > text_w {
                 let m = crate::marquee::ROW;
                 let t_ms = m.phase(ROW_MARQUEE.with(|c| c.read(&row.label)), full_w, text_w);
                 m.report(t_ms, full_w, text_w);
@@ -3944,4 +3961,255 @@ fn row_text(
     if let Ok(cs) = CString::new(&s[start..]) {
         p.text(cs.as_ptr(), x, y, size, ink, 0, bold);
     }
+}
+
+// Fork Nuvio: small monochrome masks use the same cached vector path as the TV controls.
+const FLASH:&str=r##"<svg width="24" height="32" viewBox="0 0 24 32"><path fill="#fff" d="M16 0L1 19H10L7 32L23 12H14Z"/></svg>"##;
+const DOUBLE_D:&str=r##"<svg width="56" height="38" viewBox="0 0 56 38"><path fill="#fff" d="M0 0H7A19 19 0 0 1 7 38H0Z M56 0H49A19 19 0 0 0 49 38H56Z"/></svg>"##;
+const DISC:&str=r##"<svg width="68" height="36" viewBox="0 0 68 36"><path fill="#fff" fill-rule="evenodd" d="M24 1H59Q68 1 67 9Q65 27 45 35H17Q44 29 50 12Q54 4 45 4H22Z M9 4H26L20 14Q41 10 45 18C49 30 2 34 1 23Q1 18 9 4Z M13 21C13 25 34 23 34 19C34 15 13 18 13 21Z"/></svg>"##;
+
+const PICK_SCREEN: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 4H22V17H2ZM8 21H16M12 17V21" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_REMUX: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 10A9 9 0 0 1 20 7V2M20 7H15M21 14A9 9 0 0 1 4 17V22M4 17H9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_CHIP: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_WEB: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M8 18C-2 18 0 7 6 8C8 -1 20 3 19 9C26 11 23 18 17 18M12 11V21M8 17L12 21L16 17" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_VOICE: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 9H6L12 4V20L6 15H2ZM16 8Q20 12 16 16M19 5Q26 12 19 19" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_WAVE: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 10V14M7 6V18M12 2V22M17 6V18M22 10V14" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_RECORD: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 5H16V19H2ZM16 10L22 6V18L16 14M7 12A2 2 0 1 0 11 12A2 2 0 1 0 7 12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const PICK_INDEX: &str = r##"<svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 6L12 2L22 6L12 10ZM2 12L12 16L22 12M2 18L12 22L22 18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+fn paint_picker(
+    p: Painter,
+    row: &Row,
+    r: Rect,
+    focus: bool,
+    solid: bool,
+    m: &dyn plx_machine::machine::Measure,
+    current: Option<&ReleaseCard>,
+) {
+    let white = [1., 1., 1., 1.];
+    let muted = [0.76, 0.79, 0.84, 1.];
+    let icon = |svg: &str, x: f32, y: f32, w: f32, h: f32| {
+        crate::icons::draw_svg_exact(
+            p,
+            crate::icons::Svg::new(svg),
+            Rect::new(r.x + x, r.y + y, w, h),
+            white,
+        );
+    };
+    let text = |s: &str, x: f32, y: f32, w: f32, size: i32, bold: i32, ink: [f32; 4]| {
+        let label =
+            plx_gfx::text::elide_by(s, w.max(0.), false, |v| m.width_str(v, size, bold != 0));
+        if let Ok(cs) = std::ffi::CString::new(label) {
+            let (a, b) = plx_gfx::text::text_cap_band(size, bold);
+            row_text(
+                p,
+                &cs,
+                r.x + x,
+                r.y + y - (a + b) * 0.5,
+                size,
+                ink,
+                bold,
+                false,
+                m,
+            )
+        }
+    };
+    if let Some((names, sel)) = &row.segments {
+        let tabs = row.heading.is_some();
+        if let Some(title) = &row.heading {
+            let mut reserve = 0.;
+            if let Some(c) = current {
+                if let Some((name, _)) = c.providers.get(c.selected) {
+                    let label = if c.providers.len() > 1 {
+                        format!(
+                            "‹  {}   {} / {}  ›",
+                            name,
+                            c.selected + 1,
+                            c.providers.len()
+                        )
+                    } else {
+                        name.clone()
+                    };
+                    let w = m.width_str(&label, 23, true).min(400.);
+                    text(&label, r.w - w - 24., 21., w + 1., 23, 1, white);
+                    reserve = w + 32.;
+                }
+            }
+            text(
+                if title.is_empty() {
+                    "Fontes de reprodução"
+                } else {
+                    title
+                },
+                20.,
+                21.,
+                r.w - 40. - reserve,
+                31,
+                1,
+                white,
+            )
+        }
+        let n = if tabs { 4 } else { 6 };
+        let w = r.w / n as f32;
+        let y = r.h - 30.;
+        for (slot, (i, name)) in names
+            .iter()
+            .enumerate()
+            .skip(sel.saturating_sub(n - 1))
+            .take(n)
+            .enumerate()
+        {
+            let x = slot as f32 * w;
+            let active = i == *sel && focus;
+            let fill = if active { white } else { [1., 1., 1., 0.09] };
+            if !tabs || active {
+                p.rrect(
+                    Rect::new(r.x + x + 4., r.y + y - 23., w - 8., 46.),
+                    23.,
+                    23.,
+                    fill,
+                )
+            }
+            let size = if tabs { 23 } else { 20 };
+            let dx = ((w - m.width_str(name, size, true)) * 0.5).max(11.);
+            text(
+                name,
+                x + dx,
+                y,
+                w - 22.,
+                size,
+                1,
+                if active {
+                    [0.06, 0.07, 0.08, 1.]
+                } else {
+                    white
+                },
+            );
+            if i == *sel && tabs && !focus {
+                p.rrect(
+                    Rect::new(r.x + x + dx, r.y + y + 20., w - 2. * dx, 3.),
+                    1.,
+                    1.,
+                    white,
+                )
+            }
+        }
+        return;
+    }
+    let Some(c) = &row.release else { return };
+    p.rrect(
+        Rect::new(r.x, r.y + 4., r.w, r.h - 8.),
+        20.,
+        20.,
+        theme::stream_card_fill(solid, focus),
+    );
+    if focus {
+        p.rrect(Rect::new(r.x + 4., r.y + 24., 6., r.h - 48.), 3., 3., white);
+        p.rrect(
+            Rect::new(r.x, r.y + 4., r.w, r.h - 8.),
+            20.,
+            20.,
+            [1., 1., 1., 0.10],
+        );
+    }
+    let mut x = 26.;
+    if c.providers.get(c.selected).is_some_and(|v| v.1) {
+        icon(FLASH, x, 18., 21., 29.);
+        x += 34.;
+    }
+    let sw = m.width_str(&c.stats, 24, true).min(380.);
+    let end = r.w - sw - 50.;
+    for (i, part) in row.label.split(" • ").enumerate() {
+        let glyph = match part {
+            "4K" | "1080p" | "720p" | "480p" | "2160p" => PICK_SCREEN,
+            "REMUX" => PICK_REMUX,
+            "WEB-DL" | "WEBRIP" => PICK_WEB,
+            "HEVC" | "AVC" | "AV1" | "H.264" | "H.265" | "H264" | "H265" => PICK_CHIP,
+            "CAM" | "HDCAM" | "Gravação" => PICK_RECORD,
+            "Indexes" | "Indexador" => PICK_INDEX,
+            _ => "",
+        };
+        if i > 0 {
+            if end-x < 100. { break; }
+            text("•", x+9., 33., 22., 25, 1, white);
+            x += 34.;
+        }
+        if !glyph.is_empty() && end-x > 65. {
+            icon(glyph,x,19.,28.,28.);
+            x += 36.;
+        }
+        text(part,x,33.,end-x,31,1,white);
+        x += m.width_str(part,31,true);
+    }
+    text(&c.stats, r.w - 26. - sw, 33., sw + 1., 24, 1, white);
+    x = 26.;
+    if !c.lang.is_empty() {
+        icon(PICK_VOICE,x,67.,26.,26.);
+        x += 34.;
+        let w = m.width_str(&c.lang, 25, true).min(265.);
+        text(&c.lang, x, 80., w + 1., 25, 1, white);
+        x += w + 26.;
+    }
+    let right = if c.best { r.w - 216. } else { r.w - 24. };
+    if c.best {
+        p.rrect(
+            Rect::new(r.x + r.w - 198., r.y + 61., 174., 38.),
+            19.,
+            19.,
+            [1., 1., 1., 0.15],
+        );
+        text("Melhor opção", r.w - 181., 80., 144., 21, 1, white);
+    }
+    for fact in c.facts.split("   ").filter(|s| !s.is_empty()) {
+        let w = match fact {
+            "Dolby Vision" | "Atmos" => 116.,
+            "Blu-ray" => 66.,
+            _ if fact.starts_with("HDR") => m.width_str(fact, 22, true) + 22.,
+            _ => m.width_str(fact, 22, true) + 32.,
+        };
+        if x + w > right {
+            continue;
+        }
+        match fact {
+            "Dolby Vision" | "Atmos" => {
+                icon(DOUBLE_D, x, 59., 37., 25.);
+                text("Dolby", x + 43., 71., 75., 25, 1, white);
+                text(
+                    if fact == "Atmos" {
+                        "A T M O S"
+                    } else {
+                        "V I S I O N"
+                    },
+                    x + 17.,
+                    95.,
+                    100.,
+                    16,
+                    1,
+                    white,
+                );
+            }
+            "Blu-ray" => icon(DISC, x, 63., 66., 35.),
+            _ if !fact.starts_with("HDR") => {
+                let glyph = match fact {
+                    "Gravação" => PICK_RECORD,
+                    "Indexes" => PICK_INDEX,
+                    "7.1" | "5.1" | "2.0" => PICK_VOICE,
+                    _ => PICK_WAVE,
+                };
+                icon(glyph,x,68.,24.,24.);
+                text(fact,x+30.,80.,w-29.,22,1,white);
+            }
+            _ => {
+                p.rrect(
+                    Rect::new(r.x + x, r.y + 62., w, 36.),
+                    8.,
+                    8.,
+                    [1., 1., 1., 0.12],
+                );
+                text(fact, x + 11., 80., w - 20., 22, 1, white);
+            }
+        }
+        x += w + 18.;
+    }
+    text(&row.detail, 26., 125., r.w - 52., 21, 0, muted);
 }

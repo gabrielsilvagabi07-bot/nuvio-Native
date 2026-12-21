@@ -908,6 +908,13 @@ impl<P: Copy, Id: PartialEq + Clone, A: Clone> Menu<P, Id, A> {
         &self.form
     }
 
+    // Fork Nuvio: rotate a provider in an existing release without replacing the form.
+    pub fn release_row_mut(&mut self, index: usize) -> Option<&mut crate::table::Row> {
+        let row = self.form.table.sections.first_mut()?.rows.get_mut(index)?;
+        row.release.as_ref()?;
+        Some(row)
+    }
+
     /// The form, for a test that arranges rows without a build.
     #[cfg(any(test, feature = "test-support"))]
     pub fn form_mut(&mut self) -> &mut FormTable<Id, A, P> {

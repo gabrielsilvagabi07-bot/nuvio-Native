@@ -744,10 +744,11 @@ pub enum StreamFilter {
     Portuguese,
     Uhd,
     FullHd,
+    Hdr,
 }
 
 impl StreamFilter {
-    pub const ALL: [Self; 5] = [Self::Mp4, Self::Cached, Self::Portuguese, Self::Uhd, Self::FullHd];
+    pub const ALL: [Self; 6] = [Self::Mp4, Self::Cached, Self::Portuguese, Self::Uhd, Self::FullHd, Self::Hdr];
 
     pub fn label(self) -> &'static str {
         use plx_os::i18n::msg;
@@ -757,6 +758,7 @@ impl StreamFilter {
             Self::Portuguese => msg::browse_streams_filter_portuguese(),
             Self::Uhd => "4K",
             Self::FullHd => "1080p",
+            Self::Hdr => "HDR",
         }
     }
 
@@ -783,6 +785,7 @@ impl StreamFilters {
 
     pub fn matches(self, stream: &plx_plex::plex::nuvio::StreamChoice) -> bool {
         use StreamFilter::*;
+        if self.active(Hdr) && matches!(stream.hdr.to_ascii_lowercase().as_str(), ""|"none"|"sdr"|"unknown") { return false; }
         if self.active(Mp4) && !stream.container.eq_ignore_ascii_case("mp4") {
             return false;
         }
