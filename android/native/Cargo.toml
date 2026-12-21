@@ -1,0 +1,18 @@
+[package]
+name = "nuvio_android"
+edition = "2021"
+version = "0.3.9"
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "bridge.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jni = "0.21"
+
+[profile.release]
+strip = true
+opt-level = "s"
