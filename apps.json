@@ -1,0 +1,27 @@
+{
+  "packages": [
+    {
+      "id": "com.nuvionative.app",
+      "title": "Nuvio Native",
+      "iconUri": "https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/webos-updates/icon.png",
+      "manifestUrl": "https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/webos-updates/manifest.json",
+      "manifest": {
+        "id": "com.nuvionative.app",
+        "title": "Nuvio Native",
+        "version": "0.3.9",
+        "type": "native",
+        "appDescription": "Nuvio Native para LG webOS",
+        "rootRequired": false,
+        "sourceUrl": "https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/source/0.3.9",
+        "iconUri": "https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/webos-updates/icon.png",
+        "ipkUrl": "https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/b3e058e7c6a53a2f6a5404fcb52bb2c1c10515bf/com.nuvionative.app_0.3.9_arm.ipk",
+        "ipkHash": {
+          "sha256": "c51b273c8dc877e80181521c874800863fe9d9c480e64d8a1906c8ac94dda386"
+        },
+        "ipkSize": 28590124
+      },
+      "shortDescription": "Nuvio Native para LG webOS",
+      "category": "video"
+    }
+  ]
+}
