@@ -246,7 +246,9 @@ class Fixture:
                 row["fileIdx"] = 0
             else:
                 row["url"] = (
-                    f"{self.base(port)}/media/{self.args.media_name}" if self.args.media_name else
+                    f"{self.base(port)}/media/{self.args.media_name}"
+                    + (f"?variant={i}" if getattr(self.args, "distinct_media", False) else "")
+                    if self.args.media_name else
                     f"{self.base(port)}/missing/{item_id}.mp4")
             rows.append(row)
             if getattr(self.args, "rich_sources", False):
@@ -455,6 +457,7 @@ def parse_args(argv: list[str]):
     p.add_argument("--per-page", type=int, default=100)
     p.add_argument("--featured", default="tt33764258")
     p.add_argument("--media", help="local MP4 served with Range support")
+    p.add_argument("--distinct-media", action="store_true", help="give each audio candidate its own URL")
     p.add_argument("--rich-sources", action="store_true", help="grouped files from multiple simulated providers")
     p.add_argument("--sources", type=int, default=8, help="source rows in the detail picker")
     p.add_argument("--torrent-sources", action="store_true",

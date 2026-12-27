@@ -1205,17 +1205,19 @@ pub fn apply_with(media: &mut Value, p: &ProbeInfo, pref: &AudioLanguage) {
     // guess therefore contradicts the container beside it, and the stream is handed to the TV
     // pipeline as a container it is not: `container_of` answers `mkv` for an addon URL with no
     // file name, so a live HLS channel reached the pipeline as Matroska and refused to start.
-    if let Some(ext) = part_ext(&p.container) {
-        let key = media["Part"][0]["key"].as_str().unwrap_or_default().to_string();
-        if let Some(rewritten) = with_part_ext(&key, ext) {
-            media["Part"][0]["key"] = json!(rewritten);
-        }
+    let key = media["Part"][0]["key"].as_str().unwrap_or_default();
+    if let Some(rewritten) = probed_part_path(key, &p.container) {
+        media["Part"][0]["key"] = json!(rewritten);
     }
     media["Part"][0]["Stream"] = Value::Array(streams);
 }
 
 /// The file extension a probed container is served under; `None` for a container this fork has no
 /// spelling for, which leaves the key exactly as the addon's own naming produced it.
+pub(crate) fn probed_part_path(key: &str, container: &str) -> Option<String> {
+    with_part_ext(key, part_ext(container)?)
+}
+
 fn part_ext(container: &str) -> Option<&'static str> {
     Some(match container {
         "hls" => "m3u8",

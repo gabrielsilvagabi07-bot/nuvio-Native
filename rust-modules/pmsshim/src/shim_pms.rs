@@ -8557,7 +8557,12 @@ impl Shim {
             probe.audio.iter().find(|track| track.default && track.decodable)
                 .or_else(|| probe.audio.iter().find(|track| track.decodable))
         }).map(|track| track.codec.as_str()).or(primary.info.audio_codec.as_deref());
-        let part_path = shim_media::part_path(part, primary);
+        // Match the exact Part key given to the player after container probing.
+        // An addon may advertise MKV for a URL that actually serves MP4.
+        let guessed = shim_media::part_path(part, primary);
+        let part_path = reference.as_ref()
+            .and_then(|probe| crate::shim_probe::probed_part_path(&guessed, &probe.container))
+            .unwrap_or(guessed);
         let mut visited = HashSet::new();
         // Compute hints once per addon batch. Actual track metadata still decides eligibility.
         if scan.ranked_count != ranked.streams.len() {

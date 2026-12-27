@@ -60,6 +60,30 @@
       }
     },
     {
+      "name": "fork-episode-external-audio",
+      "behavior": true,
+      "screen": "home",
+      "route": "detail",
+      "settle_s": 10,
+      "run_s": 6,
+      "key_gap": 2,
+      "keys": [
+        "press:home.shelf.1.card.0", "press:detail.episodes.still.0",
+        "press:alt.row.2", "press:player.control.audio", "down", "ok"
+      ],
+      "triggers": ["clocksink"],
+      "mock_addon_args": [
+        "--movies", "30", "--shows", "2", "--home-hubs", "1", "--lead-series",
+        "--sources", "13", "--distinct-media", "--subs-per-lang", "4",
+        "--languages", "eng,alb,ind,spa", "--media", "@FIXTURE_MEDIA@"
+      ],
+      "expect_lines": ["tracks=12 complete=true", "switch_audio_native", "dash: external audio find_stream_info"],
+      "a11y_checks": [],
+      "note": "Use a single-audio AAC MP4. The fixture advertises MKV. Verify external audio opens despite the corrected extension.",
+      "host_engine": true,
+      "local_tmdb": true
+    },
+    {
       "name": "fork-episode-click",
       "behavior": true,
       "screen": "home",
