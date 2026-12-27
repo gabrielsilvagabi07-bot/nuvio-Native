@@ -927,18 +927,24 @@ impl ProbeCache {
     }
 
     pub fn cached_alternate_audio(&self, url: &str) -> Option<Result<ProbeInfo, String>> {
-        self.cached(url).or_else(|| self.cached_keyed(&format!("alternate-audio:{}", cache_key(url))))
+        // Addons often route different files through the same path with a query.
+        // Never let a failed redirect or a different file mask the next candidate.
+        self.cached_keyed(&format!("alternate-audio:{url}")).or_else(|| {
+            if url.contains('?') { None } else { self.cached(url).filter(Result::is_ok) }
+        })
     }
 
     pub fn probe_alternate_audio(&self, url: &str) -> Option<Result<ProbeInfo, String>> {
-        self.probe_with_deadline(&format!("alternate-audio:{}", cache_key(url)), url, Duration::from_secs(8))
+        self.probe_with_deadline(&format!("alternate-audio:{url}"), url, Duration::from_secs(5))
     }
 
     fn probe_with_deadline(&self, key: &str, url: &str, deadline: Duration) -> Option<Result<ProbeInfo, String>> {
         if let Some(r) = self.cached_keyed(key) {
             return Some(r);
         }
-        let prober = self.prober.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let alternate = key.starts_with("alternate-audio:");
+        let head = if alternate { self.head_prober.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
+        let prober = head.or_else(|| self.prober.lock().unwrap_or_else(|e| e.into_inner()).clone())?;
         let gate = self.inflight.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().clone();
         let _held = gate.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = self.cached_keyed(key) {
@@ -950,7 +956,8 @@ impl ProbeCache {
         // would freeze the shelf as empty. A content key never caches a failure either: the same
         // file becomes readable the moment the swarm delivers its header, and freezing that refusal
         // would turn a slow start into a permanent one.
-        let cacheable = r.is_ok() || (!content && (!url.contains("googlevideo.com") || key.starts_with("alternate-audio:")));
+        // Failed alternate probes live only in the active scan. Reopening retries them.
+        let cacheable = r.is_ok() || (!alternate && !content && !url.contains("googlevideo.com"));
         if cacheable {
             let mut g = self.core.done.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();

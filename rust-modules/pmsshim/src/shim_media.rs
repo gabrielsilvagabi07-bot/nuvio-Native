@@ -482,7 +482,7 @@ pub fn media_json(rk: RatingKey, idx: usize, c: &Classified, duration_ms: i64, s
 }
 
 // Classify only explicit Portuguese audio tags carried in source text.
-fn advertised_languages(c: &Classified) -> Vec<&'static str> {
+pub(crate) fn advertised_languages(c: &Classified) -> Vec<&'static str> {
     let mut langs = Vec::new();
     for value in [
         c.stream.name.as_deref(),

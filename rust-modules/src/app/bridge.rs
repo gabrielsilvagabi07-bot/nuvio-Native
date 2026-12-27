@@ -4700,7 +4700,7 @@ impl Bridge<'_> {
         let spawned = match request {
             NuvioReq::AlternateAudio { sid, part, delay, .. } => plx_base::task::spawn("nuvio-alternate-audio", move || {
                 if delay { std::thread::sleep(std::time::Duration::from_millis(400)); }
-                let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_alternate_audio(part));
+                let list = plx_plex::plex::client_for(sid).and_then(|c| c.nuvio_alternate_audio(part, !delay));
                 emit(NuvioResult::AlternateAudio(list));
             }),
             // Fork Nuvio: `retry` bypasses the shim's fault backoff for an explicit viewer

@@ -117,9 +117,9 @@ pub struct AlternateAudioSource {
 }
 
 impl Client {
-    pub fn nuvio_alternate_audio(&self, part: i64) -> Option<AlternateAudio> {
+    pub fn nuvio_alternate_audio(&self, part: i64, restart: bool) -> Option<AlternateAudio> {
         if !self.is_nuvio() { return None; }
-        let path = QueryBuilder::new("/nuvio/alternate-audio").int("part", part).build();
+        let path = QueryBuilder::new("/nuvio/alternate-audio").int("part", part).int("restart", i64::from(restart)).build();
         serde_json::from_slice(&self.get_bytes(&path)?).ok()
     }
 

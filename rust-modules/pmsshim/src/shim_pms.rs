@@ -1670,6 +1670,12 @@ impl TorrentWarmState {
 mod shim_home_rows;
 #[derive(Default)]
 struct AlternateAudioScan {
+    queue: std::collections::VecDeque<String>,
+    last_progress: Option<Instant>,
+    started: Option<Instant>,
+    last_poll: Option<Instant>,
+    priority: HashMap<usize, (bool, bool)>,
+    ranked_count: usize,
     part: i64,
     identity: Arc<()>,
     reference: Option<crate::shim_probe::ProbeInfo>,
@@ -8522,20 +8528,25 @@ impl Shim {
         let Some(ident) = self.keys.ident(rk).or_else(|| synthetic_ident(rk)) else {
             return Response::not_found();
         };
-        let ranked = self.ranked(rk, &ident, None, Duration::ZERO, false);
+        let ranked = self.ranked_inner(rk, &ident, None, Duration::ZERO, false, false);
+        let mut scan = self.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if scan.part != part || req.q("restart") == Some("1")
+            || scan.last_poll.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
+            *scan = AlternateAudioScan { part, started: Some(now), ..Default::default() };
+        }
+        scan.last_poll = Some(now);
+        let elapsed = scan.started.get_or_insert(now).elapsed();
+        let expired = scan.last_progress.get_or_insert(now).elapsed() >= Duration::from_secs(20);
         let primary = if index == BEST_PART {
             ranked.streams.first()
         } else {
             ranked.streams.iter().find(|(i, _)| *i == index)
         };
         let Some((_, primary)) = primary else {
-            return Response::json(&json!({"complete": ranked.done, "tracks": []}));
+            return Response::json(&json!({"complete": ranked.done || expired, "tracks": []}));
         };
         let primary_url = self.cached_open_url(rk, &primary.url).unwrap_or_else(|| primary.url.clone());
-        let mut scan = self.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
-        if scan.part != part {
-            *scan = AlternateAudioScan { part, ..Default::default() };
-        }
         if scan.reference.is_none() {
             scan.reference = self.probes.cached_for(&primary.url, primary.stream.file_idx, &primary_url)
                 .and_then(Result::ok);
@@ -8548,7 +8559,16 @@ impl Shim {
         }).map(|track| track.codec.as_str()).or(primary.info.audio_codec.as_deref());
         let part_path = shim_media::part_path(part, primary);
         let mut visited = HashSet::new();
-        let mut pending = Vec::with_capacity(2);
+        // Compute hints once per addon batch. Actual track metadata still decides eligibility.
+        if scan.ranked_count != ranked.streams.len() {
+            scan.ranked_count = ranked.streams.len();
+            scan.priority = ranked.streams.iter().map(|(i, c)| {
+                let wanted = if language.is_empty() { "pt" } else { language.as_str() };
+                (*i, (!shim_media::advertised_languages(c).contains(&wanted), !c.info.cached))
+            }).collect();
+        }
+        let mut pending = Vec::new();
+        let mut per_addon = HashMap::new();
         let mut incomplete = false;
         let mut tracks = Vec::new();
         let mut track_sources = serde_json::Map::new();
@@ -8557,7 +8577,7 @@ impl Shim {
             .unwrap_or_default();
         let torrent_server = self.torrent_server();
         // The video picker presents a bounded ranking. Audio discovery walks the full addon slot.
-        for source in &sources {
+        for (arrival, source) in sources.iter().enumerate() {
             let Some(marker) = shim_media::playable_url(source, torrent_server.as_deref()) else { continue };
             let torrent = marker.starts_with(shim_media::TORRENT_SCHEME);
             // A donor connection must leave the currently playing swarm alive.
@@ -8575,8 +8595,11 @@ impl Shim {
                     Some(result) => { scan.results.insert(url.clone(), donor_probe(result)); }
                     None if !torrent && self.probes.has_prober() => {
                         incomplete = true;
-                        if pending.len() < 2 && !scan.inflight.contains(&url) {
-                            pending.push(url);
+                        if !expired && !scan.inflight.contains(&url) {
+                            let priority = scan.priority.get(&arrival).copied().unwrap_or((true, true));
+                            let count = per_addon.entry((&source.addon_id, priority)).or_insert(0usize);
+                            pending.push((priority, *count, url));
+                            *count += 1;
                         }
                         continue;
                     }
@@ -8616,35 +8639,57 @@ impl Shim {
         }
         scan.results.retain(|url, _| visited.contains(url));
         if let Some(shim) = self.me.get().and_then(std::sync::Weak::upgrade) {
-            for url in pending {
+            // Interleave providers so a long list of slow redirects cannot take all
+            // worker slots indefinitely. Keep the video playback network budget intact.
+            pending.sort_by_key(|(priority, count, _)| (*count, *priority));
+            // Polls collect batches and refresh priorities. Workers drain the shared
+            // queue independently, without a UI round trip per source.
+            scan.queue = pending.into_iter().map(|(_, _, url)| url).collect();
+            while let Some(url) = scan.queue.front().cloned() {
                 if PROBES.try_update(Ordering::AcqRel, Ordering::Relaxed, |active| {
-                    (active < 2).then_some(active + 1)
+                    (active < 4).then_some(active + 1)
                 }).is_err() {
                     break;
                 }
+                scan.queue.pop_front();
                 scan.inflight.insert(url.clone());
                 let worker = Arc::clone(&shim);
                 let identity = Arc::clone(&scan.identity);
-                let target = url.clone();
+                let mut target = url.clone();
                 let guard = self.worker_guard();
                 if plx_base::task::spawn("alternate audio probe", move || {
                     let _guard = guard;
-                    let result = worker.probes.probe_alternate_audio(&target);
-                    let mut scan = worker.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
-                    if Arc::ptr_eq(&scan.identity, &identity) && scan.inflight.remove(&target) {
-                        if let Some(result) = result {
-                            scan.results.insert(target, donor_probe(result));
-                        }
+                    struct Permit;
+                    impl Drop for Permit {
+                        fn drop(&mut self) { PROBES.fetch_sub(1, Ordering::Release); }
                     }
-                    PROBES.fetch_sub(1, Ordering::Release);
+                    let _permit = Permit;
+                    loop {
+                        let result = worker.probes.probe_alternate_audio(&target);
+                        let mut scan = worker.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+                        if !Arc::ptr_eq(&scan.identity, &identity) { break; }
+                        scan.inflight.remove(&target);
+                        scan.results.insert(target, result.and_then(donor_probe));
+                        scan.last_progress = Some(Instant::now());
+                        if scan.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { break; }
+                        let Some(next) = scan.queue.pop_front() else { break };
+                        target = next;
+                        scan.inflight.insert(target.clone());
+                    }
                 }).is_none() {
                     scan.inflight.remove(&url);
+                    scan.results.insert(url, None);
                     PROBES.fetch_sub(1, Ordering::Release);
                 }
             }
         }
+        let complete = expired || (ranked.done && !incomplete);
+        if complete || elapsed < Duration::from_millis(100) {
+            plx_base::eventlog::log(&format!(
+                "alternate-audio: sources={} checked={} inflight={} tracks={} complete={} timeout={} ms={}",
+                visited.len(), scan.results.len(), scan.inflight.len(), tracks.len(), complete, expired, elapsed.as_millis()));
+        }
         drop(scan);
-        let complete = ranked.done && !incomplete;
         tracks.sort_by_key(|(compatibility, _)| *compatibility);
         Response::json(&json!({"complete": complete, "sources": track_sources,
             "tracks": tracks.into_iter().map(|(_, track)| track).collect::<Vec<_>>()}))
@@ -11925,6 +11970,12 @@ impl Shim {
             // The fallback map is in-memory only: after a restart a synthetic key still has to
             // resolve, or a title the user can see refuses to play.
             .or_else(|| synthetic_ident(rk))?;
+        // Start the existing single-flight addon fanout in parallel with a cold
+        // movie detail fetch. No listings, playback probes or TMDB translations.
+        if warm && probe_index.is_none() && matches!(&ident,
+            Ident::Title { type_, id } if type_ == "movie" && id.starts_with("tt")) {
+            let _ = self.slot(rk, &ident);
+        }
         let mut row = match fallback {
             Some(movie) => self.tmdb_fallback_row(&movie, rk),
             None => match self.row(rk) {
@@ -15564,7 +15615,16 @@ impl Shim {
                 // building the whole row (`photo_art_cheap`). A cache miss — including a
                 // synthetic key, which has no cached meta — keeps the legacy build below,
                 // addon meta fetch included, so cold-cache answers are unchanged.
-                let cheap = rk.parse::<RatingKey>().ok().and_then(|n| self.photo_art_cheap(n, kind));
+                let cheap = rk.parse::<RatingKey>().ok().and_then(|n| {
+                    self.photo_art_cheap(n, kind).or_else(|| {
+                        // A cold metadata cache can still have the original catalog artwork.
+                        // Never turn a missing field into a permanent miss.
+                        let cards = self.handoff_state.cards.lock().unwrap_or_else(|e| e.into_inner());
+                        let url = cards.get(&n)?.get(kind)?.as_str()?;
+                        (url.starts_with("https://") || url.starts_with("http://"))
+                            .then(|| Some(url.to_owned()))
+                    })
+                });
                 match cheap {
                     Some(field) => field,
                     None => {
@@ -15667,13 +15727,19 @@ impl Shim {
             .filter(|candidate| drawable_logo(candidate))
             .collect();
         let mut status = 502;
-        for url in urls {
+        let started = Instant::now();
+        let last = urls.len().saturating_sub(1);
+        for (i, url) in urls.into_iter().enumerate() {
+            // A stalled size variant must leave time for the original and the fallback.
+            let remaining = Duration::from_secs(12).saturating_sub(started.elapsed());
+            if remaining < Duration::from_millis(100) { break; }
+            let limit = if i == last { remaining } else { remaining.min(Duration::from_secs(4)) };
             if let Some(r) = plx_net::net::request(
                 &url,
                 &[],
                 "GET",
                 None,
-                plx_net::net::API,
+                plx_net::net::Timeouts { connect_s: 3, total_s: 0, total_ms: limit.as_millis() as _, ..plx_net::net::API },
                 true,
                 Some(12 << 20),
                 None,
@@ -18379,6 +18445,103 @@ mod enrich_cache_tests {
 #[cfg(test)]
 mod playback_regressions {
     use super::*;
+    static LIVE_AUDIO_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn alternate_audio_drains_parallel_queue_without_polling_or_waiting_for_slowest() {
+        let _serial = LIVE_AUDIO_TEST.lock().unwrap();
+        let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
+        shim.bind_self();
+        let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let done = completed.clone();
+        shim.probes.set_prober(Arc::new(|_, _| unreachable!()));
+        shim.probes.set_head_prober(Arc::new(move |url, _| {
+            if url.ends_with("/1") {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while done.load(Ordering::Acquire) < 11 && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            done.fetch_add(1, Ordering::Release);
+            Err("no audio".into())
+        }));
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt10101".into() });
+        let streams = (0..13).map(|i| Stream {
+            url: Some(format!("https://audio.invalid/{i}")), ..Default::default()
+        }).collect();
+        shim.stream_state.streams.lock().unwrap().insert(rk, Arc::new(StreamSlot {
+            started: Instant::now(), state: Mutex::new(SlotState {
+                streams, done: true, ..Default::default()
+            }), cv: Condvar::new()
+        }));
+        let req = Request {
+            method: "GET".into(), path: "/nuvio/alternate-audio".into(),
+            query: HashMap::from([("part".into(), (rk.0 * PART_STRIDE).to_string())]),
+            headers: HashMap::new(), body: vec![],
+        };
+        shim.handle(&req);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while completed.load(Ordering::Acquire) < 12 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(completed.load(Ordering::Acquire), 12);
+    }
+
+    #[test]
+    fn alternate_audio_uncached_movie_and_episode_skip_failed_redirect_and_finish() {
+        let _serial = LIVE_AUDIO_TEST.lock().unwrap();
+        let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
+        shim.bind_self();
+        shim.probes.set_prober(Arc::new(|_, _| panic!("donors must use bounded headers")));
+        shim.probes.set_head_prober(Arc::new(|url, limit| {
+            assert!(limit <= Duration::from_secs(5));
+            if url.ends_with("bad") { return Err("refused redirect".into()); }
+            Ok(crate::shim_probe::ProbeInfo {
+                container: "mkv".into(),
+                audio: vec![crate::shim_probe::Audio {
+                    language: "por".into(), codec: "aac".into(), decodable: true, ..Default::default()
+                }],
+                ..Default::default()
+            })
+        }));
+        for ident in [Ident::Title { type_: "movie".into(), id: "tt10000".into() },
+            Ident::Episode { series: "tt20000".into(), video: "tt20000:1:2".into() }] {
+            let rk = shim.keys.key_of(&ident);
+            let streams = ["main", "bad", "good"].into_iter().map(|key| Stream {
+                url: Some(format!("https://audio.invalid/{rk}/play?id={key}")),
+                addon_id: key.into(), addon_name: key.into(), ..Default::default()
+            }).collect();
+            shim.stream_state.streams.lock().unwrap().insert(rk, Arc::new(StreamSlot {
+                started: Instant::now(), state: Mutex::new(SlotState {
+                    streams, done: true, ..Default::default()
+                }), cv: Condvar::new()
+            }));
+            let mut req = Request {
+                method: "GET".into(), path: "/nuvio/alternate-audio".into(),
+                query: HashMap::from([("part".into(), (rk.0 * PART_STRIDE).to_string())]),
+                headers: HashMap::new(), body: vec![],
+            };
+            let read = |req: &Request| serde_json::from_slice::<Value>(&shim.handle(req).body).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let body = loop {
+                let body = read(&req);
+                if body["complete"] == true { break body; }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let tracks = body["tracks"].as_array().unwrap();
+            assert_eq!(tracks.len(), 1);
+            let key = tracks[0]["id"].as_i64().unwrap().to_string();
+            assert_eq!(body["sources"][key]["addon_id"], "good");
+            // A provider that never settles cannot leave the menu in search mode.
+            shim.stream_state.streams.lock().unwrap()[&rk].state.lock().unwrap().done = false;
+            shim.alternate_audio_scan.lock().unwrap().last_progress = Some(Instant::now() - Duration::from_secs(21));
+            assert_eq!(read(&req)["complete"], true);
+            req.query.insert("restart".into(), "1".into());
+            assert_eq!(read(&req)["complete"], false);
+        }
+    }
+
     #[test]
     fn alternate_audio_walks_past_the_video_picker_limit_and_prefers_matching_duration() {
         let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
@@ -19706,6 +19869,41 @@ mod playback_regressions {
             assert!(Instant::now() < deadline, "expected a background revalidate, calls={calls}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn photo_uses_catalog_art_without_waiting_for_title_meta() {
+        let image = b"\x89PNG\r\n\x1a\nfixture".to_vec();
+        let (base, _accepts, server) = counting_image_server(image.clone(), 1);
+        let meta = Meta {
+            id: "tt-cold".into(),
+            type_: "movie".into(),
+            name: "Cold".into(),
+            background: Some(format!("{base}/art.png")),
+            ..Default::default()
+        };
+        let backend = Arc::new(CountingMetaBackend {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            meta,
+        });
+        let shim = Arc::new(Shim::new(backend.clone(), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title {
+            type_: "movie".into(),
+            id: "tt-cold".into(),
+        });
+        shim.remember_card(rk, &json!({"art": format!("{base}/art.png")}));
+        assert!(shim.photo_art_cheap(rk, "art").is_none(), "a cold cache is not a cheap hit");
+        let response = shim.photo(&Request {
+            method: "GET".into(),
+            path: "/photo/:/transcode".into(),
+            query: HashMap::from([("url".into(), format!("/library/metadata/{rk}/art"))]),
+            headers: HashMap::new(),
+            body: vec![],
+        });
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, image);
+        assert_eq!(backend.calls.load(std::sync::atomic::Ordering::SeqCst), 0, "art should not fetch metadata");
+        server.join().unwrap();
     }
 
     #[test]

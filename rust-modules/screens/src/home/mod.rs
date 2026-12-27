@@ -858,6 +858,8 @@ pub struct HomeScreen {
     /// the page; cleared by a key's move and by a click, which bring the page back to the focused
     /// shelf. While set, the tick does not pull `grid.scroll_target` to the focused row.
     free: bool,
+    // Fork Nuvio: throttle speculative work independently of visible card loads.
+    warm_cooldown: f32,
     /// **A click that only brings a card into view.** A click on a shelf card the screen shows only
     /// part of (the shelf peeking under the hero, a shelf cut by the bottom edge) scrolls the page to
     /// it and does not open it: its press is dropped when it commits. Cleared by any key.
@@ -934,6 +936,7 @@ impl HomeScreen {
             covered: false,
             snap_target: 0.0,
             free: false,
+            warm_cooldown: 0.0,
             reveal_press: None,
             visible_activation: None,
             cta_available: false,
@@ -2116,6 +2119,7 @@ impl HomeScreen {
 
     fn tick<H: HomeLike>(&mut self, t: Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         let dt = t.dt();
+        self.warm_cooldown = (self.warm_cooldown - dt).max(0.0);
         self.sync_catalog(cx);
         let view = H::hubs(cx);
         // A flip or an addressed command moves the carousel between publications, and
@@ -3144,7 +3148,7 @@ impl LogicalState for HomeScreen {
         // last tick (`seen`, `left`) and its wake latch (`slept`, `dormant`) are hand-offs from an
         // event to the next `Tick`, not motion, and are not encoded (`dormant` is re-derived from
         // `snap` on every `Tick`).
-        let Self { deck_press: _, caption_policy: _, entry: _, instance: _, groups: _, items: _, next_group: _, next_elem: _,
+        let Self { warm_cooldown: _, deck_press: _, caption_policy: _, entry: _, instance: _, groups: _, items: _, next_group: _, next_elem: _,
             // `elem_at` is derived from `rows`, which the census already covers via its elems.
             // `item_index` / `group_index` are caches of `items` / `groups`, which are covered.
             rows: _, elem_at: _, item_index: _, group_index: _, projected_generation: _, projected_extra: _, projection_epoch: _, cw_cards: _, cw_offset: _, carousel_anchor: _, rebound: _, ghost_cards: _, restored_scroll: _, restore_reveal: _, hold: _, since_prune: _, #[cfg(test)] cost: _, carousel: _,
@@ -4181,7 +4185,7 @@ impl<H: HomeLike> Screen<H> for HomeScreen {
     fn prepare(&mut self, _budget: &mut Budget, cx: &Cx<'_, H>) {
         // Shelf warms horizontally. Prepare the next vertical landing only on an idle
         // frame, with the same fitted request and eviction rules as Library.
-        if self.covered || self.free || !self.dive_rests()
+        if self.warm_cooldown > 0.0 || self.covered || self.free || !self.dive_rests()
             || (self.grid.scroll_y.pos - self.grid.scroll_target).abs() >= HINT_REST_PX
         {
             return;
@@ -4194,9 +4198,10 @@ impl<H: HomeLike> Screen<H> for HomeScreen {
             }
             None => return,
         };
+        self.warm_cooldown = 0.12;
         if start >= self.rows.len() || !plx_ui::tex::source_idle() { return; }
         let view = H::hubs(cx);
-        for row in start..self.rows.len().min(start + 3) {
+        for row in start..self.rows.len().min(start + 2) {
             let Some(shelf) = self.grid.shelves.get(row) else { break };
             let cards = self.cards_with::<H>(cx, view, row);
             if cards.live() { continue; }

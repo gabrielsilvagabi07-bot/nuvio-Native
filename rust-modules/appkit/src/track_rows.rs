@@ -119,6 +119,7 @@ pub struct AudioRoute<'a> {
     pub external_order: &'a [i64],
     pub external_sources: &'a std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
     pub searching: bool,
+    pub checked_external: bool,
 }
 
 /// **What only the route knows about the Subtitles page**: the Timing read-out, whether the server draws the
@@ -210,8 +211,10 @@ pub fn audio_page(cx: &TrackCx<'_>, audio: &[Stream], names: &TrackNames, route:
     }
     let mut form = Form::new().section(sec);
     if let Some(route) = route {
-        if route.searching {
-            form = form.section(FormSection::new("").note(msg::widgets_tracks_external_audio_searching()));
+        if external_rows.is_empty() && route.checked_external {
+            let note = if route.searching { msg::widgets_tracks_external_audio_searching() }
+                else { msg::widgets_tracks_external_audio_empty() };
+            form = form.section(FormSection::new("").note(note));
         }
         // Fork Nuvio: preserve donor rank within each addon and order the groups by their
         // highest-ranked member. The choice retains its index in the original audio list.
@@ -613,6 +616,7 @@ mod external_audio_tests {
                 external_order: &[audio[1].id, audio[2].id, audio[3].id],
                 external_sources: &sources,
                 searching: false,
+                checked_external: false,
             }),
         );
         let mut table = FormTable::new(plx_ui::table_screen::BAND_BASE);

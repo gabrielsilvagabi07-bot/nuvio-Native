@@ -594,6 +594,7 @@ pub struct TrackCore {
     external_sources: std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
     audio_rows: usize,
     searching_external_audio: bool,
+    external_checked: bool,
     active_audio: c_int, // index into the playing item's audio list
     audio_offset_step: usize,
     audio_offset_shown_ms: i64,
@@ -885,7 +886,8 @@ impl TrackCore {
         sources: std::collections::BTreeMap<i64, plx_plex::plex::nuvio::AlternateAudioSource>,
         searching: bool,
     ) {
-        if self.external_order != tracks || self.external_sources != sources || self.searching_external_audio != searching {
+        if !self.external_checked || self.external_order != tracks || self.external_sources != sources || self.searching_external_audio != searching {
+            self.external_checked = true;
             self.external_order = tracks;
             self.external_sources = sources;
             self.searching_external_audio = searching;
@@ -895,7 +897,8 @@ impl TrackCore {
 
     /// A failed poll leaves the donor descriptions already loaded for the current Part intact.
     pub fn stop_external_audio_search(&mut self) {
-        if self.searching_external_audio {
+        if !self.external_checked || self.searching_external_audio {
+            self.external_checked = true;
             self.searching_external_audio = false;
             self.audio_rows = usize::MAX;
         }
@@ -1579,6 +1582,7 @@ impl TrackCore {
         let route = AudioRoute {
             dsp, marks: &marks, external_order: &self.external_order,
             external_sources: &self.external_sources, searching: self.searching_external_audio,
+            checked_external: self.external_checked,
         };
         let mut page = track_rows::audio_page(&self.cx(self.mode_readout()), audio, &names, Some(&route));
         drop(names);
@@ -1805,6 +1809,7 @@ impl TrackMenuState {
             external_sources: Default::default(),
             audio_rows: 0,
             searching_external_audio: false,
+            external_checked: false,
             active_audio: 0,
             audio_offset_step: 0,
             audio_offset_shown_ms: 0,
@@ -5772,6 +5777,7 @@ mod focus_tests {
             external_sources: Default::default(),
             audio_rows: 0,
             searching_external_audio: false,
+            external_checked: false,
             active_audio: 0,
             audio_offset_step: 0,
             audio_offset_shown_ms: 0,
