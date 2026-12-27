@@ -1670,6 +1670,8 @@ impl TorrentWarmState {
 mod shim_home_rows;
 #[derive(Default)]
 struct AlternateAudioScan {
+    background_done: bool,
+    follows_player: bool,
     queue: std::collections::VecDeque<String>,
     last_progress: Option<Instant>,
     started: Option<Instant>,
@@ -1701,6 +1703,7 @@ enum EpisodeCastLeg {
 
 pub struct Shim {
     home_rows: Mutex<shim_home_rows::HomeRows>,
+    audio_part: std::sync::atomic::AtomicI64,
     alternate_audio_scan: Mutex<AlternateAudioScan>,
     backend: Arc<dyn Backend>,
     cfg: Config,
@@ -5456,6 +5459,7 @@ impl Shim {
         let facts = crate::shim_facts::FactsFill::disabled();
         let shim = Shim {
             home_rows: Mutex::new(store.as_deref().map(shim_home_rows::HomeRows::read).unwrap_or_default()),
+            audio_part: Default::default(),
             alternate_audio_scan: Mutex::default(),
             backend,
             keys: Keys::open_with_store(store.clone(), dir.as_deref()),
@@ -8519,7 +8523,38 @@ impl Shim {
     }
 
     /// Return tracks as probes finish, with two background probes across all parts.
+    /// One atomic read per frame. No ranking, network or scan lock on the player thread.
+    pub fn follow_audio_part(self: &Arc<Self>, part: i64) {
+        if self.audio_part.load(Ordering::Acquire) == part { return; }
+        self.audio_part.store(part, Ordering::Release);
+        if part == 0 { return; }
+        let shim = Arc::clone(self);
+        let guard = self.worker_guard();
+        plx_base::task::spawn("audio discovery", move || {
+            let _guard = guard;
+            let req = Request {
+                method: "GET".into(), path: "/nuvio/alternate-audio".into(),
+                query: HashMap::from([("part".into(), part.to_string())]),
+                headers: HashMap::new(), body: vec![],
+            };
+            // Revisit only for late addons or permits held by the previous episode.
+            for _ in 0..20 {
+                if shim.audio_part.load(Ordering::Acquire) != part { break; }
+                shim.scan_audio(&req, true);
+                {
+                    let scan = shim.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
+                    if scan.part != part || scan.background_done || scan.last_poll.is_some() { break; }
+                }
+                std::thread::sleep(Duration::from_millis(750));
+            }
+        });
+    }
+
     fn alternate_audio(&self, req: &Request) -> Response {
+        self.scan_audio(req, false)
+    }
+
+    fn scan_audio(&self, req: &Request, background: bool) -> Response {
         static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Some(part) = req.q("part").and_then(|value| value.parse::<i64>().ok()).filter(|id| *id > 0) else {
             return Response::not_found();
@@ -8531,11 +8566,22 @@ impl Shim {
         let ranked = self.ranked_inner(rk, &ident, None, Duration::ZERO, false, false);
         let mut scan = self.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if scan.part != part || req.q("restart") == Some("1")
-            || scan.last_poll.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
+        let active = self.audio_part.load(Ordering::Acquire);
+        let recent_menu = scan.last_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+        if background && (active != part || (scan.part == part && recent_menu)) {
+            return Response::json(&json!({}));
+        }
+        let retry = req.q("restart") == Some("1") && scan.last_poll.is_some()
+            && scan.inflight.is_empty() && scan.queue.is_empty();
+        if scan.part != part || retry
+            || (active != part && scan.last_poll.is_some_and(|t| t.elapsed() > Duration::from_secs(10))) {
             *scan = AlternateAudioScan { part, started: Some(now), ..Default::default() };
         }
-        scan.last_poll = Some(now);
+        scan.follows_player |= active == part;
+        if !background {
+            if scan.last_poll.is_none() { scan.last_progress = Some(now); }
+            scan.last_poll = Some(now);
+        }
         let elapsed = scan.started.get_or_insert(now).elapsed();
         let expired = scan.last_progress.get_or_insert(now).elapsed() >= Duration::from_secs(20);
         let primary = if index == BEST_PART {
@@ -8611,6 +8657,8 @@ impl Shim {
                     None => continue,
                 }
             }
+            // Background work only fills the cache. Build player handles and rows on demand.
+            if background { continue; }
             let Some(probe) = scan.results.get(&url).and_then(Option::as_ref) else { continue };
             let duration_delta = reference.as_ref().filter(|p| p.duration_ms > 0 && probe.duration_ms > 0)
                 .map_or(u64::MAX, |p| p.duration_ms.abs_diff(probe.duration_ms));
@@ -8652,7 +8700,7 @@ impl Shim {
             scan.queue = pending.into_iter().map(|(_, _, url)| url).collect();
             while let Some(url) = scan.queue.front().cloned() {
                 if PROBES.try_update(Ordering::AcqRel, Ordering::Relaxed, |active| {
-                    (active < 4).then_some(active + 1)
+                    (active < if background { 3 } else { 4 }).then_some(active + 1)
                 }).is_err() {
                     break;
                 }
@@ -8676,7 +8724,8 @@ impl Shim {
                         scan.inflight.remove(&target);
                         scan.results.insert(target, result.and_then(donor_probe));
                         scan.last_progress = Some(Instant::now());
-                        if scan.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { break; }
+                        if worker.audio_part.load(Ordering::Acquire) != part
+                            && (scan.follows_player || scan.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(2))) { break; }
                         let Some(next) = scan.queue.pop_front() else { break };
                         target = next;
                         scan.inflight.insert(target.clone());
@@ -8687,6 +8736,13 @@ impl Shim {
                     PROBES.fetch_sub(1, Ordering::Release);
                 }
             }
+        }
+        if background {
+            scan.background_done = ranked.done && (scan.queue.is_empty() || !scan.inflight.is_empty());
+            if elapsed < Duration::from_millis(100) {
+                plx_base::eventlog::log(&format!("audio-prefetch: sources={} inflight={}", visited.len(), scan.inflight.len()));
+            }
+            return Response::json(&json!({}));
         }
         let complete = expired || (ranked.done && !incomplete);
         if complete || elapsed < Duration::from_millis(100) {
@@ -18479,17 +18535,15 @@ mod playback_regressions {
                 streams, done: true, ..Default::default()
             }), cv: Condvar::new()
         }));
-        let req = Request {
-            method: "GET".into(), path: "/nuvio/alternate-audio".into(),
-            query: HashMap::from([("part".into(), (rk.0 * PART_STRIDE).to_string())]),
-            headers: HashMap::new(), body: vec![],
-        };
-        shim.handle(&req);
+        // Repeated frame notifications must start one scan with no menu requests.
+        for _ in 0..30 { shim.follow_audio_part(rk.0 * PART_STRIDE); }
         let deadline = Instant::now() + Duration::from_secs(1);
         while completed.load(Ordering::Acquire) < 12 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(completed.load(Ordering::Acquire), 12);
+        assert!(shim.alternate_audio_scan.lock().unwrap().last_poll.is_none());
+        shim.follow_audio_part(0);
     }
 
     #[test]

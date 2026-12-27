@@ -8916,6 +8916,7 @@ pub fn demux(
                 let mut video_tail = -1i64;
                 let mut audio_tail = -1i64;
                 let mut donor_ended = false;
+                let mut seek_donor_on_video = false;
                 let mut check_donor_alignment = donor.is_some();
                 let donor_origin = if donor.is_some() { fmt_start_time(audio_fmt).max(0).saturating_mul(1000) } else { 0 };
                 // A positive offset delays the donor. Seek uses the inverse clock mapping.
@@ -8979,8 +8980,8 @@ pub fn demux(
                             seek_began.elapsed().as_millis()
                         ));
                         if donor.is_some() {
-                            let target = av_rescale_q(seek_ns.saturating_add(donor_clock).max(donor_origin), NS_TB, stream_time_base(ast));
-                            if sr < 0 || av_seek_frame(audio_fmt, ai, target, AVSEEK_FLAG_BACKWARD) < 0 {
+                            seek_donor_on_video = true;
+                            if sr < 0 {
                                 session.media().publish(DemuxEffect::IoFailed);
                                 break;
                             }
@@ -9035,9 +9036,8 @@ pub fn demux(
                             donor_clock = donor_origin.saturating_sub(offset.saturating_mul(1_000_000));
                             if can_sample {
                                 let target = av_rescale_q(position.saturating_add(origin_ns), NS_TB, stream_time_base(vst));
-                                let donor_target = av_rescale_q(position.saturating_add(donor_clock).max(donor_origin), NS_TB, stream_time_base(ast));
+                                seek_donor_on_video = true;
                                 if av_seek_frame(fmt, vi, target, AVSEEK_FLAG_BACKWARD) < 0
-                                    || av_seek_frame(audio_fmt, ai, donor_target, AVSEEK_FLAG_BACKWARD) < 0
                                 {
                                     alignment.transition(AudioAlignment::Listening, AudioAlignment::NoMatch);
                                     session.media().publish(DemuxEffect::IoFailed);
@@ -9292,6 +9292,17 @@ pub fn demux(
                         }
                         PUSHED_ANY.store(true, Ordering::Relaxed);
                         session.media().publish(DemuxEffect::VideoTailNs(pts));
+                        // Backward video seeks land on a keyframe, sometimes many seconds
+                        // before the requested position. Anchor the donor to that actual frame.
+                        if seek_donor_on_video && pts >= 0 {
+                            let target = av_rescale_q(pts.saturating_add(donor_clock).max(donor_origin),
+                                NS_TB, stream_time_base(ast));
+                            if av_seek_frame(audio_fmt, ai, target, AVSEEK_FLAG_BACKWARD) < 0 {
+                                session.media().publish(DemuxEffect::IoFailed);
+                                break;
+                            }
+                            seek_donor_on_video = false;
+                        }
                         video_tail = video_tail.max(pts);
                         headroom.video_pushed(pts);
                     } else if (from_donor || (donor.is_none() && si == ai)) && FEED_AUDIO.load(Ordering::Relaxed) {

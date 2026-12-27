@@ -916,6 +916,20 @@ fn publish_product_frame(app: &mut App, was_player: bool) {
         app.pages.present.note_in_scope(scope,
             plx_machine::present::PresentEvent::Damage(plx_machine::present::Provenance::Lifecycle));
     }
+    // The first playing frame starts discovery, independently of the tracks overlay.
+    if let Some(handle) = super::nuvio::handle() {
+        use plx_media::{player, route};
+        let ps = &app.player.session;
+        match player::state(ps) {
+            player::PlaybackState::Playing if !route::is_live(ps) && !route::is_preview(ps) => {
+                handle.shim.follow_audio_part(route::cur_part_id(ps).max(0));
+            }
+            player::PlaybackState::Idle | player::PlaybackState::Error | player::PlaybackState::Playing => {
+                handle.shim.follow_audio_part(0);
+            }
+            _ => {}
+        }
+    }
     let main_ui = is_main_ui_ready(&app.pages);
     let playing = matches!(app.pages.top_or_mounting_arg(), Some(AppArg::Player))
         || matches!(app.pages.nav.tabs.stack.pending_dest(), Some(AppArg::Player))

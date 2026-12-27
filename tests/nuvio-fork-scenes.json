@@ -77,7 +77,7 @@
         "--sources", "13", "--distinct-media", "--subs-per-lang", "4",
         "--languages", "eng,alb,ind,spa", "--media", "@FIXTURE_MEDIA@"
       ],
-      "expect_lines": ["tracks=12 complete=true", "switch_audio_native", "dash: external audio find_stream_info"],
+      "expect_lines": ["audio-prefetch: sources=12", "tracks=12 complete=true", "switch_audio_native", "dash: external audio find_stream_info"],
       "a11y_checks": [],
       "note": "Use a single-audio AAC MP4. The fixture advertises MKV. Verify external audio opens despite the corrected extension.",
       "host_engine": true,
