@@ -37,8 +37,8 @@
 //! [`RecentChannelEntry`]) are the other tenants of the door and are declared the same way
 //! ([`SubtitleOffsetsPref`], [`VersionChoicesPref`], [`RecentChannelsPref`]).
 use super::{
-    DetailAutoplay, MarkerSkipMode, DolbyVisionMode, InstantDpadSeeking, RemoteControl, UriEngine, DeckPress, DirectPlayMode, HdrOverlayBrightness, LastLibrary, LibraryOrder, LibraryViews, NextEpisodeMode, OpaqueExtensions, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion setting
-    PlaintextConsent, HoldHintTaught, PlaybackQuality, ServerKeyPin, Session, SkipInterval, SubtitleOffsetEntry, SubtitleOffsets, SubtitlePosition,
+    DetailAutoplay, MarkerSkipMode, DolbyVisionMode, InstantDpadSeeking, ReceiverAudio, RemoteControl, UriEngine, DeckPress, DirectPlayMode, HdrOverlayBrightness, LastLibrary, LibraryOrder, LibraryViews, NextEpisodeMode, OpaqueExtensions, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion setting
+    PlaintextConsent, HoldHintTaught, PlaybackQuality, ServerKeyPin, Session, SkipInterval, SubtitleBackground, SubtitleEdge, SubtitleFont, SubtitleOffsetEntry, SubtitleOffsets, SubtitlePosition,
     SubtitleSize, SubtitleTone, UiResolution, UnderPosters, VersionChoiceEntry, VersionChoices,
 };
 use serde::de::DeserializeOwned;
@@ -57,9 +57,9 @@ mod track_memory_document_tests;
 mod track_memory_tests;
 pub use profile_prefs::{
     effective, effective_hud, normalize_server_catalog, own_prefs, persist_profile_grants, persist_profile_hud,
-    persist_profile_pref, persist_profile_server_catalog, put_own, put_own_grants, put_own_hud,
-    put_own_server_catalog, stored_effective, stored_effective_hud, stored_marker_grants,
-    stored_server_catalog, CachedSection, CachedServerCatalog, ProfilePrefs, ProfilePrefsPref,
+    persist_profile_pref, persist_profile_server_catalog, persist_profile_watch_party_notice, put_own, put_own_grants,
+    put_own_hud, put_own_server_catalog, put_own_watch_party_notice, stored_effective, stored_effective_hud,
+    stored_marker_grants, stored_server_catalog, stored_watch_party_notice, CachedSection, CachedServerCatalog, ProfilePrefs, ProfilePrefsPref,
     ProfilePrefsRecord, ProfileSetting, ProfileWrite, SERVER_CATALOG_TITLE_MAX_BYTES,
 };
 pub use recent_channels::{RecentChannelEntry, RecentChannelsPref, MAX_RECENT};
@@ -112,6 +112,21 @@ pub struct Preferences {
     /// the default for the same reason as [`Preferences::subtitle_size`].
     #[serde(default, deserialize_with = "de_soft_subtitle_position", skip_serializing_if = "is_default_subtitle_position")]
     pub subtitle_position: SubtitlePosition,
+    /// **The client-rendered text subtitles' typeface.** A frozen fallback like
+    /// [`Preferences::subtitle_tone`]. Absence is Inter — see [`SubtitleFont`]'s own doc. Skipped at
+    /// the default for the same reason as [`Preferences::subtitle_size`].
+    #[serde(default, deserialize_with = "de_soft_subtitle_font", skip_serializing_if = "is_default_subtitle_font")]
+    pub subtitle_font: SubtitleFont,
+    /// **The edge around the client-rendered text subtitles' letters.** A frozen fallback like
+    /// [`Preferences::subtitle_tone`]. Absence is Outline — see [`SubtitleEdge`]'s own doc. Skipped at
+    /// the default for the same reason as [`Preferences::subtitle_size`].
+    #[serde(default, deserialize_with = "de_soft_subtitle_edge", skip_serializing_if = "is_default_subtitle_edge")]
+    pub subtitle_edge: SubtitleEdge,
+    /// **The box behind the client-rendered text subtitles.** A frozen fallback like
+    /// [`Preferences::subtitle_tone`]. Absence is Off — see [`SubtitleBackground`]'s own doc. Skipped at
+    /// the default for the same reason as [`Preferences::subtitle_size`].
+    #[serde(default, deserialize_with = "de_soft_subtitle_background", skip_serializing_if = "is_default_subtitle_background")]
+    pub subtitle_background: SubtitleBackground,
     /// **How bright the player's overlay and captions are while the picture is HDR** — see
     /// [`HdrOverlayBrightness`]. A frozen fallback like [`Preferences::subtitle_tone`]. Absence is
     /// ThreeQuarters (the default dim). Skipped at the default for the same reason as [`Preferences::subtitle_size`].
@@ -136,6 +151,9 @@ pub struct Preferences {
     /// Opt-in to the URI engine (`On`); `Off` by default, the Feed engine every build had.
     #[serde(default, deserialize_with = "de_soft_uri_engine", skip_serializing_if = "UriEngine::is_default")]
     pub uri_engine: UriEngine,
+    /// Opt-in receiver audio passthrough (`DtsCore` / `Hbr`); `Off` by default.
+    #[serde(default, deserialize_with = "de_soft_receiver_audio", skip_serializing_if = "ReceiverAudio::is_default")]
+    pub receiver_audio: ReceiverAudio,
     /// Dolby Vision override (`Auto` or `Off`); `Auto` by default.
     #[serde(default, deserialize_with = "de_soft_dolby_vision_mode", skip_serializing_if = "DolbyVisionMode::is_default")]
     pub dolby_vision_mode: DolbyVisionMode,
@@ -240,6 +258,9 @@ pub struct Preferences {
     /// means this build has never supplied a fallback, so the feature defaults ON.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_soft_opt")]
     pub hud_end_time: Option<bool>,
+    /// Default to the ordinary selector until the profile opts in.
+    #[serde(default, deserialize_with = "super::de_soft_bool", skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_forced_subtitles: bool,
     /// **Retired: nothing reads or writes it any more.** It was the last hero `UltraBlurColors`
     /// envelope Home rendered, which seeded the first-run routes' frozen ground; those routes now
     /// paint the authored default ambient (`theme::ROUTE_GROUND_FALLBACK`), because a hero-keyed
@@ -588,6 +609,8 @@ setting!(InstantDpadSeekingPref: InstantDpadSeeking = instant_dpad_seeking, "ins
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(UriEnginePref: UriEngine = uri_engine, "uri_engine", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
+setting!(ReceiverAudioPref: ReceiverAudio = receiver_audio, "receiver_audio", Profile fallback LegacyInstallKey,
+    account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(IntroSkipPref: MarkerSkipMode = intro_skip, "intro_skip", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Confirm), parse Soft);
 setting!(CreditsSkipPref: MarkerSkipMode = credits_skip, "credits_skip", Profile fallback LegacyInstallKey,
@@ -610,9 +633,15 @@ setting!(SubtitleSizePref: SubtitleSize = subtitle_size, "subtitle_size", Profil
     account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
 setting!(SubtitlePositionPref: SubtitlePosition = subtitle_position, "subtitle_position", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
+setting!(SubtitleFontPref: SubtitleFont = subtitle_font, "subtitle_font", Profile fallback LegacyInstallKey,
+    account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
+setting!(SubtitleEdgePref: SubtitleEdge = subtitle_edge, "subtitle_edge", Profile fallback LegacyInstallKey,
+    account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
+setting!(SubtitleBackgroundPref: SubtitleBackground = subtitle_background, "subtitle_background", Profile fallback LegacyInstallKey,
+    account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
 setting!(HdrOverlayBrightnessPref: HdrOverlayBrightness = hdr_overlay_brightness, "hdr_overlay_brightness",
     Profile fallback LegacyInstallKey, account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
-// The tone is the player panel's Color section AND Settings > Audio & subtitles' Subtitle colour row.
+// The tone is set on the Subtitle style page (Settings > Audio & subtitles), with position, size and font.
 setting!(SubtitleTonePref: SubtitleTone = subtitle_tone, "subtitle_tone", Profile fallback LegacyInstallKey,
     account false, live true, settings Some(SettingsWrite::Optimistic), parse Soft);
 // Enhancements have no Settings row: the player panel is their only writer.
@@ -663,6 +692,9 @@ impl Setting for DetailAutoplayPref {
     }
     fn to_stored(v: DetailAutoplay) -> Option<DetailAutoplay> { Some(v) }
 }
+
+setting!(AutomaticForcedSubtitlesPref: bool = automatic_forced_subtitles, "automatic_forced_subtitles",
+    Profile fallback LegacyInstallKey, account false, live true, settings Some(SettingsWrite::Confirm), parse BoolOff);
 
 /// Estimated playback end time in the player HUD. `None` on disk means the default, ON.
 pub struct HudEndTimePref;
@@ -772,11 +804,15 @@ pub const DESCRIPTORS: &[Descriptor] = &[
     Descriptor::of::<SubtitleTonePref>(),
     Descriptor::of::<SubtitleSizePref>(),
     Descriptor::of::<SubtitlePositionPref>(),
+    Descriptor::of::<SubtitleFontPref>(),
+    Descriptor::of::<SubtitleEdgePref>(),
+    Descriptor::of::<SubtitleBackgroundPref>(),
     Descriptor::of::<HdrOverlayBrightnessPref>(),
     Descriptor::of::<NextEpisodeModePref>(),
     Descriptor::of::<SkipIntervalPref>(),
     Descriptor::of::<InstantDpadSeekingPref>(),
     Descriptor::of::<UriEnginePref>(),
+    Descriptor::of::<ReceiverAudioPref>(),
     Descriptor::of::<DolbyVisionModePref>(),
     Descriptor::of::<AudioConversionPref>(), // Fork Nuvio: descriptor for the fork's audio-conversion row
     Descriptor::of::<IntroSkipPref>(),
@@ -791,6 +827,7 @@ pub const DESCRIPTORS: &[Descriptor] = &[
     Descriptor::of::<TrailerAutoplayPref>(),
     Descriptor::of::<HudEndTimePref>(),
     Descriptor::of::<DetailAutoplayPref>(),
+    Descriptor::of::<AutomaticForcedSubtitlesPref>(),
     Descriptor::of::<LastHeroBlurPref>(),
     Descriptor::of::<UiResolutionPref>(),
     Descriptor::of::<HoldHintTaughtPref>(),
@@ -1480,7 +1517,10 @@ impl MemoryEntry for SubtitleOffsetEntry {
     /// Original (0) needs no record, and an item with no machine id or ratingKey is never recorded
     /// (`LastLibrary::set`'s reason).
     fn forgets(&self) -> bool {
-        self.machine_id.is_empty() || self.rating_key.is_empty() || self.offset_ms == 0
+        // Fork Nuvio: a record with a drift correction but zero offset is still meaningful.
+        self.machine_id.is_empty()
+            || self.rating_key.is_empty()
+            || (self.offset_ms == 0 && self.rate_ppm == 0)
     }
     fn slot(session: &Session) -> &Vec<ProfileList<Self>> {
         &session.prefs.subtitle_offsets
@@ -1523,6 +1563,9 @@ impl ProfileList<SubtitleOffsetEntry> {
             machine_id: machine_id.to_string(),
             rating_key: rating_key.to_string(),
             offset_ms,
+            // Fork Nuvio: optional drift fields default to zero on a remembered offset.
+            rate_ppm: 0,
+            anchor_ms: 0,
             extensions: Default::default(),
         });
         self.place(&(machine_id.to_string(), rating_key.to_string()), entry);
@@ -1658,13 +1701,61 @@ fn is_default_subtitle_size(size: &SubtitleSize) -> bool {
     *size == SubtitleSize::default()
 }
 
+/// The subtitle font is a preference too: a spelling this build does not know degrades to Inter.
+fn de_soft_subtitle_font<'de, D>(d: D) -> Result<SubtitleFont, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Ok(v) = serde_json::Value::deserialize(d) else {
+        return Ok(SubtitleFont::Inter);
+    };
+    Ok(serde_json::from_value::<SubtitleFont>(v).unwrap_or_default())
+}
+
+/// `skip_serializing_if` needs a function, not just `PartialEq` with `Default::default()`.
+fn is_default_subtitle_font(font: &SubtitleFont) -> bool {
+    *font == SubtitleFont::default()
+}
+
+/// The subtitle edge is a preference too: a spelling this build does not know degrades to Outline.
+fn de_soft_subtitle_edge<'de, D>(d: D) -> Result<SubtitleEdge, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Ok(v) = serde_json::Value::deserialize(d) else {
+        return Ok(SubtitleEdge::default());
+    };
+    Ok(serde_json::from_value::<SubtitleEdge>(v).unwrap_or_default())
+}
+
+/// `skip_serializing_if` needs a function, not just `PartialEq` with `Default::default()`.
+fn is_default_subtitle_edge(edge: &SubtitleEdge) -> bool {
+    *edge == SubtitleEdge::default()
+}
+
+/// The subtitle background is a preference too: a spelling this build does not know degrades to Off.
+fn de_soft_subtitle_background<'de, D>(d: D) -> Result<SubtitleBackground, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Ok(v) = serde_json::Value::deserialize(d) else {
+        return Ok(SubtitleBackground::default());
+    };
+    Ok(serde_json::from_value::<SubtitleBackground>(v).unwrap_or_default())
+}
+
+/// `skip_serializing_if` needs a function, not just `PartialEq` with `Default::default()`.
+fn is_default_subtitle_background(background: &SubtitleBackground) -> bool {
+    *background == SubtitleBackground::default()
+}
+
 /// The subtitle position is a preference too: a spelling this build does not know degrades to Low.
 fn de_soft_subtitle_position<'de, D>(d: D) -> Result<SubtitlePosition, D::Error>
 where
     D: Deserializer<'de>,
 {
     let Ok(v) = serde_json::Value::deserialize(d) else {
-        return Ok(SubtitlePosition::Low);
+        return Ok(SubtitlePosition::LOW);
     };
     Ok(serde_json::from_value::<SubtitlePosition>(v).unwrap_or_default())
 }
@@ -1742,6 +1833,17 @@ where
         return Ok(UriEngine::default());
     };
     Ok(serde_json::from_value::<UriEngine>(v).unwrap_or_default())
+}
+
+/// Receiver audio passthrough is a preference too: unknown/future spellings degrade to Off.
+fn de_soft_receiver_audio<'de, D>(d: D) -> Result<ReceiverAudio, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Ok(v) = serde_json::Value::deserialize(d) else {
+        return Ok(ReceiverAudio::default());
+    };
+    Ok(serde_json::from_value::<ReceiverAudio>(v).unwrap_or_default())
 }
 
 /// Dolby Vision mode is a preference too: a spelling this build does not know degrades to Auto.

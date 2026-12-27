@@ -179,7 +179,8 @@ The upstream headers credit, and we reproduce, the following derivations:
 The following SVG icons are compiled into the binary. All are visually modified from upstream
 (stroke width and/or colour); modifications are stated where the licence requires it.
 
-**Google Material Design Icons** — the `person` icon (`assets/icons/user.svg`)
+**Google Material Design Icons** — the `person` and `group` icons (`assets/icons/user.svg`,
+`assets/icons/group.svg`)
 Copyright Google LLC. Licence: **Apache License 2.0** (`licenses/Apache-2.0.txt`).
 *Modified*: the transparent bounding-box path was removed and an explicit white fill added.
 The upstream repository contains no `NOTICE` file, so no NOTICE content is propagated.
@@ -301,6 +302,21 @@ Their runs are shaped by the bundled ASS renderer's UI text surface (HarfBuzz, F
 FreeType, section 1.2), so Arabic, Persian, Urdu and Hebrew titles draw joined and in reading
 order instead of as empty boxes.
 
+**Subtitle font** — `subfont-arimo-bold.ttf`
+The face the subtitle Font choice offers besides Inter and the television's own LG Display (which is
+read from the set and not shipped): the upstream static Bold TrueType, shipped byte for byte
+(**unmodified**):
+
+- **Arimo Bold** — Copyright 2026 The Arimo Project Authors (https://github.com/googlefonts/arimo).
+  sha256 `d7a8b187cf8444d4cfee102e8eae9e3043682fd5106d5d33ed677fe268a0e2ba`.
+
+Licence: **SIL Open Font License 1.1**; the font's copyright statement and the licence text ship in
+this package as `OFL-subtitle-fonts.txt`. The copyright statement declares no **Reserved Font
+Name**, so the family name is retained.
+
+*Why it ships:* text subtitles are drawn in the face the viewer picks (`player::text_style`'s
+`FontFace`); letters a face lacks fall back to Inter and the Noto subtitle faces above.
+
 ### 2.4 Rust code statically linked into `plxnative`
 
 The application core is Rust. The Rust standard library (the pinned stable toolchain's
@@ -314,7 +330,7 @@ stated; election does not alter your rights under the other arms.
 
 | Package | Version(s) | Declared licence | Copyright |
 |---|---|---|---|
-| The Rust standard library (`core`, `alloc`, `std`, `panic_unwind`, `unwind`, and the `rustc-std-workspace-*` shims) | rustc 1.100.1 (20ddd0171 2026-11-25) | MIT OR Apache-2.0 | The Rust Project Developers |
+| The Rust standard library (`core`, `alloc`, `std`, `panic_unwind`, `unwind`, and the `rustc-std-workspace-*` shims) | rustc 1.101.0 (4fe83d837 2026-12-22) | MIT OR Apache-2.0 | The Rust Project Developers |
 | — its in-tree backtrace support (`library/backtrace`) | 0.3.76 | MIT OR Apache-2.0 | 2014 Alex Crichton |
 | — its in-tree mpmc channels (`library/std/src/sync/mpmc`) | in-tree | MIT OR Apache-2.0 | 2019 The Crossbeam Project Developers |
 | addr2line | 0.27.1 | Apache-2.0 OR MIT | The `addr2line` authors |
@@ -352,7 +368,7 @@ stated; election does not alter your rights under the other arms.
 | errno | 0.3.15 | MIT OR Apache-2.0 | 2014 Chris Wong |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | The `fastrand` authors |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | The image-rs Developers |
-| flate2 | 1.1.9 | MIT OR Apache-2.0 | 2014-2026 Alex Crichton |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | 2014-2026 Alex Crichton |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | 2013-2016 The rust-url developers |
 | futures | 0.3.34 | MIT OR Apache-2.0 | 2016 Alex Crichton |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | 2016 Alex Crichton |
@@ -383,7 +399,7 @@ stated; election does not alter your rights under the other arms.
 | itoa | 1.0.18 | MIT OR Apache-2.0 | David Tolnay |
 | lazy_static | 1.5.0 | MIT OR Apache-2.0 | 2010 The Rust Project Developers |
 | leaky-bucket | 1.1.5 | MIT OR Apache-2.0 | 2019 John-John Tedro |
-| libc | 0.2.191 and 0.2.189 | MIT OR Apache-2.0 | The Rust Project Developers |
+| libc | 0.2.191 | MIT OR Apache-2.0 | The Rust Project Developers |
 | lock_api | 0.5.0 and 0.4.14 | MIT OR Apache-2.0 | 2016 The Rust Project Developers |
 | log | 0.4.35 | MIT OR Apache-2.0 | 2014 The Rust Project Developers |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | 2022 Ibraheem Ahmed |
@@ -439,8 +455,8 @@ stated; election does not alter your rights under the other arms.
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | 2023 The Fuchsia Authors |
 | zeroize | 1.9.0 | Apache-2.0 OR MIT | 2018-2026 The RustCrypto Project Developers |
 | zip | 9.2.2 | MIT | 2014 Mathijs van de Nes |
-| zune-core | 0.5.1 | MIT OR Apache-2.0 OR Zlib | The zune-image developers |
-| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | The zune-image developers |
+| zune-core | 0.5.5 | MIT OR Apache-2.0 OR Zlib | The zune-image developers |
+| zune-jpeg | 0.5.17 | MIT OR Apache-2.0 OR Zlib | The zune-image developers |
 
 <!-- END GENERATED notices:elected-mit -->
 
@@ -475,7 +491,7 @@ stated; election does not alter your rights under the other arms.
 | slab | 0.4.12 | Copyright (c) 2019 Carl Lerche |
 | spin | 0.9.9 | Copyright (c) 2014 Mathijs van de Nes |
 | tap | 1.0.1 | Copyright (c) 2017 Elliot Linder |
-| tokio | 1.54.2 | Copyright (c) Tokio Contributors |
+| tokio | 1.55.0 | Copyright (c) Tokio Contributors |
 | tokio-stream | 0.1.19 | Copyright (c) Tokio Contributors |
 | tokio-util | 0.7.20 | Copyright (c) Tokio Contributors |
 | tower | 0.5.3 | Copyright (c) 2019 Tower Contributors |
@@ -489,7 +505,7 @@ stated; election does not alter your rights under the other arms.
 | want | 0.3.2 | Copyright (c) 2018-2019 Sean McArthur |
 | wyz | 0.5.1 | Copyright (c) 2018 myrrlyn (Alexander Payne) |
 | zmij | 1.0.21 | David Tolnay (a Rust port of Victor Zverovich's C++ `zmij`) |
-| rust-lang/libm — compiled *inside* `compiler_builtins` and exposed as intrinsics on this target | as vendored in rustc 1.100.1 | (c) 2018 Jorge Aparicio; musl libc (c) 2005-2020 Rich Felker, et al.; CORE-MATH; and the fdlibm-derived notice: (c) 1993, 2004 Sun Microsystems; (c) 2003-2011 David Schultz; (c) 2003-2009 Steven G. Kargl; (c) 2003-2009 Bruce D. Evans; (c) 2008 Stephen L. Moshier; (c) 2017-2018 Arm Limited |
+| rust-lang/libm — compiled *inside* `compiler_builtins` and exposed as intrinsics on this target | as vendored in rustc 1.101.0 | (c) 2018 Jorge Aparicio; musl libc (c) 2005-2020 Rich Felker, et al.; CORE-MATH; and the fdlibm-derived notice: (c) 1993, 2004 Sun Microsystems; (c) 2003-2011 David Schultz; (c) 2003-2009 Steven G. Kargl; (c) 2003-2009 Bruce D. Evans; (c) 2008 Stephen L. Moshier; (c) 2017-2018 Arm Limited |
 
 <!-- END GENERATED notices:mit-only -->
 
@@ -662,7 +678,7 @@ enable it) — verified absent from the binary. `rustc-literal-escaper`, `proc_m
 
 ### 2.6 Native crash capture
 
-**Sentry Native 0.17.7** — Copyright (c) 2019 Sentry and individual contributors. Licence:
+**Sentry Native 0.17.8** — Copyright (c) 2019 Sentry and individual contributors. Licence:
 **MIT** (`licenses/MIT.txt`). Its client library is statically linked into `plxnative`; the
 out-of-process `sentry-crash` handler is shipped beside it. The handler is built with its HTTP
 transport disabled: it writes a crash envelope for Nuvio Native's consent-aware sender to deliver on
@@ -765,7 +781,8 @@ outside `lib/`, so a new assembly or native library needs an entry in this secti
 - **2.1 Pinned C source (nanosvg): applies as written.** `svg.o` is linked into `libplx.so`.
 - **2.2 Icon artwork: applies as written.** The icons are compiled into the library (`include_str!`).
 - **2.3 Fonts: applies as written.** Inter (`res/appfont.ttf`, `res/appfont-bold.ttf`), the Noto CJK, Emoji, Arabic and Hebrew faces
-  (`res/appfont-*.ttf`), the Noto Sans script faces and their manifest (`res/fonts/subs/`) and `res/OFL.txt` are staged.
+  (`res/appfont-*.ttf`), Arimo (`res/subfont-arimo-bold.ttf`), the Noto Sans script faces and their manifest (`res/fonts/subs/`),
+  `res/OFL.txt`, and `res/OFL-subtitle-fonts.txt` are staged.
 - **2.4 Rust code: applies as written.** The same crates, built for `x86_64-unknown-linux-gnu`.
 - **2.5 Compiler runtime fragments: does not apply.** The startup objects named there are the webOS NDK's and `src/compat/getauxval.c` is built for
   32-bit ARM Linux only. This library is linked by the build host's own compiler; GCC's startup objects, if that compiler is GCC, are under the
@@ -791,7 +808,7 @@ outside `lib/`, so a new assembly or native library needs an entry in this secti
   The `.tpk` ships the same `licenses/*.txt` set under `res/licenses/` (and `LICENSE`, `LICENSING.md`, `TRADEMARKS.md` beside them rather than at a
   package root); the texts this package's contents need are `Zlib.txt` and `FreeType.txt` (this section and 1.2), `libass-ISC.txt`,
   `HarfBuzz-Old-MIT.txt` and `libunibreak-Zlib.txt` (1.2), `MIT.txt`, `Apache-2.0.txt`, `LLVM-exception.txt`, `Unicode-3.0.txt`, `ICU4X.txt`,
-  `libm.txt` and `qrcodegen.txt` (2.2, 2.4, 2.9), `LGPL-2.1.txt` (1.2's FriBidi, 1.3), and `res/OFL.txt` (2.3). `verify_tpk` refuses a package without
+  `libm.txt` and `qrcodegen.txt` (2.2, 2.4, 2.9), `LGPL-2.1.txt` (1.2's FriBidi, 1.3), `res/OFL.txt`, and `res/OFL-subtitle-fonts.txt` (2.3). `verify_tpk` refuses a package without
   the 1.2 texts.
 - **6 Deliberately not listed: applies as written.** libjpeg-turbo (looked up in the application directory by the dev capture, and not staged),
   jsmpeg and the Open Watch Party test data are not in the `.tpk` either (nothing of them is staged or linked).
@@ -806,8 +823,8 @@ outside `lib/`, so a new assembly or native library needs an entry in this secti
 [edde746/openwatchparty](https://github.com/edde746/openwatchparty) at revision `d8c3c2abc753`.
 Licence: **Apache-2.0** (`licenses/Apache-2.0.txt`; the repository's own copy is
 `rust-modules/owp/fixtures/LICENSE`). It is compiled into `plx_owp` (`EMBEDDED_PUBLIC_LIST`): a watch
-party starts from it until its first refresh (SDK.md §3.1). Until the interface lands only a developer
-build starts a watch party, so a release `plxnative` may leave the list out. The rest of
+party starts from it until its first refresh (SDK.md §3.1). A release `plxnative` starts a watch party on
+the public relays once the viewer has accepted the privacy notice, so the list is installed with it. The rest of
 `rust-modules/owp/fixtures/` is test data and is not installed (section 6).
 
 ---

@@ -39,6 +39,8 @@ use plx_data::stores::{StoreCmd, StoreId, StoreWork};
 use plx_machine::machine::{
     Canon, Chrome, Cx, Effects, EntryId, Host, InstanceId, LogicalState, MachineId, ScreenId,
 };
+use plx_appkit::held_key::HeldKey;
+use plx_ui::consts::RawKey;
 use plx_ui::screen::{Mounter, ReturnState, Screen};
 
 /// The one conversion from a catalog row to the plain facts `ui` draws a tile from. It lives here
@@ -76,6 +78,7 @@ pub enum AppFx {
     /// The Watchlist page's and its Sort & Filter menu's requests (plan §2.4 W45): everything the
     /// page asks of the app that has no existing effect spelling.
     Watchlist(crate::watchlist::page::WatchlistOut),
+    WatchParty(plx_appkit::watch_party::WatchPartyReq),
     Catalog(crate::catalog::CatalogOut),
     /// Player-route commands requiring the MainThread capability, route or navigation stack.
     /// The app runner executes each at its FIFO head, outside the screen's machine step.
@@ -181,6 +184,7 @@ pub enum ExternalAppFx {
     Library(LibraryReq),
     Search(SearchReq),
     Watchlist(crate::watchlist::page::WatchlistOut),
+    WatchParty(plx_appkit::watch_party::WatchPartyReq),
     Catalog(crate::catalog::CatalogOut),
     Player(PlayerReq),
     ItemMenu(ItemMenuReq),
@@ -210,6 +214,7 @@ impl plx_machine::machine::AppEffect for AppFx {
             Self::Library(v) => External(ExternalAppFx::Library(v)),
             Self::Search(v) => External(ExternalAppFx::Search(v)),
             Self::Watchlist(v) => External(ExternalAppFx::Watchlist(v)),
+            Self::WatchParty(v) => External(ExternalAppFx::WatchParty(v)),
             Self::Catalog(v) => External(ExternalAppFx::Catalog(v)),
             Self::Player(v) => External(ExternalAppFx::Player(v)),
             Self::ItemMenu(v) => External(ExternalAppFx::ItemMenu(v)),
@@ -454,6 +459,7 @@ pub enum PlayerReq {
     /// and the panel stays up. `true` = the key was PLAY, `false` = PAUSE; a PLAYPAUSE toggle is
     /// neither and is carried as `None`.
     Transport(Option<bool>),
+    AskRoom(plx_appkit::watch_party::RoomAsk),
     /// **Tune this Live TV channel** (Live TV PR4): the live player's zap, asked once the debounce has closed on
     /// the channel the presses landed on (`player::zap`). The app retires the playing stream and starts the
     /// channel's, so one run of presses opens one Plex session. Named by identity (server, DVR, key), never by a
@@ -546,7 +552,10 @@ pub enum SearchReq {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HomeReq {
     Play { sid: plx_plex::plex::ServerId, rk: String, resume_ns: i64 },
-    Detail { sid: plx_plex::plex::ServerId, rk: String },
+    /// Fork Nuvio: Open the item's page. `from_deck` is the SHELF's answer (Home's Continue
+    /// Watching row, including a hero billboard drawn from one of its cards): a deck episode opens
+    /// its show, any other card its own page.
+    Detail { sid: plx_plex::plex::ServerId, rk: String, from_deck: bool },
     ItemMenu { sid: plx_plex::plex::ServerId, rk: String },
     /// BACK from the shelves: fold to the hero and seat the engine in its remembered hero group.
     FoldToHero,
@@ -2052,6 +2061,7 @@ pub enum AppMsg {
     PlayerToggleHud { now: u32, duration_ms: u32 },
     PlayerStart { now: u32, hud_ms: u32 },
     PlayerPinHud { now: u32, duration_ms: u32, tab: Option<i32> },
+    PlayerAskRoom(plx_appkit::watch_party::RoomAsk),
     PlayerSlot { slot: plx_appkit::player_hud::ControlSlot, primary: bool },
     /// **Seat the Live TV page on the channel the player left** (Live TV PR4), delivered to the page the player was
     /// launched from, which is covered while the player is up. The page keeps it and seats the channel's card when it
@@ -2083,6 +2093,22 @@ pub enum AppMsg {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConsentCmd {
     Record { errors: bool, usage: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionMenuRow {
+    pub screen_kind: u32,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtensionAction {
+    OpenScreen { kind: u32, replace: bool },
+    CloseScreen,
+    ResumePendingPlay,
+    CancelPendingPlay,
+    RefreshInputs,
 }
 
 /// Commands requiring app-owned resources. The runner executes these at their dispatcher FIFO
@@ -2124,9 +2150,24 @@ pub enum LoopReq {
     /// software, and LG requires the privacy notice to be readable in the app rather than only on
     /// the store listing.
     OpenSettings(SettingsPage),
+    WatchWithRoom,
     /// Lab builds only, and it changes no route: the tester stays where they were and the toast
     /// says what happened.
     AccountSendDiagnostics,
+    /// Toggle automatic update checks in device state (`update-check.json`).
+    SetUpdateCheck(bool),
+    /// Mark the currently offered update notice dot as seen when opening the Account menu.
+    UpdateNoticeSeen,
+    /// User chose "Update available" in the Account menu: try HBC first, else open `UpdatePanel`.
+    OpenUpdate,
+    /// Open a host-provided extension screen (`AppArg::Extension(kind)`).
+    OpenExtension(u32),
+    /// An action emitted by an active extension screen (`ExtensionScreen::step`).
+    Extension(ExtensionAction),
+}
+
+pub fn room_press(elem: u32) -> Option<LoopReq> {
+    (elem == plx_ui::widgets::TAB_KEY_ROOM).then_some(LoopReq::OpenSettings(SettingsPage::WatchParty))
 }
 
 /// Any host that carries this bundle. The screens under `screens/` are written against it, so the
@@ -2156,6 +2197,7 @@ pub mod word {
     /// `route=` word (`Route::Account`) while the menu was a legacy popover with a route of its
     /// own, and `tests/manifest.json`'s `home-acct-glass` scene was re-keyed with it.
     pub const ACCOUNT: &str = "account";
+    pub const UPDATE_PANEL: &str = "update_panel";
     /// The item context menu (`screens::item_menu`). An `overlay=` word since phase 10 — it was a
     /// `route=` word (`Route::ItemMenu { over }`) while the menu was a legacy popover with a route
     /// of its own, and `tests/manifest.json`'s `item-menu` scene was re-keyed with it. The
@@ -2199,6 +2241,9 @@ pub mod word {
     pub const HUD_DETAIL: &str = "hud-detail";
     pub const HUD_ABOUT: &str = "hud-about";
     pub const HUD_PREVIEW: &str = "hud-preview";
+    pub const SUBTITLE_STYLE: &str = "subtitle-style";
+    pub const WATCH_PARTY: &str = "watch-party";
+    pub const WATCH_PARTY_JOIN: &str = "watch-party-join";
     pub const CONSENT: &str = "consent";
     pub const ONBOARD: &str = "onboard";
     /// The QR sign-in (`screens::login::LoginScreen`). Same spelling as `app::words::route_word`'s
@@ -2369,6 +2414,180 @@ pub const PANEL_REPEAT_MS: u32 = 110;
 /// [`PANEL_REPEAT_MS`] rather than inventing a second cadence; Settings, Consent and Legal
 /// stay on [`RepeatGate::STEP_MS`] (160 ms) because a row of text is not a glance.
 pub const CARD_REPEAT_MS: u32 = PANEL_REPEAT_MS;
+
+/// **A direction key held on a card page**, which steps the page on the frame's clock.
+///
+/// The press is a step, as ever. While the key stays down [`tick`](Self::tick) answers one more
+/// every [`Screen::held_step_ms`](plx_ui::screen::Screen::held_step_ms). The
+/// remote's repeat of a key already held only proves it is still down, so neither the repeats'
+/// ~50 ms grid nor the ~500 ms delay a driver bounce restarts paces the page. The bounce window and
+/// the lost-keyup net are [`HeldKey`]'s, the schedule is [`RepeatGate::paced`]'s.
+///
+/// Pure: `now` is threaded in, and a tick answers at most one step however late it is.
+pub struct HeldDirection {
+    /// The key being held; `None` when none is.
+    key: Option<RawKey>,
+    /// The hold began with a repeat, not a press: the key is long down, so its next repeat runs it.
+    picked_up: bool,
+    hold: HeldKey,
+    pace: RepeatGate,
+}
+
+impl HeldDirection {
+    /// How long a direction is down before it repeats: longer than a deliberate tap, shorter than
+    /// the remote's own ~500 ms.
+    pub const DELAY_MS: u32 = 380;
+    pub const IDLE: HeldDirection =
+        HeldDirection { key: None, picked_up: false, hold: HeldKey::IDLE, pace: RepeatGate::IDLE };
+
+    /// A fresh press of `key`. `true` when it is the held key coming back from a bounce, which is no
+    /// press at all: the page must not see it.
+    pub fn press(&mut self, now: u32, key: RawKey) -> bool {
+        if self.key == Some(key) && self.hold.bounce(now, true) {
+            return true;
+        }
+        self.key = Some(key);
+        self.picked_up = false;
+        self.hold.begin(now, true);
+        self.pace.rearm(now);
+        false
+    }
+
+    /// A hardware repeat: `key` is down. `true` when that is all it says. `false` when no hold of
+    /// `key` was running (a menu had the keys, or a lost key-up ended it): it is the press of one.
+    /// One that comes within [`DELAY_MS`](Self::DELAY_MS) of a press changes nothing: the
+    /// run starts on time.
+    pub fn repeat(&mut self, now: u32, key: RawKey) -> bool {
+        if self.key != Some(key) {
+            self.press(now, key);
+            self.picked_up = true;
+            return false;
+        }
+        if self.picked_up || self.hold.engaged || self.delay_over(now) {
+            self.hold.repeat(now);
+        }
+        true
+    }
+
+    fn delay_over(&self, now: u32) -> bool {
+        now.wrapping_sub(self.hold.since) >= Self::DELAY_MS
+    }
+
+    /// `sym` went up. A run ends once the bounce window has passed, a tap at once.
+    pub fn release(&mut self, now: u32, sym: u32) {
+        if self.key.is_some_and(|key| key.sym == sym) && !self.hold.release(now) {
+            self.stop();
+        }
+    }
+
+    /// Nothing is held any more, as far as the page is concerned.
+    pub fn stop(&mut self) {
+        *self = Self::IDLE;
+    }
+
+    /// The frame's clock: the key to step the page by, when a step is due.
+    pub fn tick(&mut self, now: u32, step_ms: u32) -> Option<RawKey> {
+        let key = self.key?;
+        if !self.hold.engaged {
+            if !self.delay_over(now) {
+                return None;
+            }
+            self.hold.engage(now);
+        }
+        if self.hold.release_due(now) || self.hold.lost(now) {
+            self.stop();
+            return None;
+        }
+        (!self.hold.release_pending() && self.pace.paced(now, step_ms)).then_some(key)
+    }
+}
+
+#[cfg(test)]
+mod held_direction_tests {
+    use super::{HeldDirection, CARD_REPEAT_MS};
+    use plx_ui::consts::{raw_pair, Action, RawKey};
+
+    const RIGHT: RawKey = key(Action::Right);
+    const LEFT: RawKey = key(Action::Left);
+
+    const fn key(action: Action) -> RawKey {
+        let (sym, wcode) = raw_pair(action);
+        RawKey { sym, wcode }
+    }
+
+    /// The ticks of a 10 ms frame clock over `span` that owe a step.
+    fn steps(held: &mut HeldDirection, span: std::ops::Range<u32>) -> Vec<u32> {
+        span.step_by(10).filter(|now| held.tick(*now, CARD_REPEAT_MS).is_some()).collect()
+    }
+
+    #[test]
+    fn a_tap_never_repeats() {
+        let mut held = HeldDirection::IDLE;
+        assert!(!held.press(1_000, RIGHT));
+        held.release(1_000 + HeldDirection::DELAY_MS - 1, RIGHT.sym);
+        assert!(steps(&mut held, 1_000..3_000).is_empty());
+        assert!(!held.press(3_000, RIGHT));
+        held.release(3_000, RIGHT.sym);
+        assert!(!held.press(3_000, RIGHT), "two taps in one frame are two presses, not a bounce");
+    }
+
+    /// A desktop keyboard's repeat delay can be shorter than ours.
+    #[test]
+    fn an_early_hardware_repeat_does_not_start_the_run() {
+        let mut held = HeldDirection::IDLE;
+        held.press(1_000, RIGHT);
+        let seen: Vec<u32> = (1_000..1_700).step_by(10)
+            .filter(|now| {
+                if *now >= 1_250 && now % 30 == 0 {
+                    assert!(held.repeat(*now, RIGHT));
+                }
+                held.tick(*now, CARD_REPEAT_MS).is_some()
+            })
+            .collect();
+        assert_eq!(seen, [1_380, 1_490, 1_600]);
+    }
+
+    #[test]
+    fn a_lost_key_up_ends_the_run() {
+        let mut held = HeldDirection::IDLE;
+        held.press(1_000, RIGHT);
+        assert_eq!(steps(&mut held, 1_000..3_000), [1_380, 1_490, 1_600],
+            "no repeat ever came: the key was up before the remote's repeat delay ran out");
+        held.press(4_000, RIGHT);
+        for now in (4_500..=4_600).step_by(50) {
+            assert!(held.repeat(now, RIGHT));
+        }
+        assert!(steps(&mut held, 5_001..6_000).is_empty(), "400 ms without one is a key that is up");
+    }
+
+    #[test]
+    fn another_direction_takes_the_hold_over() {
+        let mut held = HeldDirection::IDLE;
+        held.press(1_000, RIGHT);
+        assert!(!held.press(1_300, LEFT));
+        held.release(1_310, RIGHT.sym);
+        assert_eq!(held.tick(1_680, CARD_REPEAT_MS), Some(LEFT));
+    }
+
+    #[test]
+    fn a_key_held_through_a_closing_menu_is_picked_up_from_its_repeats() {
+        let mut held = HeldDirection::IDLE;
+        assert!(!held.repeat(1_000, RIGHT), "its first repeat is the press");
+        assert!(held.repeat(1_050, RIGHT));
+        assert_eq!(steps(&mut held, 1_050..1_330), [1_110, 1_220]);
+    }
+
+    /// SDL ticks wrap at 2^32 ms.
+    #[test]
+    fn a_hold_survives_the_tick_wrap() {
+        let mut held = HeldDirection::IDLE;
+        let at = u32::MAX - 400;
+        held.press(at, RIGHT);
+        let seen: Vec<u32> = (0..700).step_by(10)
+            .filter(|ms| held.tick(at.wrapping_add(*ms), CARD_REPEAT_MS).is_some()).collect();
+        assert_eq!(seen, [380, 490, 600]);
+    }
+}
 
 #[cfg(test)]
 mod repeat_gate_tests {
@@ -2658,6 +2877,8 @@ pub enum AppArg {
     /// The Collection page's summary sheet — the About panel over `collection::current()`. **It
     /// carries nothing**, for `PersonBio`'s reasons.
     CollectionAbout,
+    /// Fallback update instructions Alert sheet when Homebrew Channel cannot be launched automatically.
+    UpdatePanel,
     /// plex.tv sign-in (QR) — shown when there is no usable session.
     Login,
     /// The "who's watching" Plex Home picker.
@@ -2707,6 +2928,8 @@ pub enum AppArg {
     /// The first-run consent question, rooted at this stage byte (0 for every real opening;
     /// `screens::consent`'s `STAGE_PRODUCT` for `/tmp/plxnative-consent=product`).
     FirstRunConsent(u8),
+    /// A product extension screen mounted outside public `plx_screens` (`ScreenId(1000 + kind)`).
+    Extension(u32),
 }
 
 /// Data-only frame probe policy. A new ordinary screen selects `Generic` here; it does not
@@ -2739,10 +2962,11 @@ impl AppArg {
             Self::Content(ContentArg::Person { .. } | ContentArg::Filmography { .. }) => ("person", Content),
             Self::Content(ContentArg::Collection(_)) => ("collection", Content),
             Self::Content(ContentArg::Catalog { .. }) => ("catalog", Content),
+            Self::Extension(_) => ("extension", Generic),
             Self::Settings(_) | Self::FirstRunConsent(_) | Self::LibraryMenu(_)
             | Self::AccountMenu | Self::WatchlistMenu(_) | Self::ItemMenu(_)
             | Self::PlayerOverlay(_) | Self::AltSources(_) | Self::VersionsPanel(_)
-            | Self::PreplayPanel(_) | Self::ChannelEntry(_) | Self::LiveTvFilter(_) | Self::TracksPanel(_) | Self::AboutPanel(_) | Self::PersonBio | Self::CollectionAbout => ("", Surface),
+            | Self::PreplayPanel(_) | Self::ChannelEntry(_) | Self::LiveTvFilter(_) | Self::TracksPanel(_) | Self::AboutPanel(_) | Self::PersonBio | Self::CollectionAbout | Self::UpdatePanel => ("", Surface),
         };
         RouteProbe { word, kind }
     }
@@ -2768,16 +2992,17 @@ impl AppArg {
 }
 
 pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryCollections{section:u32},LibraryRecommended{section:u32},Search,Watchlist,LiveTv,Player,Content:{Detail{sid:u32,rk:str},Person{sid:u32,key:str,guid:str,name:str,thumb:str},Filmography{sid:u32,key:str},Collection{sid:u32,rk:str,sec:i64,tag:i64,name:str},Catalog{hex:str}},Settings:SettingsPage{Root,Playback,AudioSubtitles,Favourites,LibraryFavourites,Privacy,Legal,About,Document(u8),Preview(u8),ConsentStage(u8),Language,Contribute},FirstRunConsent(u8),LibraryMenu{host:u32,target:{epoch:u32,sid:u32,section:u64},kind:u32,anchor:[u32;4]},\
-     PlayerOverlay{Tracks(tab:i32),Info,Chapters,More(page:u8)},\
+     PlayerOverlay{Tracks(tab:i32),Info,Chapters,More(page:u8),WatchParty},\
      AltSources{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>,grows:bool,consume:bool},\
      VersionsPanel{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>},\
      PreplayPanel{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>,source:{Page,Failed{part_id:u64}}},\
      ChannelEntry{host:u32,digits:str,playing:Option<{sid:u32,dvr:str,channel:str}>},\
      LiveTvFilter{host:u32,chosen:u32,anchor:[u32;4],opener:{entry:u32,elem:u32}},\
-     TracksPanel{page:i32},AboutPanel{episode:opt<str>},PersonBio,CollectionAbout,AccountMenu,\
+     TracksPanel{page:i32},AboutPanel{episode:opt<str>},PersonBio,CollectionAbout,UpdatePanel,AccountMenu,\
      ItemMenu{sid:u32,rk:str,kind:{Card{from_deck:bool,type:u32},Episode{mark:u32},Season{mark:u32},Catalog{state:u32},WatchlistAdd{hex:str},HeroOverflow{rows:len,delete:Option<{kind:u32,rk:str,title:str,show_rk:str}>}},\
      host:u32,focus:Option<{entry:u32,elem:u32}>,anchor:[u32;4],loaded_episode:bool,from_home:bool,catalog:Option<{guid:str}>},\
-     WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]}}";
+     WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]},\
+     Extension(u32)}";
 
 /// Append-only page samples for heartbeat/scenario validation. Adding an ordinary screen
 /// extends this registration census here, never a central application test table.
@@ -2794,6 +3019,7 @@ pub fn every_page_arg() -> Vec<AppArg> {
         AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef::by_tag(sid, 0, 1, ""))),
         AppArg::Content(ContentArg::Catalog { hex: [0; 12] }),
         AppArg::Search, AppArg::Watchlist, AppArg::Player, AppArg::LiveTv,
+        AppArg::Extension(0),
     ]
 }
 
@@ -2827,6 +3053,8 @@ impl LogicalState for AppArg {
             Self::ChannelEntry(arg) => { c.u32(16); arg.write(c); }
             // 17, forward of number entry's 16.
             Self::LiveTvFilter(arg) => { c.u32(17); arg.write(c); }
+            // 18, forward of LiveTvFilter's 17.
+            Self::UpdatePanel => { c.u32(18); }
             // The seven PAGE variants keep the canon bytes `Legacy(Route)` wrote — a `0` tag and
             // then the route's own — so a recording taken before the fold and one taken after are
             // byte-comparable at every page frame. Only the SHAPE STRING moved, which is what the
@@ -2848,6 +3076,7 @@ impl LogicalState for AppArg {
             Self::Content(arg) => { c.u32(1); arg.write(c); }
             Self::Settings(page) => { c.u32(2); page.write(c); }
             Self::FirstRunConsent(stage) => { c.u32(3).u8(*stage); }
+            Self::Extension(kind) => { c.u32(0).u32(15).u32(*kind); }
         }
     }
     fn probe(&self, out: &mut String) { out.push_str("app_arg"); }
@@ -2884,7 +3113,9 @@ impl plx_ui::screen::ScreenArg for AppArg {
             | AppArg::TracksPanel(_)
             | AppArg::AboutPanel(_)
             | AppArg::PersonBio
-            | AppArg::CollectionAbout => Chrome::None,
+            | AppArg::CollectionAbout
+            | AppArg::UpdatePanel
+            | AppArg::Extension(_) => Chrome::None,
         }
     }
     fn id(&self) -> ScreenId {
@@ -2946,6 +3177,10 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::ChannelEntry(_) => 33,
             // 34, forward of number entry's 33.
             AppArg::LiveTvFilter(_) => 34,
+            // 35, forward of LiveTvFilter's 34.
+            AppArg::UpdatePanel => 35,
+            // Product extension screens: distinct ScreenId per kind so same_instance never conflates them.
+            AppArg::Extension(kind) => 1000u32.saturating_add(*kind),
         })
     }
     fn title(&self) -> Option<&str> {
@@ -3098,6 +3333,9 @@ where
             AppArg::CollectionAbout => Box::new(
                 crate::about_panel::AboutPanelScreen::collection(entry),
             ),
+            AppArg::UpdatePanel => Box::new(
+                crate::account_menu::update_panel::UpdatePanelScreen::new(entry),
+            ),
             AppArg::Content(ContentArg::Detail { sid, rk }) => {
                 let mut page = crate::detail::DetailScreen::new(entry, *sid, rk.clone(), H::hubs(cx));
                 // No `RequestDetail` push here: `DetailScreen`'s own `Enter(Fresh)` handler (fired
@@ -3219,8 +3457,61 @@ where
                 Family::FirstRunConsent,
                 SettingsPage::ConsentStage(*stage),
             )),
+            AppArg::Extension(_) => Box::new(InertExtensionScreen),
         }
     }
+}
+
+/// Inert fallback returned when no [`crate::registry::AppArg::Extension`] screen is mounted
+/// (public OSS / `NoProductExtension`, `every_page_arg()`, or an unmounted `kind`).
+pub struct InertExtensionScreen;
+
+struct InertExtensionState;
+
+impl LogicalState for InertExtensionState {
+    fn write(&self, c: &mut Canon) {
+        c.u32(0);
+    }
+    fn probe(&self, out: &mut String) {
+        out.push_str("extension");
+    }
+}
+
+static INERT_EXTENSION_STATE: InertExtensionState = InertExtensionState;
+
+impl<H: Host<Elem = u32, Fx = AppFx, Msg = AppMsg>> plx_machine::machine::Machine<H> for InertExtensionScreen {
+    type Ev = plx_ui::screen::ScreenEvent<H>;
+    fn step(&mut self, _: &Self::Ev, _: &Cx<'_, H>, _: &mut Effects<'_, H>) -> plx_machine::machine::Handled {
+        plx_machine::machine::Handled::No
+    }
+}
+
+impl<H: Host<Elem = u32>> plx_ui::screen::Focusable<H> for InertExtensionScreen {
+    fn groups(&self, _: &Cx<'_, H>, _: &mut Vec<plx_ui::screen::GroupSpec>) {}
+    fn group_of(&self, _: &u32, _: &Cx<'_, H>) -> Option<plx_machine::machine::GroupId> { None }
+    fn neighbour(&self, _from: plx_machine::machine::FocusKey<u32>, _: plx_ui::screen::Dir, _: &Cx<'_, H>) -> plx_ui::screen::Step<u32> {
+        plx_ui::screen::Step::Edge
+    }
+    fn place(&self, _: &u32, _: &Cx<'_, H>, _: plx_ui::screen::At) -> Option<plx_ui::screen::Placed> { None }
+    fn reconcile(&self, want: plx_machine::machine::FocusKey<u32>, _: &Cx<'_, H>) -> plx_machine::machine::FocusKey<u32> { want }
+    fn seat(&self, _: plx_machine::machine::GroupId, _: plx_ui::screen::Placed, cx: &Cx<'_, H>) -> plx_machine::machine::FocusKey<u32> {
+        plx_machine::machine::FocusKey {
+            entry: match cx.owner {
+                plx_machine::machine::InputOwner::Entry(e) => e,
+                _ => EntryId(0),
+            },
+            elem: 0,
+        }
+    }
+}
+
+impl<H: Host<Elem = u32, Fx = AppFx, Msg = AppMsg>> Screen<H> for InertExtensionScreen {
+    fn name(&self) -> &'static str { "extension" }
+    fn state(&self) -> &dyn LogicalState { &INERT_EXTENSION_STATE }
+    fn crumb(&self, _: &Cx<'_, H>) -> Option<std::borrow::Cow<'_, str>> { None }
+    fn prepare(&mut self, _: &mut plx_ui::frame::Budget, _: &Cx<'_, H>) {}
+    fn draw(&mut self, _: &mut plx_ui::screen::DrawFrame<'_, '_, H>) {}
+    fn render(&self) -> plx_ui::screen::RenderStrategy { plx_ui::screen::RenderStrategy::Page }
 }
 
 /// **Every `AppArg` a SURFACE can be presented with, one per variant** — the domain the heartbeat's
@@ -3315,6 +3606,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
         AppArg::AboutPanel(None),
         AppArg::PersonBio,
         AppArg::CollectionAbout,
+        AppArg::UpdatePanel,
     ];
     // The player's panels are ONE screen with several kinds, and each answers a different
     // `Screen::name` — so every kind is listed, not one representative.
@@ -3335,6 +3627,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::AboutPanel(_)
             | AppArg::PersonBio
             | AppArg::CollectionAbout
+            | AppArg::UpdatePanel
             | AppArg::PlayerOverlay(_)
             | AppArg::Settings(_)
             | AppArg::FirstRunConsent(_) => {}
@@ -3351,7 +3644,8 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::Watchlist
             | AppArg::LiveTv
             | AppArg::Player
-            | AppArg::Content(_) => {
+            | AppArg::Content(_)
+            | AppArg::Extension(_) => {
                 panic!("a page argument is not a surface: its word is `route=`")
             }
         }
@@ -3421,6 +3715,8 @@ pub const SCREEN_SHAPES: &[&str] = &[
     crate::preplay_panel::SHAPE,
     crate::channel_entry_panel::SHAPE,
     crate::livetv::filter_menu::SHAPE,
+    "Extension{kind:u32}",
+    crate::account_menu::update_panel::SHAPE,
 ];
 
 /// The pin over [`SCREEN_SHAPES`] — bump it in the same edit that adds an entry, and say why.
@@ -3657,7 +3953,7 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // subject (`AboutPanel{episode:opt<str>}`) moved this pin (previous pin
 // 0x428a_1620_ac5d_1b05); replay anchors need re-recording with
 // `tools/plxnative-rec rerecord` before a scenario replay is trusted.
-const SCREEN_SHAPES_PIN: u64 = 0xad1f_18c4_6b7b_1344;
+const SCREEN_SHAPES_PIN: u64 = 0x829f_cffb_b1cb_9600;
 
 
 #[cfg(test)]
@@ -4043,6 +4339,7 @@ mod a11y_coverage_tests {
             AppArg::AboutPanel(_) => Covered("AboutPanel", crate::about_panel::tests::about_panel_conforms),
             AppArg::PersonBio => Covered("PersonBio", crate::person_bio::tests::person_bio_conforms),
             AppArg::CollectionAbout => Covered("CollectionAbout", crate::about_panel::tests::collection_about_conforms),
+            AppArg::UpdatePanel => Covered("UpdatePanel", crate::account_menu::update_panel::tests::update_panel_conforms),
             AppArg::Login => Covered("Login", crate::login::tests::login_conforms),
             AppArg::Profiles => Covered("Profiles", crate::profiles::selection_tests::profiles_conforms),
             AppArg::Onboard => Covered("Onboard", crate::onboard::tests::onboard_first_run_conforms),
@@ -4097,17 +4394,16 @@ mod a11y_coverage_tests {
                 SettingsPage::HudDetail(_) => Covered("Settings::HudDetail", crate::hud_settings::tests::hud_detail_conforms),
                 SettingsPage::HudAbout(_) => Covered("Settings::HudAbout", crate::hud_settings::tests::hud_about_conforms),
                 SettingsPage::HudPreview(_) => Covered("Settings::HudPreview", crate::hud_settings::tests::hud_preview_conforms),
+                SettingsPage::SubtitleStyle => Covered("Settings::SubtitleStyle", crate::preferences::subtitle_style_conforms),
+                SettingsPage::WatchParty => Covered("Settings::WatchParty", || surface(SettingsPage::WatchParty)),
+                SettingsPage::WatchPartyJoin => Covered("Settings::WatchPartyJoin", || surface(SettingsPage::WatchPartyJoin)),
             },
             AppArg::FirstRunConsent(_) => Covered("FirstRunConsent", crate::settings::root_navigation_tests::first_run_consent_conforms),
+            AppArg::Extension(_) => Coverage::Pending("Extension", "external ProductExtension screen mounted outside public plyn-tv/plyn"),
         }
     }
 
-    /// How many leaf arms the combined table has: 22 flat `AppArg` arms (upstream's Live TV arm
-    /// included), 5 `ContentArg`, 26 `SettingsPage` (Fork Nuvio: + Addons, + NuvioProfiles,
-    /// + NuvioAvatarPicker, + HomeCatalogues)
-    /// and `FirstRunConsent`. A new arm fails [`coverage`] to compile, and then this to pass until
-    /// the census below holds it too.
-    const ARMS: usize = 58;
+    const ARMS: usize = 64;
 
     /// **A value of every leaf arm** the table names: the registry's own page and surface censuses, plus
     /// the arms those leave out (Filmography and every Settings page).
@@ -4149,6 +4445,9 @@ mod a11y_coverage_tests {
                 SettingsPage::HudDetail(sha),
                 SettingsPage::HudAbout(sha),
                 SettingsPage::HudPreview(sha),
+                SettingsPage::SubtitleStyle,
+                SettingsPage::WatchParty,
+                SettingsPage::WatchPartyJoin,
             ]
             .map(AppArg::Settings),
         );

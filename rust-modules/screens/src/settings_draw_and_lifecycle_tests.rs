@@ -157,13 +157,11 @@ fn the_signed_in_root_carries_no_sub_line_and_its_sentences_fit_elsewhere() {
             assert!(row.detail.is_empty(), "{:?} still carries the sub-line {:?}", row.label, row.detail);
         }
     }
-    // Fork Nuvio: Account's Who's watching? and the Addons row join upstream's signed-in list
-    // and the library controls are visible, so this fixture's root has 15 rows
-    // (Home catalogues stands only while catalogues are installed, which here they are not).
+    // Native includes profile, library and source settings.
     assert_eq!(
-        rows, 15,
+        rows, 16,
         "Who's watching?, Favorite libraries, Library order, Under posters, Video & playback, Audio & subtitles, Addons, Playback sources, \
-         Language, Automatically Sign In, Play trailers automatically, Privacy & data, Diagnostics, Legal \
+         Language, Automatically Sign In, Play trailers automatically, Check for updates, Privacy & data, Diagnostics, Legal \
          notices and About PlxNative (this host is not webOS 1-3, so no Interface resolution row; \
          its fit is `settings_text_fit_tests`) - got {rows}; did the signed-in multi-user fixture \
          stop building one of these rows?"

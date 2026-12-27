@@ -3,7 +3,7 @@
 //! seats. The live half (cells, the door, the restore) is `media::route::prefs_tests`; the seat
 //! trigger is the app's `restore_characterisation_tests`.
 use super::super::{
-    DetailAutoplay, DetailAutoplayPref, DolbyVisionMode, InstantDpadSeeking, RemoteControl, RemoteControlPref, UriEngine, current_seat, AudioEnhancementsPref, CurrentProfile, DeckPress, DeckPressPref, UnderPosters, DetailPart, DetailParts, DirectPlayMode, DirectPlayModePref, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
+    DetailAutoplay, DetailAutoplayPref, DolbyVisionMode, InstantDpadSeeking, ReceiverAudio, RemoteControl, RemoteControlPref, UriEngine, current_seat, AudioEnhancementsPref, CurrentProfile, DeckPress, DeckPressPref, UnderPosters, DetailPart, DetailParts, DirectPlayMode, DirectPlayModePref, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
     HdrOverlayBrightness, HdrOverlayBrightnessPref, NextEpisodeMode, NextEpisodeModePref, PlaybackQuality, QualityPref, Seat, Session, SkipInterval, SkipIntervalPref,
     SubtitlePosition, SubtitlePositionPref, SubtitleSize, SubtitleSizePref, SubtitleTone, SubtitleTonePref, TempSession,
     TrailerAutoplayPref, HudEndTimePref, UserRef,
@@ -52,12 +52,16 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         direct_play_mode: Some(DirectPlayMode::Forced),
         subtitle_tone: Some(SubtitleTone::Silver),
         subtitle_size: Some(SubtitleSize::Large),
-        subtitle_position: Some(SubtitlePosition::High),
+        subtitle_position: Some(SubtitlePosition::HIGH),
+        subtitle_font: Some(crate::plex::session::SubtitleFont::Arimo),
+        subtitle_edge: Some(crate::plex::session::SubtitleEdge::ThickOutline),
+        subtitle_background: Some(crate::plex::session::SubtitleBackground::Solid),
         hdr_overlay_brightness: Some(HdrOverlayBrightness::Half),
         next_episode_mode: Some(NextEpisodeMode::AfterCredits),
         skip_interval: Some(SkipInterval::Seconds30),
         instant_dpad_seeking: Some(InstantDpadSeeking::On),
         uri_engine: Some(UriEngine::On),
+        receiver_audio: Some(ReceiverAudio::DtsCore),
         dolby_vision_mode: Some(DolbyVisionMode::Off),
         audio_conversion: Some(AudioConversion::Ac3Surround), // Fork Nuvio: the fork's audio-conversion row
         intro_skip: Some(crate::plex::session::MarkerSkipMode::Automatic),
@@ -69,9 +73,11 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         trailer_autoplay: Some(false),
         detail_autoplay: Some(DetailAutoplay::ThemeMusic),
         hud_end_time: Some(false),
+        automatic_forced_subtitles: Some(true),
         hud_selection: Some("com.example.hud".into()),
         // A capability plex.tv granted, not a setting: it has no row and no legacy fallback, so it stays absent here.
         marker_grants: None,
+        watch_party_notice: None,
         // Per-profile server catalog hint: capability/structure seed, not a setting with a legacy fallback.
         server_catalog: Vec::new(),
     };
@@ -81,11 +87,43 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         .filter(|d| d.fallback == Fallback::LegacyInstallKey)
         .map(|d| d.key.to_string())
         .collect();
-    assert_eq!(rows.len(), 22, "every per-profile setting has a legacy fallback"); // Fork Nuvio: +1 for the audio-conversion row
+    assert_eq!(rows.len(), 27, "every per-profile setting has a legacy fallback");
     assert_eq!(fields, rows, "ProfilePrefs and the rows with a legacy fallback drifted");
     assert!(effective::<HudEndTimePref>(&Preferences::default(), None), "a profile with no pick defaults the end-time label on");
     assert!(!effective::<HudEndTimePref>(&Preferences::default(), Some(&full)), "a profile's explicit OFF overrides the default");
     assert!(DESCRIPTORS.iter().filter(|d| d.fallback == Fallback::LegacyInstallKey).all(|d| d.scope == Scope::Profile));
+}
+
+#[test]
+fn fill_absent_preserves_explicit_automatic_forced_subtitles() {
+    for (current, incoming, expected) in [
+        (None, Some(true), Some(true)),
+        (None, Some(false), Some(false)),
+        (Some(false), Some(true), Some(false)),
+    ] {
+        let mut dest = ProfilePrefs { automatic_forced_subtitles: current, ..Default::default() };
+        let src = ProfilePrefs { automatic_forced_subtitles: incoming, ..Default::default() };
+        fill_absent(&mut dest, &src);
+        assert_eq!(dest.automatic_forced_subtitles, expected);
+    }
+}
+
+#[test]
+fn automatic_forced_subtitles_fall_back_only_without_an_own_pick() {
+    use super::AutomaticForcedSubtitlesPref;
+    assert!(!effective::<AutomaticForcedSubtitlesPref>(&Preferences::default(), None));
+    let legacy: Preferences = serde_json::from_value(json!({ "automatic_forced_subtitles": true })).unwrap();
+    let p = prefs_with(json!([
+        record("kid", STAMP, json!({ "automatic_forced_subtitles": false })),
+        record("guest", STAMP, json!({ "automatic_forced_subtitles": "invalid", "subtitle_size": "large" })),
+    ]));
+    assert!(effective::<AutomaticForcedSubtitlesPref>(&legacy, None));
+    let kid = own_prefs(&p.profile_prefs, "kid", STAMP).unwrap();
+    assert!(!effective::<AutomaticForcedSubtitlesPref>(&legacy, Some(kid)));
+    assert_eq!(serde_json::to_value(kid).unwrap()["automatic_forced_subtitles"], json!(false));
+    let guest = own_prefs(&p.profile_prefs, "guest", STAMP).unwrap();
+    assert!(effective::<AutomaticForcedSubtitlesPref>(&legacy, Some(guest)));
+    assert_eq!(guest.subtitle_size, Some(SubtitleSize::Large), "invalid text does not discard the profile's other settings");
 }
 
 /// A record that picked nothing serializes to nothing, and a session that never picked anything per
@@ -132,7 +170,7 @@ fn garbage_own_value_reads_the_legacy_value() {
     assert_eq!(effective::<AudioEnhancementsPref>(&legacy, own),
         AudioEnhancements { boost_dialog: true, normalize_loudness: false });
     assert_eq!(effective::<SkipIntervalPref>(&legacy, own), SkipInterval::Seconds10, "null reads legacy, which is the default");
-    assert_eq!(effective::<SubtitlePositionPref>(&legacy, own), SubtitlePosition::High, "a good neighbour survives");
+    assert_eq!(effective::<SubtitlePositionPref>(&legacy, own), SubtitlePosition::HIGH, "a good neighbour survives");
 }
 
 /// **A size spelling this build does not know is read like a build before `Huge` reads `"huge"`**:
@@ -195,7 +233,7 @@ fn own_value_then_legacy_then_default() {
     assert!(stored_effective::<HudEndTimePref>(&tv, &seat), "kid's own ON overrides the legacy OFF");
     let sibling = Seat::Seated { user: "sibling".into(), stamp: STAMP.into() };
     assert!(!stored_effective::<HudEndTimePref>(&tv, &sibling), "sibling's independent OFF is not shared");
-    assert_eq!(stored_effective::<SubtitlePositionPref>(&tv, &seat), SubtitlePosition::Low, "an unpicked setting still falls back");
+    assert_eq!(stored_effective::<SubtitlePositionPref>(&tv, &seat), SubtitlePosition::LOW, "an unpicked setting still falls back");
     let other = Seat::Seated { user: "sibling".into(), stamp: STAMP.into() };
     assert_eq!(stored_effective::<SubtitleSizePref>(&tv, &other), SubtitleSize::Large, "another profile's pick is not seen");
     assert_eq!(stored_effective::<SubtitleSizePref>(&tv, &Seat::Unseated), SubtitleSize::Large,
@@ -236,7 +274,7 @@ fn put_own_records_prunes_and_skips() {
         "the first pick records an own value even when it equals the default");
     assert_eq!(records.len(), 1);
     assert!(!put_own::<SubtitleSizePref>(&mut records, "kid", STAMP, SubtitleSize::Medium), "equal: unchanged");
-    assert!(put_own::<SubtitlePositionPref>(&mut records, "kid", STAMP, SubtitlePosition::High), "another setting of the same record");
+    assert!(put_own::<SubtitlePositionPref>(&mut records, "kid", STAMP, SubtitlePosition::HIGH), "another setting of the same record");
     assert!(put_own::<SubtitleSizePref>(&mut records, "sibling", STAMP, SubtitleSize::Small));
     assert_eq!(records.len(), 2, "two profiles, two records");
 
@@ -245,7 +283,7 @@ fn put_own_records_prunes_and_skips() {
     assert!(put_own::<SubtitleSizePref>(&mut records, "kid", STAMP, SubtitleSize::Large));
     assert!(records.iter().all(|r| r.account == STAMP), "the write pruned the previous sign-in's record");
     assert_eq!(records.len(), 2);
-    assert_eq!(own_prefs(&records, "kid", STAMP).unwrap().subtitle_position, Some(SubtitlePosition::High), "and kept the rest of its own");
+    assert_eq!(own_prefs(&records, "kid", STAMP).unwrap().subtitle_position, Some(SubtitlePosition::HIGH), "and kept the rest of its own");
 }
 
 // ---- the seat ---------------------------------------------------------------------------------
@@ -374,7 +412,7 @@ fn profile_choose_never_writes_the_legacy_key() {
     assert!(persist_profile_pref::<SkipIntervalPref>(&w, SkipInterval::Seconds30));
     assert!(persist_profile_pref::<DeckPressPref>(&w, DeckPress::Play));
     assert!(persist_profile_pref::<SubtitleTonePref>(&w, SubtitleTone::Silver));
-    assert!(persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::High));
+    assert!(persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::HIGH));
     assert!(persist_profile_pref::<AudioEnhancementsPref>(&w, AudioEnhancements { boost_dialog: true, normalize_loudness: false }));
     assert!(persist_profile_pref::<TrailerAutoplayPref>(&w, false), "turning trailers off records an own value");
 
@@ -458,7 +496,7 @@ fn a_pick_is_refused_across_a_credential_or_client_change() {
 
     // The client id moved.
     assert!(crate::plex::session::update(|cur| Some(Session { client_id: "another-client".into(), ..cur.clone() })));
-    assert!(!persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::High), "the client id moved");
+    assert!(!persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::HIGH), "the client id moved");
     assert!(crate::plex::session::update(|cur| Some(Session { client_id: "cid-test".into(), ..cur.clone() })));
 
     assert_eq!(own_prefs(&stored().prefs.profile_prefs, "kid", &stamp).and_then(|o| o.subtitle_position), None,
@@ -490,7 +528,7 @@ fn relogin_without_clear_hides_and_prunes_profile_data() {
 
     // The first write under the new stamp prunes it.
     let w = ProfileWrite::capture().expect("seated under the new stamp");
-    assert!(persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::High));
+    assert!(persist_profile_pref::<SubtitlePositionPref>(&w, SubtitlePosition::HIGH));
     let after = stored().prefs.profile_prefs;
     assert_eq!(after.len(), 1, "{after:?}");
     assert_eq!(after[0].account, new_stamp, "only the new sign-in's record is left");
@@ -697,6 +735,34 @@ fn a_garbage_marker_grants_value_reads_as_never_answered() {
     let record: ProfilePrefs = serde_json::from_str(r#"{"marker_grants":"yes","subtitle_size":"large"}"#).unwrap();
     assert_eq!(record.marker_grants, None);
     assert_eq!(record.subtitle_size, Some(SubtitleSize::Large));
+}
+
+#[test]
+fn the_watch_party_notice_is_kept_per_profile_and_only_a_newer_version_rewrites_it() {
+    let mut records = Vec::new();
+    assert!(!put_own_watch_party_notice(&mut records, "kid", "", 1), "an empty stamp can be read back by nothing");
+    assert!(put_own_watch_party_notice(&mut records, "kid", "acct", 1));
+    assert!(!put_own_watch_party_notice(&mut records, "kid", "acct", 1), "the same version is not a change");
+    assert_eq!(own_prefs(&records, "kid", "acct").and_then(|p| p.watch_party_notice), Some(1));
+    assert_eq!(own_prefs(&records, "", "acct").and_then(|p| p.watch_party_notice), None, "the owner has not read it");
+    assert!(put_own_watch_party_notice(&mut records, "kid", "acct", 2));
+    assert!(!put_own_watch_party_notice(&mut records, "kid", "acct", 1), "an older notice never lowers the answer");
+    assert_eq!(own_prefs(&records, "kid", "acct").and_then(|p| p.watch_party_notice), Some(2));
+    assert!(put_own_watch_party_notice(&mut records, "kid", "next", 2));
+    assert!(records.iter().all(|r| r.account == "next"), "a sign-in under another account prunes the earlier records");
+}
+
+#[test]
+fn a_record_without_the_notice_or_with_garbage_reads_as_never_answered() {
+    let older: ProfilePrefs = serde_json::from_str(r#"{"subtitle_size":"large"}"#).unwrap();
+    assert_eq!(older.watch_party_notice, None);
+    let garbage: ProfilePrefs = serde_json::from_str(r#"{"watch_party_notice":"yes","subtitle_size":"large"}"#).unwrap();
+    assert_eq!(garbage.watch_party_notice, None);
+    assert_eq!(garbage.subtitle_size, Some(SubtitleSize::Large));
+    let kept: ProfilePrefs = serde_json::from_str(r#"{"watch_party_notice":1}"#).unwrap();
+    assert_eq!(kept.watch_party_notice, Some(1));
+    assert!(!kept.is_empty());
+    assert_eq!(serde_json::to_string(&ProfilePrefs::default()).unwrap(), "{}", "an unanswered notice writes nothing");
 }
 
 // ---- the per-profile cached server catalog (Frame-0 structure & Live TV presence seed) --------

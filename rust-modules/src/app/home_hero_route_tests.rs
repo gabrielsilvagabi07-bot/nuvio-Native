@@ -41,17 +41,18 @@ fn y_of(frame: &[Heading], title: &str) -> Option<f32> {
     frame.iter().find(|h| h.title == title && drawn(h)).map(|h| h.rect.y)
 }
 
-/// The heading of any shelf from Charlie down that this frame draws on the screen, with its y: the
-/// first Down from the billboard may show the first two shelves and no others.
+// Fork Nuvio: three short landscape rows fit on the page.
+/// The heading of any shelf from Delta down that this frame draws on the screen, with its y: the
+/// first Down from the billboard may show the first three landscape shelves and no others.
 fn deep_headings(frame: &[Heading]) -> Vec<(&'static str, f32)> {
     frame.iter()
         .filter(|h| drawn(h) && h.rect.y > 0.0 && h.rect.y < plx_ui::consts::SCR_H)
-        .filter(|h| TITLES.iter().position(|t| *t == h.title).is_some_and(|i| i >= 2))
+        .filter(|h| TITLES.iter().position(|t| *t == h.title).is_some_and(|i| i >= 3))
         .map(|h| (h.title, h.rect.y))
         .collect()
 }
 
-/// A dive from the billboard shows the first shelf and its neighbour and no deeper shelf, and the
+/// A dive from the billboard shows the first shelf and its two neighbours and no deeper shelf, and the
 /// first shelf's heading only ever rises to its rest. A failure prints the headings every frame drew.
 fn assert_dives_to_the_first_shelf_only(what: &str, frames: &[Vec<Heading>]) {
     let mut problems: Vec<String> = Vec::new();
@@ -141,7 +142,7 @@ fn grid_at(w: &World) -> Option<(usize, usize)> {
     w.with_home(|home, cx, focus| home.grid_position::<AppHost>(focus, cx)).flatten()
 }
 
-/// The first shelf walked Right to its eighth card: the shelf holds an offset, and its third card
+/// The first shelf walked Right to its eighth card: the shelf holds an offset, and its sixth card
 /// stands where the first one would at rest. Returns that card's drawn centre x.
 fn walked_first_shelf(name: &str) -> (World, f32) {
     let mut w = home_shelves_of(name, 12);
@@ -151,39 +152,39 @@ fn walked_first_shelf(name: &str) -> (World, f32) {
     assert_eq!(grid_at(&w), Some((0, 7)), "premise: the walk Right reached the eighth card");
     // the scroll spring's tail is long: grade against the offset it LANDS at, not a few pixels short of it
     w.frames(150);
-    let rest = card_cx(&w, 0, 2);
+    let rest = card_cx(&w, 0, 5);
     let first = card_cx(&w, 0, 0);
-    assert!(first < rest - 400.0, "premise: the shelf holds an offset, so its first card is off to the left of the third ({first} vs {rest})");
+    assert!(first < rest - 400.0, "premise: the shelf holds an offset, so its first card is off to the left of the sixth ({first} vs {rest})");
     (w, rest)
 }
 
-/// Play `key` and `frames` more, grading every frame: the third card of the first shelf is drawn
+/// Play `key` and `frames` more, grading every frame: the sixth card of the first shelf is drawn
 /// within half a pixel of where it rested. Says what drifted, if anything did.
-fn third_card_drift(w: &mut World, key: Key, frames: u32, rest: f32, what: &str) -> Option<String> {
+fn sixth_card_drift(w: &mut World, key: Key, frames: u32, rest: f32, what: &str) -> Option<String> {
     let mut worst = (0.0f32, 0);
     w.tap(key, 0);
     for n in 0..=frames {
-        let off = (card_cx(w, 0, 2) - rest).abs();
+        let off = (card_cx(w, 0, 5) - rest).abs();
         if off > worst.0 {
             worst = (off, n);
         }
         w.step(vec![]);
     }
-    (worst.0 > 0.5).then(|| format!("{what}: the first shelf's third card was drawn {:.1} px from where it rested (frame {} of {frames})", worst.0, worst.1))
+    (worst.0 > 0.5).then(|| format!("{what}: the first shelf's sixth card was drawn {:.1} px from where it rested (frame {} of {frames})", worst.0, worst.1))
 }
 
 /// **A shelf keeps its drawn offset when focus reaches the billboard by Up**, and keeps it on the
-/// way back down: Down lands on the card the door rule names (the third, the one under the Play
+/// way back down: Down lands on the card the door rule names (the sixth, the one under the Play
 /// button), which stands where it did.
 #[test]
 fn a_shelf_keeps_its_drawn_offset_when_focus_reaches_the_hero_by_up() {
     let (mut w, rest) = walked_first_shelf("hh-offset-up");
     let mut problems: Vec<String> = Vec::new();
-    problems.extend(third_card_drift(&mut w, Key::Up, 40, rest, "Up to the billboard"));
+    problems.extend(sixth_card_drift(&mut w, Key::Up, 40, rest, "Up to the billboard"));
     assert!(on_hero(&w), "premise: Up reached the billboard");
-    problems.extend(third_card_drift(&mut w, Key::Down, DIVE_FRAMES, rest, "Down from the billboard"));
-    if grid_at(&w) != Some((0, 2)) {
-        problems.push(format!("Down from the billboard landed on {:?}, not the third card, where it stood", grid_at(&w)));
+    problems.extend(sixth_card_drift(&mut w, Key::Down, DIVE_FRAMES, rest, "Down from the billboard"));
+    if grid_at(&w) != Some((0, 5)) {
+        problems.push(format!("Down from the billboard landed on {:?}, not the sixth card, where it stood", grid_at(&w)));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -196,13 +197,13 @@ fn a_shelf_keeps_its_drawn_offset_when_focus_reaches_the_hero_by_back() {
     w.press(Key::Down);
     w.frames(150);
     assert_eq!(grid_at(&w).map(|(row, _)| row), Some(1), "premise: Down reached the second shelf");
-    assert!((card_cx(&w, 0, 2) - rest).abs() <= 0.5, "premise: leaving the first shelf left its offset where it was");
+    assert!((card_cx(&w, 0, 5) - rest).abs() <= 0.5, "premise: leaving the first shelf left its offset where it was");
     let mut problems: Vec<String> = Vec::new();
-    problems.extend(third_card_drift(&mut w, Key::Back, 60, rest, "BACK to the billboard"));
+    problems.extend(sixth_card_drift(&mut w, Key::Back, 60, rest, "BACK to the billboard"));
     assert!(on_hero(&w), "premise: BACK reached the billboard");
-    problems.extend(third_card_drift(&mut w, Key::Down, DIVE_FRAMES, rest, "Down from the billboard"));
-    if grid_at(&w) != Some((0, 2)) {
-        problems.push(format!("Down from the billboard landed on {:?}, not the third card, where it stood", grid_at(&w)));
+    problems.extend(sixth_card_drift(&mut w, Key::Down, DIVE_FRAMES, rest, "Down from the billboard"));
+    if grid_at(&w) != Some((0, 5)) {
+        problems.push(format!("Down from the billboard landed on {:?}, not the sixth card, where it stood", grid_at(&w)));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

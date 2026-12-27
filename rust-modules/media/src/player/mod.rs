@@ -44,6 +44,7 @@ pub mod foreground;
 pub mod lifecycle;
 pub mod machine;
 pub mod preview;
+pub mod preview_machine;
 pub mod theme_music;
 #[cfg(test)]
 mod abr_plant_tests; // pins the ABR plant's constants to the Feed pipeline's
@@ -80,7 +81,7 @@ pub mod sub_charset; // legacy-encoding text subtitles (GBK, Big5, Shift_JIS, ..
 pub mod subside; // the media half of the side subtitle reader (the thread is `plx_play_feed::side_reader`; dev trigger `plxnative-subside`)
 pub(crate) mod subtitle_cue; // embedded/side-reader cue bridge; caption stores remain common. Gated: it calls `push/close_subtitle_bitmap_for_generation` and `ass_source::begin_inventory`, which exist only with the Feed
 pub mod text_ass; // text subtitles to ASS: dialect converter, synthesized header, sidecar scripts (pure)
-pub mod text_style; // the viewer's size/position picks as the numbers that converter and the screen's lift use (pure)
+pub mod text_style; // the viewer's size/position picks as the numbers that converter and the screen's lift use (pure but for the boot read of the TV face)
 mod timeline;
 pub mod transport;
 pub mod video_geometry;
@@ -160,7 +161,7 @@ pub fn seed_dev_track_names() {
         audio.len(),
         subs.len()
     ));
-    *SHARED.track_names.lock().unwrap() = TrackNames { audio, subs };
+    *SHARED.track_names_lenient() = TrackNames { audio, subs };
 }
 use std::os::raw::c_int;
 use plx_playback_contract::feed::FeedCommand;
@@ -922,6 +923,17 @@ pub fn state(ps: &crate::route::PlaybackSession) -> PlaybackState {
     // A retranscode claim holds presentation during the server round trip.
     if claim_hold::active() {
         return PlaybackState::Buffering;
+    }
+    // A freshly launched Feed attempt (including reload_at / reload_transcode / queued-start
+    // launch) publishes `Stage::Loading` (and/or `ReloadSeek`) before the next frame's `pump`
+    // steps `Presented`. Derive `Connecting` here — matching URI's `unwrap_or(Connecting)` above —
+    // so neither the HUD nor external timelines observe a spurious one-frame `Idle`/`stopped` edge.
+    if ps.readout().state() == PlaybackState::Idle
+        && ps.attempt_view().backend() == Some(attempt_view::Backend::Feed)
+        && (ps.readout().raw().load.stage == Some(plx_playback_contract::feed::Stage::Loading)
+            || ps.readout().unconfirmed_seek_target().is_some())
+    {
+        return PlaybackState::Connecting;
     }
     ps.readout().state()
 }
@@ -2126,10 +2138,6 @@ pub fn seek_display_ns(ps: &crate::route::PlaybackSession) -> Option<i64> {
 /// PUBLISHED position is the point: the re-pause gate (already behind `seek_pending() < 0`) and the
 /// heartbeat's `pos=`, which `tests/run.py` grades real playback progress from — feeding it an
 /// intended position would let a seek that never lands read as playback that climbed.
-///
-/// `appkit/player_hud/state.rs::display_pos_ns` deliberately does NOT call this: it needs the same
-/// outer two rungs with the live scrub preview between them, so its expression is a superset
-/// rather than a caller.
 pub fn intended_pos_ns(ps: &crate::route::PlaybackSession) -> i64 {
     intended_pos_known_ns(ps).unwrap_or(0)
 }
@@ -2137,6 +2145,10 @@ pub fn intended_pos_ns(ps: &crate::route::PlaybackSession) -> i64 {
 /// An addressed intended playhead for operations that must not restart a film at zero when the
 /// backend has not yet reported a position. UI widgets may use their existing zero placeholder;
 /// a viewer reconfiguration requires this proof before replacing the current executor.
+///
+/// The playbar reads it as its last rung (`HudModel::intended_ns`, behind a loading seek's target and
+/// the live scrub preview, the published playhead when `None`), so the bar holds a landed resume or
+/// seek until the backend reports its next position.
 pub fn intended_pos_known_ns(ps: &crate::route::PlaybackSession) -> Option<i64> {
     if ps.attempt_view().backend() == Some(attempt_view::Backend::Uri) {
         if let Some(seek_ns) = seek_display_ns(ps).or_else(|| seek_pending(ps)) {
@@ -2186,6 +2198,7 @@ pub fn request_audio_track(ps: &mut crate::route::PlaybackSession, audio_idx: i3
 /// the reload itself, so no second intent is queued mid-claim.
 pub fn stage_native_audio(ps: &mut crate::route::PlaybackSession, audio_idx: i32, codec: &str) {
     crate::route::set_stream_acodec(ps, codec); // the reload's Load payload uses this audio codec
+    crate::route::set_source_acodec(ps, codec); // Fork Nuvio: diagnostics chain source follows the picked track
     ps.step_readout(readout::ReadoutEvent::AudioSelected { idx: audio_idx });
 }
 /// reset to the default (best) audio stream — called on a new item so a prior track choice
@@ -2268,8 +2281,8 @@ pub fn set_play_rate(
         log(&format!("rate: {permille} not offered for this playback"));
         return false;
     }
-    ps.accept_requested_rate(permille);
     ps.step_readout(readout::ReadoutEvent::RateSelected { permille });
+    ps.accept_requested_rate(permille);
     log(&format!("rate: {permille} requested"));
     if is_started(ps) != Some(true) {
         return true; // nothing on screen: the next Load applies it
@@ -2382,7 +2395,10 @@ pub(crate) fn fall_back_from_speed(
 ) {
     log(&format!("speed: FALLING BACK to 1x — {why}; speed is off until the app restarts"));
     // One decision, one event: the latch, the viewer back at 1x and the reload that lands there.
+    // Step the readout first so `accept_requested_rate(RATE_NORMAL)` replans receiver passthrough
+    // with both the offered next-Load rate and the requested rate back at 1x.
     ps.step_readout(readout::ReadoutEvent::SpeedRefused);
+    ps.accept_requested_rate(RATE_NORMAL);
     let target = intended_pos_ns(ps).max(0);
     request_seek(ps, pa, target);
 }
@@ -2392,6 +2408,7 @@ pub(crate) fn fall_back_from_speed(
 /// pending reload; the latch outlives the item.
 pub fn reset_play_rate(ps: &mut crate::route::PlaybackSession) {
     ps.step_readout(readout::ReadoutEvent::NewItem);
+    ps.accept_requested_rate(RATE_NORMAL);
 }
 /// reset the subtitle selection to Off — called on a NEW item. Like desired_audio_idx, the
 /// subtitle selection PERSISTS across seeks/reloads (it is no longer cleared in reset_session),
@@ -2401,6 +2418,9 @@ pub fn reset_subtitle() {
     SHARED.desired_sub_idx.store(-1, Relaxed);
     sidecar::reset(); // …and the previous item's external subtitle file with it
     SUBTITLE_OFFSET_MS.store(0, Relaxed); // …and the timing offset tuned against that file
+    // Fork Nuvio: drop any linear drift and queued auto-alignment with the previous item.
+    clear_subtitle_drift();
+    clear_pending_subtitle_timing();
 }
 /// select the audio stream index the demuxer feeds at the FIRST Load (before start_bufferfeed) —
 /// used by the decision to direct-play a non-default direct-playable track (e.g. an AC3 track on
@@ -2473,7 +2493,7 @@ pub fn request_subtitle(idx: i32) {
         // while off and HOLDS the image packets it reads instead (`SubTracks::on_packet` in
         // play-feed's `ff_subs.rs`), so a track chosen later decodes the read-ahead window it
         // would otherwise have lost.
-        SHARED.sub_bitmaps.lock().unwrap().clear();
+        SHARED.sub_bitmaps_lenient().clear();
     }
 }
 /// **Does the viewer's colour pick reach the subtitle `codec` names?** The one fact the Subtitles menu's
@@ -2517,16 +2537,15 @@ pub fn deliver_subtitle_ink(ps: &mut crate::route::PlaybackSession) {
 /// of [`SHARED`] because it OUTLIVES a playback — it is a preference, not session state
 /// (the same reasoning as the quality cell in `route::prefs`) — and `reset_session` must not put a viewer back on white
 /// between two episodes. Restored by `route::restore_profile_rows` (at boot, and when the seat
-/// changes: the seated profile's own tone, else the install's older one); written by
-/// [`set_subtitle_tone`] through the one write door (`route::choose`), which saves it as the seated
-/// profile's own.
+/// changes: the seated profile's own tone, else the install's older one); written through the one
+/// write door (`route::choose`: the Subtitle style page's save, and [`set_subtitle_tone`]), which
+/// saves it as the seated profile's own.
 ///
 /// Seeded to white, which is what every build before the preference drew.
 pub(crate) static SUBTITLE_TONE: crate::route::LiveCell<plx_plex::plex::session::SubtitleTone> =
     crate::route::LiveCell::new("subtitle tone preference");
 
-/// The selected tone. Read once a frame by the two subtitle draws (`appkit::player_hud`) and by the
-/// track menu for its checkmark.
+/// The selected tone. Read once a frame by the two subtitle draws (`appkit::player_hud`).
 pub fn subtitle_tone() -> plx_plex::plex::session::SubtitleTone {
     SUBTITLE_TONE.get()
 }
@@ -2539,15 +2558,63 @@ pub fn subtitle_tone() -> plx_plex::plex::session::SubtitleTone {
 /// play; [`reset_subtitle`]
 /// (a new item) and `route::commit_subtitle_selection` (a different track) put it back to 0. A
 /// retry of the same item with the same subtitle carries it ([`restore_subtitle_offset`]).
-/// Fork Nuvio: sidecar auto-sync (`player::subsync`) writes its one-shot alignment into this same
-/// value so the Timing menu shows it; that automatic value is not persisted.
+/// Fork Nuvio: sidecar auto-sync (`player::subsync`) writes its alignment into this same value (and
+/// into the drift fields below) so the Timing menu shows it; the automatic value is now persisted
+/// with the viewer's manual correction so a drifted sidecar resumes aligned.
 /// `AtomicI32` rather than `I64`: the range fits trivially, and the 32-bit target gets a plain
 /// word load on the per-frame lookups.
 static SUBTITLE_OFFSET_MS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+// Fork Nuvio: linear sidecar drift correction (`rate_ppm`, anchored at `anchor_ms`).
+/// Linear drift correction for a sidecar: `(playback_ms / sidecar_ms - 1)` in parts per million,
+/// relative to the sidecar time `SUBTITLE_DRIFT_ANCHOR_MS`. Zero means the constant-offset path.
+static SUBTITLE_DRIFT_PPM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static SUBTITLE_DRIFT_ANCHOR_MS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Bound for an auto-detected rate correction (10% covers every broadcast/frame-rate mismatch).
+pub const SUBTITLE_RATE_MAX_PPM: i32 = 100_000;
+
+/// The timing correction currently applied to client-rendered subtitles. `offset_ms` is the
+/// constant delay, or the local delay at `anchor_ms` when `rate_ppm` is nonzero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubtitleTiming {
+    pub offset_ms: i64,
+    pub rate_ppm: i32,
+    pub anchor_ms: i64,
+}
+
+impl SubtitleTiming {
+    pub fn is_original(self) -> bool {
+        self.offset_ms == 0 && self.rate_ppm == 0
+    }
+}
 
 /// The offset in milliseconds (the unit the menu speaks).
 pub fn subtitle_offset_ms() -> i64 {
     i64::from(SUBTITLE_OFFSET_MS.load(Relaxed))
+}
+
+/// The full timing correction (offset plus any linear drift).
+pub fn subtitle_timing() -> SubtitleTiming {
+    SubtitleTiming {
+        offset_ms: subtitle_offset_ms(),
+        rate_ppm: SUBTITLE_DRIFT_PPM.load(Relaxed),
+        anchor_ms: i64::from(SUBTITLE_DRIFT_ANCHOR_MS.load(Relaxed)),
+    }
+}
+
+/// The rate correction currently applied (zero for a constant shift).
+pub fn subtitle_drift_ppm() -> i32 {
+    SUBTITLE_DRIFT_PPM.load(Relaxed)
+}
+
+/// The sidecar-time anchor of the current rate correction.
+pub fn subtitle_drift_anchor_ms() -> i64 {
+    i64::from(SUBTITLE_DRIFT_ANCHOR_MS.load(Relaxed))
+}
+
+/// Clear only the linear drift correction (a new track/sidecar, or Original).
+pub fn clear_subtitle_drift() {
+    SUBTITLE_DRIFT_PPM.store(0, Relaxed);
+    SUBTITLE_DRIFT_ANCHOR_MS.store(0, Relaxed);
 }
 
 /// The offset in nanoseconds (the unit every cue store speaks).
@@ -2572,6 +2639,24 @@ pub(crate) fn subtitle_offset_ns() -> i64 {
 /// track empty until enough history has been read again.
 pub fn subtitle_clock_ns(now_ns: i64) -> i64 {
     now_ns.saturating_sub(subtitle_offset_ns())
+}
+
+/// Fork Nuvio: the sidecar lookup clock (milliseconds) for a rendered position: subtract the
+/// offset and, when a linear drift correction is active for a selected sidecar, map the remaining
+/// playback clock back into the sidecar's authored timeline around its anchor. Zero drift is
+/// exactly the old subtraction, so embedded tracks and constant-shift sidecars are unchanged.
+pub fn subtitle_text_clock_ms(clock_ms: i64) -> i64 {
+    let mut clock = clock_ms.saturating_sub(subtitle_offset_ms());
+    let rate = i64::from(SUBTITLE_DRIFT_PPM.load(Relaxed));
+    if rate != 0 && sidecar::selected() {
+        let anchor = i64::from(SUBTITLE_DRIFT_ANCHOR_MS.load(Relaxed));
+        let denom = 1_000_000i64 + rate;
+        if denom > 0 {
+            let scaled = ((clock as i128 - anchor as i128) * 1_000_000) / denom as i128;
+            clock = anchor.saturating_add(scaled as i64);
+        }
+    }
+    clock
 }
 
 /// **What the client draws for the selected subtitle, and the playhead to draw it at**: the source
@@ -2762,6 +2847,44 @@ pub fn set_subtitle_offset(offset_ms: i64) {
     // The input owner repaints the subtitle controls; no ambient damage side effect.
 }
 
+/// Fork Nuvio: apply an automatic alignment (offset + optional linear rate correction) and queue
+/// the same snapshot for the route's per-item memory. The queue is drained on the main thread
+/// because the worker cannot reach the playing session; the caller owns the snapshot so a later
+/// manual edit cannot change what gets persisted.
+pub fn apply_auto_subtitle_timing(offset_ms: i64, rate_ppm: i32, anchor_ms: i64) -> SubtitleTiming {
+    let timing = clamp_subtitle_timing(SubtitleTiming {
+        offset_ms,
+        rate_ppm,
+        anchor_ms: if rate_ppm == 0 { 0 } else { anchor_ms },
+    });
+    SUBTITLE_OFFSET_MS.store(timing.offset_ms as i32, Relaxed);
+    SUBTITLE_DRIFT_PPM.store(timing.rate_ppm, Relaxed);
+    SUBTITLE_DRIFT_ANCHOR_MS.store(timing.anchor_ms as i32, Relaxed);
+    *PENDING_SUBTITLE_TIMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(timing);
+    timing
+}
+
+static PENDING_SUBTITLE_TIMING: std::sync::Mutex<Option<SubtitleTiming>> =
+    std::sync::Mutex::new(None);
+
+/// The automatic timing the worker just applied, taken once by the main thread to persist it.
+pub fn take_pending_subtitle_timing() -> Option<SubtitleTiming> {
+    PENDING_SUBTITLE_TIMING.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Drop a queued automatic timing (item reset / teardown).
+pub(crate) fn clear_pending_subtitle_timing() {
+    *PENDING_SUBTITLE_TIMING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn clamp_subtitle_timing(timing: SubtitleTiming) -> SubtitleTiming {
+    SubtitleTiming {
+        offset_ms: i64::from(clamp_subtitle_offset_ms(timing.offset_ms)),
+        rate_ppm: timing.rate_ppm.clamp(-SUBTITLE_RATE_MAX_PPM, SUBTITLE_RATE_MAX_PPM),
+        anchor_ms: timing.anchor_ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)),
+    }
+}
+
 /// Carry a retry's offset through [`reset_subtitle`] (`route::reset_track_selection`). The
 /// subtitle it was tuned against is re-selected only when the retry lands — a sidecar, whose range
 /// allows an advance, among them — so this holds it to the WIDEST range, and the landing narrows it
@@ -2769,6 +2892,26 @@ pub fn set_subtitle_offset(offset_ms: i64) {
 pub fn restore_subtitle_offset(offset_ms: i64) {
     let clamped = offset_ms.clamp(SUBTITLE_OFFSET_EARLIEST_SIDECAR_MS, SUBTITLE_OFFSET_LATEST_MS);
     SUBTITLE_OFFSET_MS.store(clamped as i32, Relaxed);
+    clear_subtitle_drift();
+}
+
+/// Fork Nuvio: restore a remembered or retried full timing correction (offset and optional drift)
+/// before the landing re-selects the track; the landing still re-clamps the offset to that
+/// track's range.
+pub fn restore_subtitle_timing(timing: SubtitleTiming) {
+    // Keep the offset to the WIDE sidecar range until the landing re-selects the subtitle and calls
+    // reclamp_subtitle_offset; clamping through the current (reset/Off) track here would drop a
+    // retried sidecar advance before it can land.
+    let offset_ms = timing.offset_ms.clamp(SUBTITLE_OFFSET_EARLIEST_SIDECAR_MS, SUBTITLE_OFFSET_LATEST_MS);
+    let rate_ppm = timing.rate_ppm.clamp(-SUBTITLE_RATE_MAX_PPM, SUBTITLE_RATE_MAX_PPM);
+    let anchor_ms = if rate_ppm == 0 {
+        0
+    } else {
+        timing.anchor_ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+    };
+    SUBTITLE_OFFSET_MS.store(offset_ms as i32, Relaxed);
+    SUBTITLE_DRIFT_PPM.store(rate_ppm, Relaxed);
+    SUBTITLE_DRIFT_ANCHOR_MS.store(anchor_ms as i32, Relaxed);
 }
 
 /// Hold the offset to the range of the subtitle now selected ([`subtitle_offset_range_ms`]) —
@@ -2838,7 +2981,7 @@ pub fn push_subtitle_bitmap_until(
     rects: Vec<SubRect>,
     retention: plx_playback_contract::subtitle::CaptionRetention,
 ) {
-    let mut v = SHARED.sub_bitmaps.lock().unwrap();
+    let mut v = SHARED.sub_bitmaps_lenient();
     push_subtitle_bitmap_locked(&mut v, track, start_ns, until_ns, cw, ch, rects, retention);
 }
 
@@ -2848,7 +2991,7 @@ pub(crate) fn push_subtitle_bitmap_for_generation(
     generation: u64, track: i32, start_ns: i64, until_ns: Option<i64>, cw: i32, ch: i32, rects: Vec<SubRect>,
     retention: plx_playback_contract::subtitle::CaptionRetention,
 ) -> bool {
-    let mut v = SHARED.sub_bitmaps.lock().unwrap();
+    let mut v = SHARED.sub_bitmaps_lenient();
     if SHARED.bitmap_generation.load(std::sync::atomic::Ordering::Acquire) != generation { return false; }
     push_subtitle_bitmap_locked(&mut v, track, start_ns, until_ns, cw, ch, rects, retention);
     true
@@ -2911,12 +3054,12 @@ fn push_subtitle_bitmap_locked(
 }
 /// A CLEAR display-set (num_rects==0): close the currently-open cue on this track at `end_ns`.
 pub fn close_subtitle_bitmap(track: i32, end_ns: i64) {
-    let mut v = SHARED.sub_bitmaps.lock().unwrap();
+    let mut v = SHARED.sub_bitmaps_lenient();
     close_subtitle_bitmap_locked(&mut v, track, end_ns);
 }
 
 pub(crate) fn close_subtitle_bitmap_for_generation(generation: u64, track: i32, end_ns: i64) -> bool {
-    let mut v = SHARED.sub_bitmaps.lock().unwrap();
+    let mut v = SHARED.sub_bitmaps_lenient();
     if SHARED.bitmap_generation.load(std::sync::atomic::Ordering::Acquire) != generation { return false; }
     close_subtitle_bitmap_locked(&mut v, track, end_ns);
     true
@@ -2936,7 +3079,7 @@ pub fn active_bitmap_key(now_ns: i64) -> Option<i64> {
     if sel < 0 {
         return None;
     }
-    let v = SHARED.sub_bitmaps.lock().unwrap();
+    let v = SHARED.sub_bitmaps_lenient();
     let lookup_ns = subtitle_clock_ns(now_ns);
     v.iter()
         .rev()
@@ -2948,7 +3091,7 @@ pub fn active_bitmap_key(now_ns: i64) -> Option<i64> {
 /// stays cheap.
 pub fn bitmap_by_key(key: i64) -> Option<(i32, i32, Vec<SubRect>)> {
     let sel = SHARED.desired_sub_idx.load(Relaxed);
-    let v = SHARED.sub_bitmaps.lock().unwrap();
+    let v = SHARED.sub_bitmaps_lenient();
     v.iter()
         .rev()
         .find(|c| c.track == sel && c.start_ns == key)
@@ -3345,6 +3488,113 @@ mod tests {
         assert!(ps.readout().rate_reload(), "the reload that lands at 1x is armed");
         assert_eq!(FEED_TX.seek_to_ns.load(Relaxed), 42_000_000_000, "reloaded where the viewer is");
         assert!(speed_offer(&ps).is_empty(), "the menu offers no speed after a refusal");
+    }
+
+    #[test]
+    fn speed_fallback_from_off_1x_restores_receiver_dts_core_and_pcm_payload() {
+        use plx_os::devcaps::Caps;
+        use plx_os::tv::sound::ReceiverOffer;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        let _serial = plx_base::testlock::serial();
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::player::reset_session_for_test();
+                FEED_TX.reset();
+                crate::ff::force_speed_decoder_for_test(false);
+            }
+        }
+        let _restore = Restore;
+        let mut ps = crate::route::PlaybackSession::IDLE;
+        let mut pa = adapter::PlayerAdapter::new_fed(unsafe { plx_base::task::MainThread::assume() });
+        crate::player::reset_session_for_test();
+        FEED_TX.reset();
+        crate::ff::force_speed_decoder_for_test(true);
+
+        crate::route::begin_attempt_for_test(&mut ps, std::sync::Arc::new(Caps::assumed()));
+        crate::route::set_stream_acodec(&mut ps, "dca");
+        crate::route::set_carried_audio_for_test(
+            &mut ps,
+            crate::route::CarriedAudio {
+                sid: 40,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 6,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: false,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: None,
+            },
+        );
+        let attempt = crate::route::RouteStartAttempt::fixture();
+        ps.begin_attempt_view(attempt, attempt_view::Backend::Feed);
+        assert!(ps.ingest_attempt_facts(attempt, attempt_view::Backend::Feed, attempt_view::AttemptFacts {
+            position_ns: Some(42_000_000_000), ..Default::default()
+        }));
+
+        // Moving to 1.25x suspends receiver passthrough (SpeedDecoder runs off 1x).
+        assert!(set_play_rate(&mut ps, &mut pa, 1250));
+        assert_eq!(ps.requested_rate_permille(), 1250);
+        assert_eq!(ps.readout().play_rate_permille(), 1250);
+        assert_eq!(crate::route::receiver_plan(&ps), ReceiverAudioPlan::Standard);
+        assert!(!crate::route::audio_track_direct_plays(&ps, "dca", 6, 48_000));
+
+        // 1.25x speed audio fails and falls back to 1x: both rates reset to RATE_NORMAL and
+        // receiver passthrough immediately re-engages DtsCore so the 1x reload declares 48 kHz
+        // stereo PCM, never raw native "DTS".
+        fall_back_from_speed(&mut ps, &mut pa, "speed audio timeout");
+        assert!(ps.readout().speed_unsupported());
+        assert_eq!(ps.requested_rate_permille(), RATE_NORMAL);
+        assert_eq!(ps.readout().play_rate_permille(), RATE_NORMAL);
+        assert_eq!(
+            crate::route::receiver_plan(&ps),
+            ReceiverAudioPlan::DtsCore { output: "external_arc".into() }
+        );
+        assert!(crate::route::audio_track_direct_plays(&ps, "dca", 6, 48_000));
+
+        let facts = feed_open::PayloadFacts::capture(&ps);
+        assert_eq!(facts.pcm, Some(Ok(crate::route::PcmFormat::STEREO_48K)));
+        assert_eq!(
+            facts.receiver,
+            ReceiverAudioPlan::DtsCore { output: "external_arc".into() }
+        );
+        let feed_facts = facts.to_feed();
+        let (declared_audio, _) = plx_play_feed::native_executor::audio_declaration(
+            "dca",
+            feed_facts.pcm.is_some(),
+        )
+        .expect("1x receiver fallback must resolve audio declaration");
+        assert_eq!(declared_audio, "PCM");
+        let payload = plx_play_feed::native_executor::build_av_payload_from_facts(
+            &feed_facts,
+            "HEVC",
+            declared_audio,
+            plx_play_feed::ENVELOPE_UHD60,
+            RATE_NORMAL,
+            feed_open::payload_options(&feed_facts),
+        );
+        assert!(
+            payload.contains(r#""audio":"PCM""#),
+            "1x speed-fallback Load must declare 48 kHz stereo PCM: {payload}"
+        );
+        assert!(
+            !payload.contains(r#""audio":"DTS""#),
+            "1x speed-fallback Load must not declare raw native DTS: {payload}"
+        );
     }
 
     /// **A take clears the feed's gate and the player's target in the SAME call.** The feed's copy of

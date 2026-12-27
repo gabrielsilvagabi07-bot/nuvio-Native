@@ -2,7 +2,7 @@
 
 This document explains how Nuvio Native's shim works end to end: what it is, how it starts, how a
 remote is key press turns into a Stremio addon call, and how the answer comes back as something
-PlxNative's unchanged UI and player can consume. It was audited against this checkout on
+Płyń's unchanged UI and player can consume. It was audited against this checkout on
 2026-11-29 (branch `nuvio-native`). Claims cite a file and symbol; the `:NN` line anchors were
 accurate when written and drift as source moves, so prefer the symbol when an anchor misses. The
 owner's device results are identified as such; a source reading is not a device proof.
@@ -14,7 +14,7 @@ walkthrough and the place where the current artwork/transport behaviour is state
 
 ## 1. What "the shim" is
 
-Nuvio Native reuses PlxNative's GPU UI, typed Plex data layer, session/preference layers and native
+Nuvio Native reuses Płyń's GPU UI, typed Plex data layer, session/preference layers and native
 player. Those layers speak the PMS REST dialect and plex.tv account dialect. Nuvio has no backend
 service that speaks either: addon config lives in the Nuvio account (Supabase), and catalogs,
 metadata and streams come from Stremio addons over HTTPS (`ARCHITECTURE.md:11-24`).
@@ -22,7 +22,7 @@ metadata and streams come from Stremio addons over HTTPS (`ARCHITECTURE.md:11-24
 The shim is the adapter that lets the unchanged client talk to that world. It has **three seams**:
 
 ```
-  UI / screens / data / player (upstream PlxNative, mostly unchanged)
+  UI / screens / data / player (upstream Płyń, mostly unchanged)
         │  PMS REST + plex.tv account REST over http://127.0.0.1:<port>
         ▼
   ┌──────────────────── one native process ────────────────────────────┐
@@ -81,7 +81,10 @@ Construction opens the key table, watch state and caches and builds the account
 `shim_core.rs:82-84`). Unless this is a synthetic boot, Continue Watching is merged from the Nuvio
 account at boot and again on profile switch (`shim_core.rs:85-98`; `shim_account.rs:675-703`). The pull is bounded to one per 15 minutes per
 profile: a relaunch inside that window reuses the durable watch rows instead of asking the account
-again (`WATCH_PULL_TTL` in `shim_pms.rs`).
+again (`WATCH_PULL_TTL` in `shim_pms.rs`). Returning the app to the foreground forces a pull past
+that window and starts a background My List revalidation
+(`nuvio::refresh_account_cloud()` -> `Shim::refresh_account_cloud`), so edits made on another
+device land without waiting out either cache window.
 
 **`Handle::shutdown`** stops accepting connections, drains in-flight HTTP requests, and joins
 the listener thread; then it drains the shim's detached workers (pulls, fills, hub builds, warms,
@@ -179,7 +182,10 @@ missing row stays empty rather than showing another profile's data or a stale co
 uses the same row: `saved_library(false)` seeds the in-memory cache from the durable mirror with a
 stale stamp and revalidates on a worker, so neither `warm()` nor the Watchlist's `/hubs/nuvio/list`
 read blocks Home on the account RPC. A confirmed add/remove bumps a revision that keeps an older
-in-flight revalidation from overwriting the new list.
+in-flight revalidation from overwriting the new list. On app foreground,
+`Account::revalidate_saved_library` forces one background My List pull while preserving the painted
+rows until it lands; if the serialized rows differ it bumps `content_generation`, so Home and an
+open Watchlist re-read.
 
 `/api/v2/user` always answers a local `Nuvio Native` user carrying the seated profile's `id` and
 `uuid` and the shim token, which is what makes upstream's preference-identity check resolve
@@ -285,7 +291,7 @@ Cinemeta + OpenSubtitles (`stremio/src/addons.rs:553-558`). A catalog page is a 
 
 ## 6. Identities: real ratingKeys and synthetic ranges
 
-PlxNative parses `ratingKey` as `i64`; Stremio and TMDB speak string ids. `Keys` maps every distinct
+Płyń parses `ratingKey` as `i64`; Stremio and TMDB speak string ids. `Keys` maps every distinct
 `Ident::{Title,Season,Episode}` to a number `FIRST_KEY + N` (`FIRST_KEY = 10_000`) in one JSON row
 in the store (`shim_store.rs:15-17`, `:30-95`). TMDB-derived rows get bounded synthetic ranges
 (`shim_pms.rs:64-78`, `:92-120`):

@@ -322,9 +322,9 @@ def generate(args) -> str:
     # the answer is interesting. v0.2.1 was cut from a laptop, and a fixed "built by GitHub
     # Actions" line printed under `asset uploader: GLinnik21` is the audit telling two stories.
     by_ci = args.uploader in (None, "github-actions[bot]")
+    # Fork Nuvio: this fork publishes from build-ipk.yml's build job, not upstream's release.yml.
     rows.append(row("built by",
-                    "GitHub Actions (`.github/workflows/release.yml`'s `build + verify` job, "
-                    "which runs `.github/workflows/build-package.yml`)" if by_ci
+                    "GitHub Actions (`.github/workflows/build-ipk.yml`'s `build` job)" if by_ci
                     else f"**not GitHub Actions** — the assets were uploaded by `{args.uploader}`, "
                          "so the build and verify jobs did not produce them"))
     out += [table(rows, ("field", "value")), ""]
@@ -451,11 +451,15 @@ def generate(args) -> str:
         out.append("")
         out += [table([row(f"`{n}`", f"`{p}`") for n, p in dirty], ("payload file", "path found")), ""]
     else:
+        # Fork Nuvio: FFmpeg's recorded configure string now normalises the NDK location to the
+        # `/plx-ndk` placeholder, so new packages need no NDK-path exception. The old wording is
+        # kept only for audits of packages built before that change.
         out.append("No payload file carries a build machine's directory layout "
-                   f"(all {len(files)} files scanned; the NDK's own `--cross-prefix`, which FFmpeg "
-                   "records and which is identical on every runner, is the one allowed exception). "
-                   "That is what makes two builds of this commit on one machine byte-identical. It "
-                   "is not yet a cross-machine claim.")
+                   f"(all {len(files)} files scanned). FFmpeg's recorded configure string normalises "
+                   "the NDK path to `/plx-ndk`, and the C/Rust builds prefix-map the checkout and "
+                   "home paths; a rebuild with the same pinned toolchain is intended to match "
+                   "across machines (a full two-machine comparison is not yet recorded). That is "
+                   "what makes two builds of this commit on one machine byte-identical.")
         out.append("")
 
     # ---- payload inventory

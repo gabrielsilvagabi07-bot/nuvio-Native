@@ -492,9 +492,20 @@ Discover guid to a server's own ratingKey; `docs/watchlist.md`.)
   `guid` is listed; a guid the server does not hold is silently absent, there is no error row.
   Repeated `guid=a&guid=b` keeps only the last. The separator is a literal `,`; each guid is
   percent-encoded on its own first.
-- **Only the primary `plex://` guid matches.** `plex://movie/<24 hex>` and `plex://show/<24 hex>`.
-  `imdb://`, `tmdb://` and `tvdb://` (which the items carry in `Guid[]` with `includeGuids=1`) answer
-  size 0, so a title with no `plex://` guid cannot be looked up this way.
+- **Only the primary guid matches, by prefix.** `plex://movie/<24 hex>` and `plex://show/<24 hex>` match,
+  and so does a legacy agent's own guid (`com.plexapp.agents.thetvdb://<id>?lang=it`), even cut short:
+  measured 2026-12-04 on PMS 1.43.6, `…thetvdb://<id>` without `?lang=` and the same ID less its last digit
+  both answered the show. A lookup by a legacy prefix therefore ends it in `?` (`…thetvdb://<id>?` matched the
+  one show and the shorter ID nothing), and checks every row by ID. `imdb://`, `tmdb://` and `tvdb://` (which
+  the items carry in `Guid[]` with `includeGuids=1`) answer size 0.
+- **`Guid[]` on lookup rows.** With `includeGuids=1`, `/library/all?type=N&guid=…` rows carry `Guid[]` and
+  `Media[]`, except a legacy agent's, which carry no `Guid[]`, and `/hubs/search` rows carry `Guid[]` in the
+  movie, show and episode hubs (measured 2026-12-04, PMS 1.43.6). A legacy agent's show answers `Guid[]` on
+  `/library/metadata/{rk}?includeGuids=1`; its episodes do not, and their guid names the show
+  (`…thetvdb://<show>/<season>/<episode>?lang=it`).
+- **One episode of one show.** `/library/all?type=4&show.id=<show rk>&season.index=S&episode.index=E` answers
+  that episode alone, with `Guid[]` and `Media[]` under `includeGuids=1` (measured the same day). The Watch
+  Party resolver finds an episode on each copy of its show this way.
 - **An episode's `grandparentGuid` is the show's catalog id.** Measured 2026-10-21 on the local PMS: it
   is `plex://show/<24 hex>` even for an episode whose own `guid` is `local://N`, and it is the global
   agent id, the same on every server using the Plex agent. Continue Watching groups on it
@@ -566,10 +577,18 @@ the next attempt needs no key press. Leaving the row cancels its paging demand. 
 starts from the new profile's preview. Both operations reject old results.
 The shared shelf widget draws only visible cards. Paging preserves the banner's current items.
 
-Home holds cards for at most `HOLD_ROWS` (16) rows at a time, each a window of at most
-`MAX_SHELF_ITEMS` (24) cards, plus at most eight retained banner items. Every row keeps a
-descriptor, so none is dropped; a row outside the held range publishes placeholders and is
-read again at its remembered offset when it returns.
+Home retains fetched rows' lightweight card metadata in memory under a shared **Adaptive
+Replacement Cache (ARC)** (`plx_base::hold::arc::ArcCache`) with a dual global budget across all
+own and shared sources (`RETAIN_ROWS_MAX = 256` rows, `RETAIN_BYTES_MAX = 8 MiB`, single-row guard
+`RETAIN_ROW_BYTES_MAX = 512 KiB`, each row bounded to its `MAX_SHELF_ITEMS` (24)-card horizontal
+sliding window, plus at most eight retained banner items). Scrolling past `HOLD_ROWS` (16) rows and
+back up is instant with zero reload requests for typical libraries, while hostile or huge catalogs
+adaptively demote cold rows to descriptors (keeping scan resistance for frequently visited top
+rows) and enforce the same budget during streaming fetch. The active viewport hold band
+(`HOLD_ROWS` = 16) pins on-screen and nearby rows against ARC eviction, bounds view-state re-reads
+(`held_keys`), queues watch-state read-back when retained rows that missed a quiet refresh/resume
+re-enter the hold band, gates quiet-refresh publishing, and prioritizes descriptor reloads; GPU
+textures remain bounded independently by `TexCache` residency and viewport culling.
 
 Verified Continue Watching item (movie, trimmed):
 
@@ -675,9 +694,14 @@ Measured on this server, and every one of these is a thing the OpenAPI spec does
   `identifier`); a windowed request pages it on a live server (see [Paging, observed](#paging-observed)).
   The Library reads it in windows of `HUB_WINDOW` hubs (`paging::read_hub_list`; `library_hubs` remains the
   whole-list fallback for a server that ignores the window), so a server with many promoted collections never
-  answers with all of them at once. The Library keeps a descriptor for every hub the windows
-  bring; cards are held for at most `HOLD_ROWS` (16) rows, each a window of at most
-  `MAX_SHELF_ITEMS` (24) cards that pages through the hub's own key.
+  answers with all of them at once. The Library retains fetched hubs' lightweight card metadata in
+  memory under the same shared ARC budget (`RETAIN_ROWS_MAX = 256` rows, `RETAIN_BYTES_MAX = 8 MiB`,
+  `RETAIN_ROW_BYTES_MAX = 512 KiB`, bounded during streaming fetch and across loaded sections), each
+  a window of at most `MAX_SHELF_ITEMS` (24) cards that pages through the hub's own key; excess
+  unpinned rows demote to descriptors and reload on demand when scrolled back. The active viewport
+  hold band (`HOLD_ROWS` = 16) pins rows against ARC eviction, bounds view-state re-reads
+  (`held_items`), queues watch-state read-back when retained rows that missed a resume re-enter the
+  hold band, and sets descriptor reload priority.
 * **`onlyTransient` is a no-op on this server** — `0`, `1` and absent all returned the same nine
   hubs. Do not send it and do not rely on it.
 * **`Accept: */*` returns XML here too**, like every other PMS route. The client's explicit
@@ -1296,6 +1320,7 @@ Byte-range serving works, so seek-by-range is available to the player.
 | `container` | `mkv`, `mp4` | demuxer support check |
 | `videoCodec` | `h264`, `hevc` | webOS decoder check |
 | `audioCodec` | `ac3`, `eac3`, `aac`, `dca` | audio passthrough/decode check. PMS spells DTS `dca` (every DTS entry in its shipped profiles does), the pipeline and the device table say `dts`: `devcaps::audio_codec_id` is the one canonicaliser, and the client profile names it `dca` too |
+| `Stream[].profile` (DTS) | `ma`, `hra`, `ma + dts:x`, `dts-hd ma`, `es`, `96/24` | HBR DTS-HD vs core-only distinction (`metadata::Stream::has_dts_extension`). Tokenized on whitespace/`+`/`-`/`/`: `ma`, `hra`, `dts:x`, `dtsx`, `x`, `hd` (plus explicit `dtshd`/`dtsma` codecs) indicate an extension substream; `dts`, `es`, `dts-es`, `96/24`, `dts express`, and empty stay core-only. Demuxer confirms the EXSS syncword `0x64 0x58 0x20 0x25` on the packet bytes |
 | `width` / `height` | 1920/858, 3840/1920 | ≤ panel/decoder max (4K HEVC ok on most webOS) |
 | `bitrate` | 16248 (kbps) | LAN is fine; cap for Wi-Fi profiles |
 | `videoResolution` | `1080`, `4k` | coarse version picker among multiple `Media[]` |
@@ -1340,6 +1365,38 @@ playlist subset, session-ID precedence, safe probe tooling
 and redacted live evidence are documented in `docs/pms-hls-protocol-probe.md`, and the controller
 itself in `docs/adaptive-playback.md`. Original and the five
 user-selected fixed rungs remain on the progressive direct-play/start.mkv paths described above.
+
+### An unstated `samplingRate` and the rate bound (PMS 1.43.6.11212, #1822)
+
+Observed via arm64 disassembly of Plex Media Server `1.43.6.11212` and its `Plex Media Scanner`
+(live E2E transcode verification — before/after `:osr=` and output rate on an unstated-rate
+fixture — is **pending** and has not been run yet):
+
+- `Plex Media Scanner` (`0x10029b6c4`) omits `ma:samplingRate` whenever `sample_rate == 0` (it never
+  stores `"0"`), which this client's model reads as `0` (unstated).
+- `ProfileLimitation::isViolated` (`0x10017894c`) returns not-violated for an empty attribute value
+  unless `lim->isRequired` (`+0x74`) is set, so a plain `upperBound` on `audio.samplingRate` does not
+  fire when `samplingRate` is missing.
+- When `*out_rate == 0`, the encoder rate selector (`0x100d192e4`) picks the last entry of the
+  encoder's rate table: `96000` Hz for `aac` only (`libopus`, `aac_at`, `aac_mf`, `libmp3lame`,
+  `ac3`, and `eac3` cap at `48000`). The transcoder emits `:osr=96000`, which LG webOS sets refuse
+  (`smp_cb type=18 num=100`, `pipeline_error=100`, #951 / #1822).
+- The encoder rank (`0x100d17b34`) scores `aac=2` over `ac3`/`eac3=0`, so unknown-channel sources
+  tie and select `aac` even when `ac3` appears first in `audioCodec`.
+- `AddLimitationDirective::apply` (`0x10018ced4`) parses `isRequired=true` and `onlyTranscodes=true`
+  from `X-Plex-Client-Profile-Extra`. Direct Play and Direct Stream audio copy (`0x100ea0afc`,
+  `is_transcode=0`) both ignore `onlyTranscodes=true`.
+- Limitation dedup (`0x100176a7c`) runs only when `replace=true` is present. Emitting a companion
+  `+add-limitation(scope=videoAudioCodec&scopeName={codec}&type=upperBound&name=audio.samplingRate&value=48000&isRequired=true&onlyTranscodes=true)`
+  without `replace=true` adds it beside the base `replace=true` bound rather than replacing it.
+- `videoAudioCodec` limitations live in a context-free map (`profile + 0x208`), so Live TV's
+  `context=all` target (`livetv.rs::live_profile_extra`) receives the base and companion rules the
+  same way. Both VOD/HLS (`transcoder.rs::profile_with`) and Live TV emit the shared
+  `plx_os::devcaps::AUDIO_RATE_CEILING`.
+
+**Pending verification:** confirm on a live PMS with an unstated-rate `aac_latm` fixture (and known
+48 kHz / 96 kHz controls) how the violated `isRequired` `upperBound` translates to `:osr=48000` and
+a 48 kHz output stream, and that unstated-rate direct play and audio copy remain unchanged.
 
 ---
 
@@ -1444,7 +1501,7 @@ plex.tv can key on, not decoration:
 | **`X-Plex-Device-Screen-Resolution`** | the screen geometry | a client that never reports it is invisible to any server-side sizing decision |
 | **`X-Plex-Language`** | the UI language tag | selects the language of server-returned strings and of metadata where a server has several |
 | **`X-Plex-Features: external-media,indirect-media`** | two capability opt-ins | a client OPTS IN to shapes the server will not otherwise offer it. **What each flag unlocks is not verified in this repo** — it is copied from the official webOS client's request, which is evidence that the string is right and not evidence of what it does. Treat it as: send exactly this, do not reason from it |
-| `X-Plex-Provides` | what this client offers (`player`, …) | how it appears as a cast target |
+| `X-Plex-Provides` | what this client offers (`client,player,pubsub-player` / `client`, …) | how it appears as a cast target |
 | `X-Plex-Token` | the per-server access token | |
 
 **Two things this table is not.** It is not a census of what this app sends, and the count of new
@@ -1674,9 +1731,10 @@ Measured against a local server with a Guest token:
 - **No `ETag`** on any related read.
 - **One persisted client identifier.** Every new `X-Plex-Client-Identifier` the server sees raises
   a new-device alert on the account, so the feed sends the same identifier the rest of the app does
-  and never mints one per connection. It sends the identity headers (`Client-Identifier`, `Product`,
-  `Version`, `Platform`, `Platform-Version`, `Device`, `Device-Name`) and no `X-Plex-Provides`: this
-  client is not a controllable player.
+  and never mints one per connection. It sends the `client.pms_headers` identity headers (`Client-Identifier`,
+  `Product`, `Version`, `Platform`, `Platform-Version`, `Device`, `Device-Name`, plus
+  `X-Plex-Language`) and omits `X-Plex-Provides`, which is sent on playback/account/Companion
+  surfaces (`identity::provides()`) rather than ordinary PMS headers.
 
 What the parser accepts, leniently: a `data` JSON whose `NotificationContainer.type` is `playing`
 (or absent) and whose `PlaySessionStateNotification` array lists the sessions, or whose type is

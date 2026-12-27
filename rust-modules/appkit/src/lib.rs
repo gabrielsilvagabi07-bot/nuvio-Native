@@ -25,7 +25,7 @@ pub mod chapters_panel;
 pub mod chip_row; // the facts/badges chip run fitted tail-first into one line, shared by the Info card and the HUD's `facts` cell
 pub mod hero_layout; // shared hero row geometry and meta line (Detail and the catalog page)
 pub mod hud_format; // the HUD plugin package format 1.0: descriptor table, strict parser, SVG subset checker (docs/hud-plugins.md)
-pub mod held_key; // the key-hold half of hold-to-scrub, shared by the player HUD and the trailer transport
+pub mod held_key; // the key-hold half of a hold: the player HUD's and the trailer's scrub, a card page's held direction
 pub mod info_panel;
 pub mod more_menu; // the player's `…` overflow popover (holds the Stats for nerds toggle)
 pub mod player_hud;
@@ -38,6 +38,7 @@ pub mod timing_capsule; // the on-video Subtitle Timing capsule (plan `subtitle-
 pub mod preplay_tracks; // Audio & Subtitles before playback (#1532): rows, picks, commit
 pub mod track_menu;
 pub mod track_rows; // the one place an item's tracks become menu rows: the player's Tracks menu and Detail's Audio & Subtitles pages
+pub mod watch_party;
 pub mod watchlist_disc; // the Watchlist bookmark disc's faces, glyphs and flip (Detail's hero and Home's)
 pub mod up_next; // end-of-episode Up Next card + auto-advance countdown
 pub mod version_list; // the Play Version rows, shared by the item menu and the Detail hero's panel

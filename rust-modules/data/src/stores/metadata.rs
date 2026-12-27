@@ -91,12 +91,14 @@
 //! - `SetNowPlaying(Option<NowPlaying>)` → `metadata::set_now_playing`.
 //! - `ApplyView{at, edit}` → `metadata::set_watched_local` — the optimistic half of a view-state
 //!   change, answers whether it actually changed anything.
-//! - `InstallPlaying(Option<PlayingItem>)` → `metadata::install_playing` — the playback plan's leaf
-//!   (`route.rs`).
+//! - `InstallPlaying(Option<PlayingItem>)` → `metadata::install_playing` — installs the playback
+//!   plan's leaf (`route.rs`) without marking the item as played since the page loaded.
 //! - `PatchTracks{sid, rk, pick}` / `SpendPick{sid, rk, part_id}` → `metadata::pick_step` — the pre-play
 //!   pick's events: the viewer's choice in the Audio & Subtitles panel, and the start of a playback of its
 //!   file. Its third event is the page's end: `Clear`, `ClearItem`, `Reset` and the landing of another
 //!   item drop every pick. `pick_step` is the one writer of all three.
+//! - `MarkPlayed{sid, rk}` → `metadata::mark_played` — marks `(sid, rk)` as having started playback
+//!   since the loaded Detail page was read, emitted beside `SpendPick` on the engine's confirmed start.
 //! - `MarkSkipped(Marker)` → `metadata::mark_skipped`.
 //! - `RetirePlaying` → `metadata::retire_playing`, `RetirePlayingItem` → `metadata::retire_playing_item`
 //!   — see that function's doc for why the two descriptions of "what was playing" must retire
@@ -245,6 +247,11 @@ pub enum MetadataCmd {
     // poll — add-only per kind, so a file chapter's own times are never overwritten
     // by crowd times. Lands only on `(sid, rk)`.
     AppendPlayingMarkers { sid: ServerId, rk: String, markers: Vec<plx_plex::plex::nuvio::StreamMarker> },
+    // Fork Nuvio: the episode's own cast (show regulars + guest stars) resolved after
+    // playback started replaces the show cast carried on the leaf. An empty list is a
+    // no-op — the lookup failed or had nothing, so the show cast the player already
+    // showed stands. Lands only on `(sid, rk)`.
+    SetPlayingCast { sid: ServerId, rk: String, cast: Vec<plx_plex::plex::nuvio::StreamCast> },
     /// A track pick made BEFORE playback (the Audio & Subtitles panel, #1532) was taken by the
     /// server: held as the store's [`crate::metadata::PreplayPick`] for `(sid, rk)`'s file (every write
     /// of the picks goes through `metadata::pick_step`).
@@ -259,6 +266,12 @@ pub enum MetadataCmd {
     /// carries the failure screen's pair is not). The only spend; nothing else but the page's own close or
     /// replacement removes a pick.
     SpendPick { sid: ServerId, rk: String, part_id: i64 },
+    /// A playable, non-preview playback of `(sid, rk)` has STARTED (sent by the loop once the
+    /// engine confirmed it, `route::spend_confirmed_picks`): mark the item as played since the
+    /// loaded Detail page was read so `cached_playing` and `preplay_source` refuse the pre-playback
+    /// stream list until a fresh page read lands. Refused plans, hero previews, and starts that fail
+    /// before confirmation never send this.
+    MarkPlayed { sid: ServerId, rk: String },
     MarkSkipped(crate::metadata::Marker),
     RetirePlaying,
     RetirePlayingItem,

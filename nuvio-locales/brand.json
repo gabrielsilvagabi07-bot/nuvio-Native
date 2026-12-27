@@ -17,6 +17,10 @@
       "github.com/Rofocale11/nuvio-native/issues"
     ],
     [
+      "plyn.tv/releases/latest.json",
+      "raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/webos-updates/manifest.json"
+    ],
+    [
       "plyn.tv",
       "github.com/Rofocale11/nuvio-native"
     ],
@@ -102,21 +106,23 @@
       "hu": "Verzió {version}\nBuild {build}\n\nNuvio Native — a Płyń elágazása (GPL-3.0-or-later)\nEredeti kód © Gleb Linnik és közreműködők\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPoszterek: PostersPlus (postersplus.cc).\n\nA Nuvio Native független, és nem kapcsolódik a Plexhez vagy az LG-hez.",
       "ru": "Версия {version}\nСборка {build}\n\nNuvio Native — форк Płyń (GPL-3.0-or-later)\nОригинальный код © Gleb Linnik и участники проекта\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nПостеры от PostersPlus (postersplus.cc).\n\nNuvio Native — независимое приложение, не связанное с Plex или LG.",
       "pl": "Wersja {version}\nBuild {build}\n\nNuvio Native — fork Płyń (GPL-3.0-or-later)\nOryginalny kod © Gleb Linnik i współtwórcy\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPlakaty od PostersPlus (postersplus.cc).\n\nNuvio Native jest niezależna i nie jest powiązana z Plex ani LG.",
-      "nl": "Versie {version}\nBuild {build}\n\nNuvio Native — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van PostersPlus (postersplus.cc).\n\nNuvio Native is onafhankelijk en niet verbonden met Plex of LG."
+      "nl": "Versie {version}\nBuild {build}\n\nNuvio Native — een fork van Płyń (GPL-3.0-or-later)\nOorspronkelijke code © Gleb Linnik en bijdragers\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\nPosters van PostersPlus (postersplus.cc).\n\nNuvio Native is onafhankelijk en niet verbonden met Plex of LG.",
+      "zh": "版本 {version}\n构建 {build}\n\nNuvio Native — Płyń（原 PlxNative）的 GPL-3.0-or-later 分支\n上游 © Gleb Linnik 及贡献者\n\ngithub.com/Rofocale11/nuvio-native\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\nwww.themoviedb.org\n\n海报由 PostersPlus 提供（postersplus.cc）。\n\nNuvio Native 是独立应用，与 Plex 或 LG 无关联。"
     },
     "settings.legal.privacy.responsible_body": {
-      "en": "Nuvio Native contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream PlxNative is © Gleb Linnik and contributors.",
-      "es": "Los colaboradores de Nuvio Native son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. PlxNative, el proyecto original, es © Gleb Linnik y colaboradores.",
-      "be": "Удзельнікі Nuvio Native адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны PlxNative © Gleb Linnik і ўдзельнікі.",
-      "ca": "Els col·laboradors de Nuvio Native són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El PlxNative original és © Gleb Linnik i col·laboradors.",
-      "fr": "Les contributeurs de Nuvio Native sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. PlxNative, le projet d'origine, est © Gleb Linnik et contributeurs.",
-      "it": "I contributori di Nuvio Native sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il PlxNative originale è © Gleb Linnik e collaboratori.",
-      "pt": "Os colaboradores da Nuvio Native são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O PlxNative original é © Gleb Linnik e colaboradores.",
-      "de": "Die Mitwirkenden von Nuvio Native sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche PlxNative ist © Gleb Linnik und Mitwirkende.",
-      "hu": "A Nuvio Native közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti PlxNative © Gleb Linnik és közreműködők.",
-      "ru": "Участники Nuvio Native отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный PlxNative © Gleb Linnik и участники.",
-      "pl": "Współtwórcy Nuvio Native odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny PlxNative to © Gleb Linnik i współtwórcy.",
-      "nl": "De bijdragers van Nuvio Native zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke PlxNative is © Gleb Linnik en bijdragers."
+      "en": "Nuvio Native contributors are responsible only for data this app stores locally and for optional reports you choose to share. Upstream Płyń (formerly PlxNative) is © Gleb Linnik and contributors.",
+      "es": "Los colaboradores de Nuvio Native son responsables solo de los datos que esta app guarda localmente y de los informes opcionales que decides compartir. Płyń, el proyecto original, es © Gleb Linnik y colaboradores.",
+      "be": "Удзельнікі Nuvio Native адказваюць толькі за даныя, якія гэта праграма захоўвае лакальна, і за неабавязковыя справаздачы, якія вы вырашылі даслаць. Арыгінальны Płyń © Gleb Linnik і ўдзельнікі.",
+      "ca": "Els col·laboradors de Nuvio Native són responsables només de les dades que aquesta app desa localment i dels informes opcionals que decideix compartir. El Płyń original és © Gleb Linnik i col·laboradors.",
+      "fr": "Les contributeurs de Nuvio Native sont responsables uniquement des données que cette app stocke localement et des rapports facultatifs que vous choisissez de partager. Płyń, le projet d'origine, est © Gleb Linnik et contributeurs.",
+      "it": "I contributori di Nuvio Native sono responsabili solo dei dati che questa app memorizza localmente e delle segnalazioni opzionali che scegli di condividere. Il Płyń originale è © Gleb Linnik e collaboratori.",
+      "pt": "Os colaboradores da Nuvio Native são responsáveis apenas pelos dados que esta app guarda localmente e pelos relatórios opcionais que decidir partilhar. O Płyń original é © Gleb Linnik e colaboradores.",
+      "de": "Die Mitwirkenden von Nuvio Native sind nur für die lokal gespeicherten Daten und für optional geteilte Berichte verantwortlich. Das ursprüngliche Płyń ist © Gleb Linnik und Mitwirkende.",
+      "hu": "A Nuvio Native közreműködői csak azért az adatért felelnek, amelyet ez az alkalmazás helyben tárol, és azokért az opcionális jelentésekért, amelyeket Ön megosztani dönt. Az eredeti Płyń © Gleb Linnik és közreműködők.",
+      "ru": "Участники Nuvio Native отвечают только за данные, которые приложение хранит локально, и за дополнительные отчёты, которые вы решаете отправить. Оригинальный Płyń © Gleb Linnik и участники.",
+      "pl": "Współtwórcy Nuvio Native odpowiadają tylko za dane przechowywane lokalnie przez tę aplikację oraz za opcjonalne raporty, które zdecydujesz się udostępnić. Oryginalny Płyń to © Gleb Linnik i współtwórcy.",
+      "nl": "De bijdragers van Nuvio Native zijn alleen verantwoordelijk voor de gegevens die deze app lokaal opslaat en voor de optionele rapporten die je besluit te delen. Het oorspronkelijke Płyń is © Gleb Linnik en bijdragers.",
+      "zh": "Nuvio Native 贡献者仅对本应用在本地存储的数据以及你选择分享的可选报告负责。上游 Płyń 的版权归 © Gleb Linnik 及贡献者所有。"
     },
     "settings.legal.privacy.plex_body": {
       "en": "Nuvio Native uses your Nuvio account and the Stremio addons you configure. Metadata and artwork come from TMDB and PostersPlus. Your account provider handles the data sent to it; this app's developer does not receive it.",
@@ -130,7 +136,8 @@
       "hu": "A Nuvio Native a Nuvio-fiókodat és a beállított Stremio-kiegészítőket használja. A metaadatok és képek a TMDB-ről és a PostersPlusről származnak. A fiókod szolgáltatója kezeli a neki küldött adatokat; az alkalmazás fejlesztője nem kapja meg őket.",
       "ru": "Nuvio Native использует вашу учётную запись Nuvio и настроенные вами надстройки Stremio. Метаданные и изображения поступают от TMDB и PostersPlus. Поставщик вашей учётной записи обрабатывает отправленные ему данные; разработчик этого приложения их не получает.",
       "pl": "Nuvio Native korzysta z Twojego konta Nuvio i skonfigurowanych dodatków Stremio. Metadane i grafiki pochodzą z TMDB i PostersPlus. Dostawca Twojego konta przetwarza wysyłane do niego dane; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Nuvio Native gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en PostersPlus. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet."
+      "nl": "Nuvio Native gebruikt je Nuvio-account en de Stremio-addons die je instelt. Metagegevens en afbeeldingen komen van TMDB en PostersPlus. Je accountprovider verwerkt de gegevens die het ontvangt; de ontwikkelaar van deze app ontvangt ze niet.",
+      "zh": "Nuvio Native 使用你的 Nuvio 账户以及你配置的 Stremio 插件。元数据和图片来自 TMDB 和 PostersPlus。你的账户提供商处理发送给它的数据；本应用的开发者不会收到这些数据。"
     },
     "settings.legal.privacy.servers_body": {
       "en": "To browse and play streams, Nuvio Native talks to the addons you configured. Those addon operators handle the requests; this app's developer does not receive them.",
@@ -144,22 +151,24 @@
       "hu": "A streamek böngészéséhez és lejátszásához a Nuvio Native a beállított kiegészítőkkel kommunikál. Azok üzemeltetői kezelik a kéréseket; az alkalmazás fejlesztője nem kapja meg őket.",
       "ru": "Для просмотра и воспроизведения потоков Nuvio Native обращается к настроенным вами надстройкам. Их операторы обрабатывают запросы; разработчик этого приложения их не получает.",
       "pl": "Aby przeglądać i odtwarzać strumienie, Nuvio Native komunikuje się ze skonfiguranymi dodatkami. Ich operatorzy obsługują żądania; twórca tej aplikacji ich nie otrzymuje.",
-      "nl": "Om streams te doorzoeken en af te spelen communiceert Nuvio Native met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet."
+      "nl": "Om streams te doorzoeken en af te spelen communiceert Nuvio Native met de addons die je hebt ingesteld. Hun exploitanten verwerken de verzoeken; de ontwikkelaar van deze app ontvangt ze niet.",
+      "zh": "为了浏览和播放流，Nuvio Native 会与你配置的插件通信。这些插件的运营者处理相关请求；本应用的开发者不会收到它们。"
     },
     "settings.legal.privacy.contact_body": "Privacy questions: github.com/Rofocale11/nuvio-native/issues",
     "settings.legal.trademarks.body": {
-      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. PostersPlus is a third-party poster service. LG and webOS are trademarks of LG Electronics Inc.\n\nNuvio Native is an independent, unofficial fork of PlxNative (GPL-3.0-or-later, © Gleb Linnik and contributors). It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
-      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. PostersPlus es un servicio de carteles de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nNuvio Native es una bifurcación independiente y no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. PostersPlus — старонні сэрвіс плакатаў. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nNuvio Native — незалежны неафіцыйны форк PlxNative (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
-      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. PostersPlus és un servei de cartells de tercers. LG i webOS són marques de LG Electronics Inc.\n\nNuvio Native és una bifurcació independent i no oficial de PlxNative (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
-      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. PostersPlus est un service d'affiches tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nNuvio Native est un fork indépendant et non officiel de PlxNative (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
-      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. PostersPlus è un servizio di locandine di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nNuvio Native è un fork indipendente e non ufficiale di PlxNative (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
-      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. O PostersPlus é um serviço de cartazes de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Nuvio Native é um fork independente e não oficial do PlxNative (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
-      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. PostersPlus ist ein Poster-Dienst von Drittanbietern. LG und webOS sind Marken von LG Electronics Inc.\n\nNuvio Native ist ein unabhängiger, inoffizieller Fork von PlxNative (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
-      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A PostersPlus egy harmadik féltől származó poszterszolgáltatás. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Nuvio Native a PlxNative független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
-      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. PostersPlus — сторонний сервис постеров. LG и webOS являются товарными знаками LG Electronics Inc.\n\nNuvio Native — независимый неофициальный форк PlxNative (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
-      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. PostersPlus to zewnętrzna usługa plakatowa. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nNuvio Native jest niezależnym, nieoficjalnym forkiem PlxNative (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
-      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. PostersPlus is een posterservice van een derde partij. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nNuvio Native is een onafhankelijke, officieuze fork van PlxNative (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database."
+      "en": "TMDB and the TMDB logo are trademarks of The Movie Database. PostersPlus is a third-party poster service. LG and webOS are trademarks of LG Electronics Inc.\n\nNuvio Native is an independent, unofficial fork of Płyń (formerly PlxNative), GPL-3.0-or-later, © Gleb Linnik and contributors. It is not affiliated with, endorsed by or sponsored by Plex, Inc., LG Electronics Inc. or The Movie Database.",
+      "es": "TMDB y el logo de TMDB son marcas de The Movie Database. PostersPlus es un servicio de carteles de terceros. LG y webOS son marcas de LG Electronics Inc.\n\nNuvio Native es una bifurcación independiente y no oficial de Płyń (GPL-3.0-or-later, © Gleb Linnik y colaboradores). No está afiliada a, respaldada por ni patrocinada por Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "be": "TMDB і лагатып TMDB з'яўляюцца гандлёвымі маркамі The Movie Database. PostersPlus — старонні сэрвіс плакатаў. LG і webOS з'яўляюцца гандлёвымі маркамі LG Electronics Inc.\n\nNuvio Native — незалежны неафіцыйны форк Płyń (GPL-3.0-or-later, © Gleb Linnik і ўдзельнікі). Ён не звязаны з Plex, Inc., LG Electronics Inc. або The Movie Database і не падтрымліваецца імі.",
+      "ca": "TMDB i el logotip de TMDB són marques de The Movie Database. PostersPlus és un servei de cartells de tercers. LG i webOS són marques de LG Electronics Inc.\n\nNuvio Native és una bifurcació independent i no oficial de Płyń (GPL-3.0-or-later, © Gleb Linnik i col·laboradors). No està afiliada a, avalada ni patrocinada per Plex, Inc., LG Electronics Inc. ni The Movie Database.",
+      "fr": "TMDB et le logo TMDB sont des marques de The Movie Database. PostersPlus est un service d'affiches tiers. LG et webOS sont des marques de LG Electronics Inc.\n\nNuvio Native est un fork indépendant et non officiel de Płyń (GPL-3.0-or-later, © Gleb Linnik et contributeurs). Il n'est affilié à, approuvé ni sponsorisé par Plex, Inc., LG Electronics Inc. ou The Movie Database.",
+      "it": "TMDB e il logo TMDB sono marchi di The Movie Database. PostersPlus è un servizio di locandine di terze parti. LG e webOS sono marchi di LG Electronics Inc.\n\nNuvio Native è un fork indipendente e non ufficiale di Płyń (GPL-3.0-or-later, © Gleb Linnik e collaboratori). Non è affiliata a, approvata né sponsorizzata da Plex, Inc., LG Electronics Inc. o The Movie Database.",
+      "pt": "A TMDB e o logótipo TMDB são marcas da The Movie Database. O PostersPlus é um serviço de cartazes de terceiros. A LG e a webOS são marcas da LG Electronics Inc.\n\nA Nuvio Native é um fork independente e não oficial do Płyń (GPL-3.0-or-later, © Gleb Linnik e colaboradores). Não está afiliada à Plex, Inc., à LG Electronics Inc. nem à The Movie Database, não sendo por elas aprovada nem patrocinada.",
+      "de": "TMDB und das TMDB-Logo sind Marken von The Movie Database. PostersPlus ist ein Poster-Dienst von Drittanbietern. LG und webOS sind Marken von LG Electronics Inc.\n\nNuvio Native ist ein unabhängiger, inoffizieller Fork von Płyń (GPL-3.0-or-later, © Gleb Linnik und Mitwirkende). Er ist weder mit Plex, Inc., LG Electronics Inc. oder The Movie Database verbunden noch von ihnen unterstützt oder gesponsert.",
+      "hu": "A TMDB és a TMDB logó a The Movie Database védjegyei. A PostersPlus egy harmadik féltől származó poszterszolgáltatás. Az LG és a webOS az LG Electronics Inc. védjegyei.\n\nA Nuvio Native a Płyń független, nem hivatalos elágazása (GPL-3.0-or-later, © Gleb Linnik és közreműködők). Nem kapcsolódik a Plex, Inc.-hez, az LG Electronics Inc.-hez vagy a The Movie Database-hez, és nem is támogatják, illetve szponzorálják.",
+      "ru": "TMDB и логотип TMDB являются товарными знаками The Movie Database. PostersPlus — сторонний сервис постеров. LG и webOS являются товарными знаками LG Electronics Inc.\n\nNuvio Native — независимый неофициальный форк Płyń (GPL-3.0-or-later, © Gleb Linnik и участники). Он не связан с Plex, Inc., LG Electronics Inc. или The Movie Database и не одобрен ими.",
+      "pl": "TMDB i logo TMDB są znakami towarowymi The Movie Database. PostersPlus to zewnętrzna usługa plakatowa. LG i webOS są znakami towarowymi LG Electronics Inc.\n\nNuvio Native jest niezależnym, nieoficjalnym forkiem Płyń (GPL-3.0-or-later, © Gleb Linnik i współtwórcy). Nie jest powiązana z Plex, Inc., LG Electronics Inc. ani The Movie Database, nie jest przez nie popierana ani sponsorowana.",
+      "nl": "TMDB en het TMDB-logo zijn handelsmerken van The Movie Database. PostersPlus is een posterservice van een derde partij. LG en webOS zijn handelsmerken van LG Electronics Inc.\n\nNuvio Native is een onafhankelijke, officieuze fork van Płyń (GPL-3.0-or-later, © Gleb Linnik en bijdragers). Het is niet verbonden met, goedgekeurd door of gesponsord door Plex, Inc., LG Electronics Inc. of The Movie Database.",
+      "zh": "TMDB 和 TMDB 徽标是 The Movie Database 的商标。PostersPlus 是第三方海报服务。LG 和 webOS 是 LG Electronics Inc. 的商标。\n\nNuvio Native 是 Płyń（GPL-3.0-or-later，© Gleb Linnik 及贡献者）的独立、非官方分支。它与 Plex, Inc.、LG Electronics Inc. 或 The Movie Database 无关联，也未获其认可或赞助。"
     },
     "settings.legal.contact.body": {
       "en": "Privacy questions may be opened as an issue at github.com/Rofocale11/nuvio-native/issues.\n\nSecurity vulnerabilities may be reported privately through GitHub Security Advisories for Rofocale11/nuvio-native. Please do not include account tokens, addon URLs or personal media information in a report.",
@@ -173,21 +182,23 @@
       "hu": "A magánélettel kapcsolatos kérdéseket issue-ként lehet feltenni a github.com/Rofocale11/nuvio-native/issues oldalon.\n\nA biztonsági sebezhetőségeket privát módon lehet jelenteni a Rofocale11/nuvio-native GitHub Security Advisories szolgáltatásán. Kérjük, ne adjon meg fiókokat, kiegészítő URL-eket vagy személyes adatokat a jelentésben.",
       "ru": "Вопросы о конфиденциальности можно отправить как issue на github.com/Rofocale11/nuvio-native/issues.\n\nУязвимости безопасности можно сообщить приватно через GitHub Security Advisories для Rofocale11/nuvio-native. Не включайте в отчёт токены учётной записи, адреса надстроек или личную информацию.",
       "pl": "Pytania o prywatność można zgłosić jako issue na github.com/Rofocale11/nuvio-native/issues.\n\nLuki w zabezpieczeniach można zgłosić prywatnie przez GitHub Security Advisories dla Rofocale11/nuvio-native. Nie umieszczaj w raporcie tokenów konta, adresów dodatków ani danych osobowych.",
-      "nl": "Privacyvragen kunnen als issue worden geopend op github.com/Rofocale11/nuvio-native/issues.\n\nBeveiligingskwetsbaarheden kunnen privé worden gemeld via GitHub Security Advisories voor Rofocale11/nuvio-native. Neem geen accounttokens, addon-URL's of persoonlijke informatie op in een rapport."
+      "nl": "Privacyvragen kunnen als issue worden geopend op github.com/Rofocale11/nuvio-native/issues.\n\nBeveiligingskwetsbaarheden kunnen privé worden gemeld via GitHub Security Advisories voor Rofocale11/nuvio-native. Neem geen accounttokens, addon-URL's of persoonlijke informatie op in een rapport.",
+      "zh": "隐私问题可通过 github.com/Rofocale11/nuvio-native/issues 提交。\n\n安全漏洞可通过 Rofocale11/nuvio-native 的 GitHub Security Advisories 私下报告。报告中请勿包含账户令牌、插件 URL 或个人媒体信息。"
     },
     "settings.legal.opensource.body": {
-      "en": "Nuvio Native is a fork of PlxNative, licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons. Torrent playback uses the seedpipe engine (Apache-2.0; see THIRD-PARTY-NOTICES.md §2.9).",
-      "es": "Nuvio Native es una bifurcación de PlxNative, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Nuvio Native. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
-      "be": "Nuvio Native — форк PlxNative пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Nuvio Native. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
-      "ca": "Nuvio Native és una bifurcació de PlxNative, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Nuvio Native. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
-      "fr": "Nuvio Native est un fork de PlxNative, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Nuvio Native. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
-      "it": "Nuvio Native è un fork di PlxNative, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Nuvio Native. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
-      "pt": "A Nuvio Native é um fork do PlxNative, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Nuvio Native. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
-      "de": "Nuvio Native ist ein Fork von PlxNative unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Nuvio Native. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
-      "hu": "A Nuvio Native a PlxNative GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Nuvio Native közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
-      "ru": "Nuvio Native — форк PlxNative под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Nuvio Native. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
-      "pl": "Nuvio Native to fork PlxNative na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Nuvio Native. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
-      "nl": "Nuvio Native is een fork van PlxNative onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Nuvio Native. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen."
+      "en": "Nuvio Native is a fork of Płyń (formerly PlxNative), licensed GPL-3.0-or-later. Upstream copyright (c) 2026 Gleb Linnik and contributors is preserved; fork changes are © Nuvio Native contributors. You may modify and redistribute under these terms. There is no warranty, to the extent permitted by law.\n\nThird-party components retain their own licences. The package includes THIRD-PARTY-NOTICES.md and licence texts for the Rust runtime and crates, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts and icons. Torrent playback uses the seedpipe engine (Apache-2.0; see THIRD-PARTY-NOTICES.md §2.9).",
+      "es": "Nuvio Native es una bifurcación de Płyń, licenciada bajo GPL-3.0-or-later. Se conserva el copyright original (c) 2026 de Gleb Linnik y colaboradores; los cambios del fork son © colaboradores de Nuvio Native. Puedes modificarla y redistribuirla con estos términos. No hay garantía, en la medida permitida por la ley.\n\nLos componentes de terceros conservan sus propias licencias. El paquete incluye THIRD-PARTY-NOTICES.md y los textos de licencia del entorno y crates de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fuentes e iconos.",
+      "be": "Nuvio Native — форк Płyń пад ліцэнзіяй GPL-3.0-or-later. Арыгінальнае аўтарскае права (c) 2026 Gleb Linnik і ўдзельнікі захавана; змены форка © удзельнікі Nuvio Native. Вы можаце змяняць і распаўсюджваць яго на гэтых умовах. Гарантыі няма, наколькі гэта дазволена законам.\n\nСтароннія кампаненты захоўваюць уласныя ліцэнзіі. Пакет змяшчае THIRD-PARTY-NOTICES.md і тэксты ліцэнзій для Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрыфтоў і іконкаў.",
+      "ca": "Nuvio Native és una bifurcació de Płyń, amb llicència GPL-3.0-or-later. Es conserva el copyright original (c) 2026 de Gleb Linnik i col·laboradors; els canvis del fork són © col·laboradors de Nuvio Native. Pots modificar-la i redistribuir-la amb aquests termes. No hi ha garantia, en la mesura permesa per la llei.\n\nEls components de tercers conserven les seves llicències. El paquet inclou THIRD-PARTY-NOTICES.md i els textos de llicència de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fonts i icones.",
+      "fr": "Nuvio Native est un fork de Płyń, sous licence GPL-3.0-or-later. Le copyright amont (c) 2026 Gleb Linnik et contributeurs est conservé ; les modifications du fork sont © contributeurs de Nuvio Native. Vous pouvez le modifier et le redistribuer selon ces termes. Aucune garantie n'est fournie, dans la mesure permise par la loi.\n\nLes composants tiers conservent leurs propres licences. Le paquet inclut THIRD-PARTY-NOTICES.md et les textes de licence de Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, des polices et des icônes.",
+      "it": "Nuvio Native è un fork di Płyń, con licenza GPL-3.0-or-later. Il copyright originale (c) 2026 Gleb Linnik e collaboratori è preservato; le modifiche del fork sono © contributori di Nuvio Native. Puoi modificarlo e redistribuirlo secondo questi termini. Non c'è garanzia, entro i limiti consentiti dalla legge.\n\nI componenti di terze parti mantengono le proprie licenze. Il pacchetto include THIRD-PARTY-NOTICES.md e i testi di licenza di Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, font e icone.",
+      "pt": "A Nuvio Native é um fork do Płyń, licenciado sob GPL-3.0-or-later. O copyright original (c) 2026 Gleb Linnik e colaboradores é preservado; as alterações do fork são © colaboradores da Nuvio Native. Pode modificá-lo e redistribuí-lo sob estes termos. Não há garantia, na medida permitida por lei.\n\nOs componentes de terceiros mantêm as suas próprias licenças. O pacote inclui THIRD-PARTY-NOTICES.md e os textos de licença do Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, fontes e ícones.",
+      "de": "Nuvio Native ist ein Fork von Płyń unter GPL-3.0-or-later. Das ursprüngliche Urheberrecht (c) 2026 Gleb Linnik und Mitwirkende bleibt erhalten; die Änderungen des Forks sind © Mitwirkende von Nuvio Native. Du darfst es unter diesen Bedingungen ändern und weiterverbreiten. Es gibt keine Gewähr, soweit gesetzlich zulässig.\n\nKomponenten von Drittanbietern behalten ihre eigenen Lizenzen. Das Paket enthält THIRD-PARTY-NOTICES.md sowie Lizenztexte für Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, Schriften und Symbole.",
+      "hu": "A Nuvio Native a Płyń GPL-3.0-or-later licenciájú elágazása. Az eredeti szerzői jog (c) 2026 Gleb Linnik és közreműködők megmarad; az elágazás módosításai © a Nuvio Native közreműködői. E feltételek mellett módosíthatja és terjesztheti. A jogszabályok által lehetővé tett mértékben nincs garancia.\n\nA harmadik féltől származó összetevők saját licenceiket tartják meg. A csomag tartalmazza a THIRD-PARTY-NOTICES.md-t és a Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, betűkészletek és ikonok licencszövegeit.",
+      "ru": "Nuvio Native — форк Płyń под лицензией GPL-3.0-or-later. Оригинальное авторское право (c) 2026 Gleb Linnik и участники сохранено; изменения форка © участники Nuvio Native. Вы можете изменять и распространять его на этих условиях. Гарантий нет, насколько это допускает закон.\n\nСторонние компоненты сохраняют свои лицензии. Пакет содержит THIRD-PARTY-NOTICES.md и тексты лицензий Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, шрифтов и иконок.",
+      "pl": "Nuvio Native to fork Płyń na licencji GPL-3.0-or-later. Oryginalne prawa autorskie (c) 2026 Gleb Linnik i współtwórcy zostają zachowane; zmiany w forku są © współtwórców Nuvio Native. Możesz go modyfikować i rozpowszechniać na tych warunkach. Nie ma gwarancji, w zakresie dozwolonym przez prawo.\n\nKomponenty stron trzecich zachowują własne licencje. Pakiet zawiera THIRD-PARTY-NOTICES.md oraz teksty licencji Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, czcionek i ikon.",
+      "nl": "Nuvio Native is een fork van Płyń onder GPL-3.0-or-later. Het oorspronkelijke auteursrecht (c) 2026 Gleb Linnik en bijdragers blijft behouden; de wijzigingen in de fork zijn © bijdragers van Nuvio Native. Je mag het onder deze voorwaarden wijzigen en verspreiden. Er is geen garantie, voor zover de wet dit toestaat.\n\nOnderdelen van derden behouden hun eigen licenties. Het pakket bevat THIRD-PARTY-NOTICES.md en de licentieteksten voor Rust, FFmpeg, Sentry Native, libunwind, NanoSVG, lettertypen en pictogrammen.",
+      "zh": "Nuvio Native 是 Płyń 的分支，采用 GPL-3.0-or-later 许可。保留上游版权 (c) 2026 Gleb Linnik 及贡献者；分支更改的版权归 © Nuvio Native 贡献者所有。你可以在这些条款下修改和再分发。在适用法律允许的范围内，本软件不提供任何担保。\n\n第三方组件保留其各自的许可证。软件包包含 THIRD-PARTY-NOTICES.md，以及 Rust 运行时和 crate、FFmpeg、Sentry Native、libunwind、NanoSVG、字体和图标的许可证文本。种子下载播放使用 seedpipe 引擎（Apache-2.0；见 THIRD-PARTY-NOTICES.md §2.9）。"
     },
     "settings.consent.delete_scope": {
       "en": "This signs out and removes Nuvio Native data stored on this television. It does not delete data already sent to your Nuvio account, Sentry or PostHog.",
@@ -201,7 +212,8 @@
       "hu": "Ez kijelentkeztet, és eltávolítja a Nuvio Native ezen a televízión tárolt adatait. Nem törli a Nuvio-fiókodhoz, a Sentryhez vagy a PostHoghoz már elküldött adatokat.",
       "ru": "Это выход из учётной записи и удаление данных Nuvio Native на этом телевизоре. Данные, уже отправленные в вашу учётную запись Nuvio, Sentry или PostHog, не удаляются.",
       "pl": "To wylogowuje i usuwa dane Nuvio Native przechowywane na tym telewizorze. Nie usuwa danych już wysłanych do Twojego konta Nuvio, Sentry ani PostHog.",
-      "nl": "Hiermee word je uitgelogd en worden de Nuvio Native-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd."
+      "nl": "Hiermee word je uitgelogd en worden de Nuvio Native-gegevens op deze tv verwijderd. Gegevens die al naar je Nuvio-account, Sentry of PostHog zijn verstuurd, worden niet verwijderd.",
+      "zh": "这将退出登录并移除此电视上存储的 Nuvio Native 数据。它不会删除已发送到你的 Nuvio 账户、Sentry 或 PostHog 的数据。"
     },
     "browse.home.failed": {
       "en": "Can’t reach your addons",
@@ -215,7 +227,8 @@
       "hu": "A kiegészítők nem érhetők el",
       "ru": "Не удалось подключиться к вашим надстройкам",
       "pl": "Nie można połączyć się z Twoimi dodatkami",
-      "nl": "Je addons zijn niet bereikbaar"
+      "nl": "Je addons zijn niet bereikbaar",
+      "zh": "无法连接到你的插件"
     },
     "browse.diagnostics.plex_pass": "{version} · Nuvio",
     "browse.diagnostics.no_plex_pass": "{version}",
@@ -232,7 +245,8 @@
       "hu": "Az Auto a Dolby Visiont használja, ha a TV támogatja. A Ki a HDR10 réteget játssza le. A HDR10 réteg nélküli fájlok lehet, hogy nem játszhatók le.",
       "ru": "Авто использует Dolby Vision, если телевизор его поддерживает. Выкл воспроизводит слой HDR10. Файлы без слоя HDR10 могут не воспроизводиться.",
       "pl": "Auto używa Dolby Vision, gdy telewizor go obsługuje. Wyłącz odtwarza warstwę HDR10. Pliki bez warstwy HDR10 mogą się nie odtwarzać.",
-      "nl": "Auto gebruikt Dolby Vision als de tv dit ondersteunt. Uit speelt de HDR10-laag af. Bestanden zonder HDR10-laag worden mogelijk niet afgespeeld."
+      "nl": "Auto gebruikt Dolby Vision als de tv dit ondersteunt. Uit speelt de HDR10-laag af. Bestanden zonder HDR10-laag worden mogelijk niet afgespeeld.",
+      "zh": "自动会在电视支持时使用 Dolby Vision。关闭则播放 HDR10 层。没有 HDR10 层的文件可能无法播放。"
     },
     "settings.detail_autoplay.detail": {
       "en": "Play trailers automatically on a title page.",
@@ -248,7 +262,8 @@
       "pl": "Automatycznie odtwarzaj zwiastuny na stronie tytułu.",
       "nl": "Speel trailers automatisch af op een titelpagina.",
       "hr": "Automatski reproduciraj najave na stranici naslova.",
-      "sq": "Luaj automatikisht trailerat në faqen e titullit."
+      "sq": "Luaj automatikisht trailerat në faqen e titullit.",
+      "zh": "在影片详情页自动播放预告片。"
     },
     "widgets.menu.quality_converted_note": {
       "en": "This video needs conversion to play here.",
@@ -263,7 +278,8 @@
       "ru": "Нужно преобразование видео.",
       "pl": "Ten film wymaga konwersji.",
       "nl": "Deze video moet worden omgezet.",
-      "hr": "Video zahtijeva konverziju."
+      "hr": "Video zahtijeva konverziju.",
+      "zh": "此视频需要转换才能在此播放。"
     },
     "widgets.tracks.enh_note_burn": "Subtitles stay on. The picture may look a little softer.",
     "widgets.tracks.enh_reason_not_analyzed": "Not ready for this video yet.",
@@ -273,7 +289,8 @@
     "settings.libraries.more": "Catalogs you leave out stay available on your other devices.",
     "settings.hud.newer_format": {
       "be": "Патрэбна новейшая версія",
-      "ca": "Cal una versió més recent"
+      "ca": "Cal una versió més recent",
+      "zh": "需要更新版本的 Nuvio Native"
     },
     "settings.language.restart_hint": {
       "es": "Mantén {key} para cerrar y reabrir la app.",
@@ -283,87 +300,112 @@
       "pl": "Przytrzymaj {key}, aby zamknąć i otworzyć program.",
       "nl": "Houd {key} ingedrukt om de app te herstarten.",
       "hr": "Držite {key} za ponovno pokretanje.",
-      "sq": "Mbani {key} për ta mbyllur dhe rihapur aplikacionin."
+      "sq": "Mbani {key} për ta mbyllur dhe rihapur aplikacionin.",
+      "zh": "按住 {key} 关闭并重新打开应用。"
     },
     "browse.auth.plaintext_remote": {
-      "fr": "Nuvio n’a répondu que sans chiffrement, depuis un autre réseau. Vérifiez l’accès à distance."
+      "fr": "Nuvio n’a répondu que sans chiffrement, depuis un autre réseau. Vérifiez l’accès à distance.",
+      "zh": "你的插件仅在另一网络以未加密方式响应。请检查其设置中的远程访问。"
     },
     "browse.auth.insecure": {
-      "nl": "Je Nuvio-server is gevonden, maar niet via HTTPS bereikbaar. Controleer de beveiligde verbinding en probeer opnieuw."
+      "nl": "Je Nuvio-server is gevonden, maar niet via HTTPS bereikbaar. Controleer de beveiligde verbinding en probeer opnieuw.",
+      "zh": "已找到你的插件，但无法通过 HTTPS 安全连接。请检查网络连接。"
+    },
+    "settings.playback.receiver_audio": {
+      "en": "Receiver passthrough",
+      "zh": "接收器直通"
+    },
+    "settings.playback.receiver_audio.copy": {
+      "en": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "es": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "be": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "ca": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "fr": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "it": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "pt": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "de": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "hu": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "ru": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "pl": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "nl": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "hr": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "sq": "Off by default. DTS 5.1 core: webOS 5/6 ARC or optical. High-bitrate eARC: DTS-HD MA, DTS:X and TrueHD on rooted webOS 6 with earc_route, falling back to DTS 5.1 core. Stops and reopens if sound output changes.",
+      "zh": "默认关闭。DTS 5.1 核心：webOS 5/6 的 ARC 或光纤。高码率 eARC：已获取 root 权限且启用 earc_route 的 webOS 6 上的 DTS-HD MA、DTS:X 和 TrueHD，回退到 DTS 5.1 核心。声音输出更改后会停止并重新打开。"
     }
   },
   "add": {
-    "browse.livetv.category": {"en": "Category", "pt": "Categoria", "be": "Катэгорыя", "ca": "Categoria", "de": "Kategorie", "es": "Categoría", "fr": "Catégorie", "hr": "Kategorija", "hu": "Kategória", "it": "Categoria", "nl": "Categorie", "pl": "Kategoria", "ru": "Категория", "sq": "Kategori", "description": "Category"},
-    "browse.livetv.all_categories": {"en": "All", "pt": "Todas", "be": "Усе", "ca": "Totes", "de": "Alle", "es": "Todas", "fr": "Toutes", "hr": "Sve", "hu": "Összes", "it": "Tutte", "nl": "Alle", "pl": "Wszystkie", "ru": "Все", "sq": "Të gjitha", "description": "All"},
-    "browse.livetv.list": {"en": "List", "pt": "Lista", "be": "Спіс", "ca": "Llista", "de": "Liste", "es": "Lista", "fr": "Liste", "hr": "Popis", "hu": "Lista", "it": "Lista", "nl": "Lijst", "pl": "Lista", "ru": "Список", "sq": "Listë", "description": "List"},
-    "browse.livetv.cards": {"en": "Cards", "pt": "Cartões", "be": "Карткі", "ca": "Targetes", "de": "Karten", "es": "Tarjetas", "fr": "Cartes", "hr": "Kartice", "hu": "Kártyák", "it": "Schede", "nl": "Kaarten", "pl": "Karty", "ru": "Карточки", "sq": "Kartat", "description": "Cards"},
-    "browse.livetv.search": {"description": "Search channels", "en": "Search channels", "pt": "Buscar canais", "be": "Пошук каналаў", "ca": "Cerca canals", "de": "Kanäle suchen", "es": "Buscar canales", "fr": "Rechercher des chaînes", "hr": "Pretraži kanale", "hu": "Csatornák keresése", "it": "Cerca canali", "nl": "Zenders zoeken", "pl": "Szukaj kanałów", "ru": "Поиск каналов", "sq": "Kërko kanale"},
-    "browse.livetv.import": {"description": "+ M3U playlist", "en": "+ M3U playlist", "pt": "+ Lista M3U", "be": "+ Спіс M3U", "ca": "+ Llista M3U", "de": "+ M3U-Liste", "es": "+ Lista M3U", "fr": "+ Liste M3U", "hr": "+ M3U popis", "hu": "+ M3U-lista", "it": "+ Lista M3U", "nl": "+ M3U-lijst", "pl": "+ Lista M3U", "ru": "+ Список M3U", "sq": "+ Listë M3U"},
-    "browse.livetv.import_edit": {"description": "Playlist URL or source JSON · OK to import", "en": "Playlist URL or source JSON · OK to import", "pt": "URL da lista ou JSON da fonte · OK para importar", "be": "URL спіса · OK для імпарту", "ca": "URL de la llista · OK per importar", "de": "Listen-URL · OK zum Importieren", "es": "URL de la lista · OK para importar", "fr": "URL de la liste · OK pour importer", "hr": "URL popisa · OK za uvoz", "hu": "Lista URL-je · OK az importáláshoz", "it": "URL della lista · OK per importare", "nl": "Lijst-URL · OK om te importeren", "pl": "URL listy · OK, aby zaimportować", "ru": "URL списка · OK для импорта", "sq": "URL-ja e listës · OK për importim"},
-    "browse.livetv.import_working": {"description": "Importing playlist…", "en": "Importing playlist…", "pt": "Importando lista…", "be": "Імпарт спіса…", "ca": "S’està important la llista…", "de": "Liste wird importiert…", "es": "Importando lista…", "fr": "Importation de la liste…", "hr": "Uvoz popisa…", "hu": "Lista importálása…", "it": "Importazione della lista…", "nl": "Lijst importeren…", "pl": "Importowanie listy…", "ru": "Импорт списка…", "sq": "Po importohet lista…"},
-    "browse.livetv.import_done": {"description": "Playlist imported", "en": "Playlist imported", "pt": "Lista importada", "be": "Спіс імпартаваны", "ca": "Llista importada", "de": "Liste importiert", "es": "Lista importada", "fr": "Liste importée", "hr": "Popis je uvezen", "hu": "Lista importálva", "it": "Lista importata", "nl": "Lijst geïmporteerd", "pl": "Lista zaimportowana", "ru": "Список импортирован", "sq": "Lista u importua"},
-    "browse.livetv.import_failed": {"description": "Could not import playlist", "en": "Could not import playlist", "pt": "Não foi possível importar a lista", "be": "Не ўдалося імпартаваць спіс", "ca": "No s’ha pogut importar la llista", "de": "Liste konnte nicht importiert werden", "es": "No se pudo importar la lista", "fr": "Impossible d’importer la liste", "hr": "Popis nije moguće uvesti", "hu": "A lista importálása sikertelen", "it": "Impossibile importare la lista", "nl": "Kan de lijst niet importeren", "pl": "Nie udało się zaimportować listy", "ru": "Не удалось импортировать список", "sq": "Lista nuk u importua"},
-    "browse.streams.all": {"description": "All", "en": "All", "be": "All", "ca": "All", "de": "All", "es": "Todos", "fr": "All", "hr": "All", "hu": "All", "it": "All", "ja": "All", "ko": "All", "nl": "All", "pl": "All", "pt": "Todos", "ru": "All", "sq": "All", "sv": "All", "tr": "All"},
-    "browse.streams.sources": {"description": "Playback sources", "en": "Playback sources", "be": "Playback sources", "ca": "Playback sources", "de": "Playback sources", "es": "Fuentes de reproducción", "fr": "Playback sources", "hr": "Playback sources", "hu": "Playback sources", "it": "Playback sources", "ja": "Playback sources", "ko": "Playback sources", "nl": "Playback sources", "pl": "Playback sources", "pt": "Fontes de reprodução", "ru": "Playback sources", "sq": "Playback sources", "sv": "Playback sources", "tr": "Playback sources"},
-    "browse.streams.filter.mp4": {"description": "MP4 only", "en": "MP4 only", "be": "MP4 only", "ca": "MP4 only", "de": "MP4 only", "es": "Sólo MP4", "fr": "MP4 only", "hr": "MP4 only", "hu": "MP4 only", "it": "MP4 only", "ja": "MP4 only", "ko": "MP4 only", "nl": "MP4 only", "pl": "MP4 only", "pt": "Só MP4", "ru": "MP4 only", "sq": "MP4 only", "sv": "MP4 only", "tr": "MP4 only"},
-    "browse.streams.filter.cached": {"description": "Cached", "en": "Cached", "be": "Cached", "ca": "Cached", "de": "Cached", "es": "En caché", "fr": "Cached", "hr": "Cached", "hu": "Cached", "it": "Cached", "ja": "Cached", "ko": "Cached", "nl": "Cached", "pl": "Cached", "pt": "Em cache", "ru": "Cached", "sq": "Cached", "sv": "Cached", "tr": "Cached"},
-    "browse.streams.filter.portuguese": {"description": "Portuguese audio", "en": "Portuguese audio", "be": "Portuguese audio", "ca": "Portuguese audio", "de": "Portuguese audio", "es": "Audio en portugués", "fr": "Portuguese audio", "hr": "Portuguese audio", "hu": "Portuguese audio", "it": "Portuguese audio", "ja": "Portuguese audio", "ko": "Portuguese audio", "nl": "Portuguese audio", "pl": "Portuguese audio", "pt": "Áudio PT", "ru": "Portuguese audio", "sq": "Portuguese audio", "sv": "Portuguese audio", "tr": "Portuguese audio"},
-    "browse.streams.filter.empty": {"description": "No sources match these filters.", "en": "No sources match these filters.", "be": "No sources match these filters.", "ca": "No sources match these filters.", "de": "No sources match these filters.", "es": "Ninguna fuente coincide con estos filtros.", "fr": "No sources match these filters.", "hr": "No sources match these filters.", "hu": "No sources match these filters.", "it": "No sources match these filters.", "ja": "No sources match these filters.", "ko": "No sources match these filters.", "nl": "No sources match these filters.", "pl": "No sources match these filters.", "pt": "Nenhuma fonte corresponde a esses filtros.", "ru": "No sources match these filters.", "sq": "No sources match these filters.", "sv": "No sources match these filters.", "tr": "No sources match these filters."},
-    "settings.sources.title": {"be": "Playback sources", "ca": "Playback sources", "de": "Playback sources", "en": "Playback sources", "es": "Fuentes de reproducción", "fr": "Playback sources", "hr": "Playback sources", "hu": "Playback sources", "it": "Playback sources", "nl": "Playback sources", "pl": "Playback sources", "pt": "Fontes de reprodução", "ru": "Playback sources", "sq": "Playback sources", "description": "Playback sources"},
-    "settings.sources.colored": {"be": "Colored descriptions", "ca": "Colored descriptions", "de": "Colored descriptions", "en": "Colored descriptions", "es": "Descripciones de color", "fr": "Colored descriptions", "hr": "Colored descriptions", "hu": "Colored descriptions", "it": "Colored descriptions", "nl": "Colored descriptions", "pl": "Colored descriptions", "pt": "Descrições coloridas", "ru": "Colored descriptions", "sq": "Colored descriptions", "description": "Colored descriptions"},
-    "settings.sources.glass": {"be": "Frosted glass", "ca": "Frosted glass", "de": "Frosted glass", "en": "Frosted glass", "es": "Vidrio esmerilado", "fr": "Frosted glass", "hr": "Frosted glass", "hu": "Frosted glass", "it": "Frosted glass", "nl": "Frosted glass", "pl": "Frosted glass", "pt": "Vidro fosco", "ru": "Frosted glass", "sq": "Frosted glass", "description": "Frosted glass"},
-    "settings.sources.filter": {"be": "Filter sources by name (regex)", "ca": "Filter sources by name (regex)", "de": "Filter sources by name (regex)", "en": "Filter sources by name (regex)", "es": "Filtrar fuentes por nombre (regex)", "fr": "Filter sources by name (regex)", "hr": "Filter sources by name (regex)", "hu": "Filter sources by name (regex)", "it": "Filter sources by name (regex)", "nl": "Filter sources by name (regex)", "pl": "Filter sources by name (regex)", "pt": "Filtrar fontes pelo nome (regex)", "ru": "Filter sources by name (regex)", "sq": "Filter sources by name (regex)", "description": "Filter sources by name (regex)"},
-    "settings.sources.filter_off": {"be": "Off", "ca": "Off", "de": "Off", "en": "Off", "es": "Desactivado", "fr": "Off", "hr": "Off", "hu": "Off", "it": "Off", "nl": "Off", "pl": "Off", "pt": "Desligada", "ru": "Off", "sq": "Off", "description": "Off"},
-    "settings.sources.filter_require": {"be": "Require", "ca": "Require", "de": "Require", "en": "Require", "es": "Exigir", "fr": "Require", "hr": "Require", "hu": "Require", "it": "Require", "nl": "Require", "pl": "Require", "pt": "Exigir", "ru": "Require", "sq": "Require", "description": "Require"},
-    "settings.sources.filter_prefer": {"be": "Prefer", "ca": "Prefer", "de": "Prefer", "en": "Prefer", "es": "Preferir", "fr": "Prefer", "hr": "Prefer", "hu": "Prefer", "it": "Prefer", "nl": "Prefer", "pl": "Prefer", "pt": "Preferir", "ru": "Prefer", "sq": "Prefer", "description": "Prefer"},
-    "settings.sources.filter_pattern": {"be": "Regex pattern", "ca": "Regex pattern", "de": "Regex pattern", "en": "Regex pattern", "es": "Patrón de regex", "fr": "Regex pattern", "hr": "Regex pattern", "hu": "Regex pattern", "it": "Regex pattern", "nl": "Regex pattern", "pl": "Regex pattern", "pt": "Padrão da regex", "ru": "Regex pattern", "sq": "Regex pattern", "description": "Regex pattern"},
-    "settings.sources.filter_import": {"be": "Import filter", "ca": "Import filter", "de": "Import filter", "en": "Import filter", "es": "Importar filtro", "fr": "Import filter", "hr": "Import filter", "hu": "Import filter", "it": "Import filter", "nl": "Import filter", "pl": "Import filter", "pt": "Importar filtro pronto", "ru": "Import filter", "sq": "Import filter", "description": "Import filter"},
-    "settings.sources.filter_save": {"be": "Save filter", "ca": "Save filter", "de": "Save filter", "en": "Save filter", "es": "Guardar filtro", "fr": "Save filter", "hr": "Save filter", "hu": "Save filter", "it": "Save filter", "nl": "Save filter", "pl": "Save filter", "pt": "Salvar filtro", "ru": "Save filter", "sq": "Save filter", "description": "Save filter"},
-    "settings.sources.filter_hint": {"be": "Clear the pattern to disable the filter.", "ca": "Clear the pattern to disable the filter.", "de": "Clear the pattern to disable the filter.", "en": "Clear the pattern to disable the filter.", "es": "Borra el patrón para desactivar el filtro.", "fr": "Clear the pattern to disable the filter.", "hr": "Clear the pattern to disable the filter.", "hu": "Clear the pattern to disable the filter.", "it": "Clear the pattern to disable the filter.", "nl": "Clear the pattern to disable the filter.", "pl": "Clear the pattern to disable the filter.", "pt": "Apague o padrão para desligar o filtro.", "ru": "Clear the pattern to disable the filter.", "sq": "Clear the pattern to disable the filter.", "description": "Clear the pattern to disable the filter."},
-    "settings.sources.formatter": {"description": "Source formatter", "en": "Source formatter", "es": "Source formatter", "be": "Source formatter", "ca": "Source formatter", "fr": "Source formatter", "it": "Source formatter", "pt": "Formatador das fontes", "de": "Source formatter", "hu": "Source formatter", "ru": "Source formatter", "pl": "Source formatter", "nl": "Source formatter", "hr": "Source formatter", "sq": "Source formatter"},
-    "settings.sources.native": {"description": "Native appearance", "en": "Native appearance", "es": "Native appearance", "be": "Native appearance", "ca": "Native appearance", "fr": "Native appearance", "it": "Native appearance", "pt": "Visual do Native", "de": "Native appearance", "hu": "Native appearance", "ru": "Native appearance", "pl": "Native appearance", "nl": "Native appearance", "hr": "Native appearance", "sq": "Native appearance"},
-    "settings.sources.native_hint": {"description": "Quality, codecs, size and addon in the current compact layout.", "en": "Quality, codecs, size and addon in the current compact layout.", "es": "Quality, codecs, size and addon in the current compact layout.", "be": "Quality, codecs, size and addon in the current compact layout.", "ca": "Quality, codecs, size and addon in the current compact layout.", "fr": "Quality, codecs, size and addon in the current compact layout.", "it": "Quality, codecs, size and addon in the current compact layout.", "pt": "Qualidade, codecs, tamanho e addon no visual compacto atual.", "de": "Quality, codecs, size and addon in the current compact layout.", "hu": "Quality, codecs, size and addon in the current compact layout.", "ru": "Quality, codecs, size and addon in the current compact layout.", "pl": "Quality, codecs, size and addon in the current compact layout.", "nl": "Quality, codecs, size and addon in the current compact layout.", "hr": "Quality, codecs, size and addon in the current compact layout.", "sq": "Quality, codecs, size and addon in the current compact layout."},
-    "settings.sources.addon": {"description": "Addon text", "en": "Addon text", "es": "Addon text", "be": "Addon text", "ca": "Addon text", "fr": "Addon text", "it": "Addon text", "pt": "Texto do addon", "de": "Addon text", "hu": "Addon text", "ru": "Addon text", "pl": "Addon text", "nl": "Addon text", "hr": "Addon text", "sq": "Addon text"},
-    "settings.sources.addon_hint": {"description": "Show the name and description supplied by the addon.", "en": "Show the name and description supplied by the addon.", "es": "Show the name and description supplied by the addon.", "be": "Show the name and description supplied by the addon.", "ca": "Show the name and description supplied by the addon.", "fr": "Show the name and description supplied by the addon.", "it": "Show the name and description supplied by the addon.", "pt": "Mostra o nome e a descrição como o addon enviou.", "de": "Show the name and description supplied by the addon.", "hu": "Show the name and description supplied by the addon.", "ru": "Show the name and description supplied by the addon.", "pl": "Show the name and description supplied by the addon.", "nl": "Show the name and description supplied by the addon.", "hr": "Show the name and description supplied by the addon.", "sq": "Show the name and description supplied by the addon."},
-    "settings.sources.custom": {"description": "My template", "en": "My template", "es": "My template", "be": "My template", "ca": "My template", "fr": "My template", "it": "My template", "pt": "Meu modelo", "de": "My template", "hu": "My template", "ru": "My template", "pl": "My template", "nl": "My template", "hr": "My template", "sq": "My template"},
-    "settings.sources.custom_hint": {"description": "Apply your saved JSON template to the sources.", "en": "Apply your saved JSON template to the sources.", "es": "Apply your saved JSON template to the sources.", "be": "Apply your saved JSON template to the sources.", "ca": "Apply your saved JSON template to the sources.", "fr": "Apply your saved JSON template to the sources.", "it": "Apply your saved JSON template to the sources.", "pt": "Aplica seu modelo JSON salvo às fontes.", "de": "Apply your saved JSON template to the sources.", "hu": "Apply your saved JSON template to the sources.", "ru": "Apply your saved JSON template to the sources.", "pl": "Apply your saved JSON template to the sources.", "nl": "Apply your saved JSON template to the sources.", "hr": "Apply your saved JSON template to the sources.", "sq": "Apply your saved JSON template to the sources."},
-    "settings.sources.edit": {"description": "Edit template JSON", "en": "Edit template JSON", "es": "Edit template JSON", "be": "Edit template JSON", "ca": "Edit template JSON", "fr": "Edit template JSON", "it": "Edit template JSON", "pt": "Editar JSON do modelo", "de": "Edit template JSON", "hu": "Edit template JSON", "ru": "Edit template JSON", "pl": "Edit template JSON", "nl": "Edit template JSON", "hr": "Edit template JSON", "sq": "Edit template JSON"},
-    "settings.sources.save": {"description": "Save and use my template", "en": "Save and use my template", "es": "Save and use my template", "be": "Save and use my template", "ca": "Save and use my template", "fr": "Save and use my template", "it": "Save and use my template", "pt": "Salvar e usar meu modelo", "de": "Save and use my template", "hu": "Save and use my template", "ru": "Save and use my template", "pl": "Save and use my template", "nl": "Save and use my template", "hr": "Save and use my template", "sq": "Save and use my template"},
-    "settings.sources.fields": {"description": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "en": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "es": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "be": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "ca": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "fr": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "it": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "pt": "JSON com name e description. Campos: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n para novas linhas.", "de": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "hu": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "ru": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "pl": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "nl": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "hr": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "sq": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines."},
-    "settings.sources.error": {"description": "Could not save. Check the JSON, fields and storage.", "en": "Could not save. Check the JSON, fields and storage.", "es": "Could not save. Check the JSON, fields and storage.", "be": "Could not save. Check the JSON, fields and storage.", "ca": "Could not save. Check the JSON, fields and storage.", "fr": "Could not save. Check the JSON, fields and storage.", "it": "Could not save. Check the JSON, fields and storage.", "pt": "Não foi possível salvar. Confira o JSON, os campos e o armazenamento.", "de": "Could not save. Check the JSON, fields and storage.", "hu": "Could not save. Check the JSON, fields and storage.", "ru": "Could not save. Check the JSON, fields and storage.", "pl": "Could not save. Check the JSON, fields and storage.", "nl": "Could not save. Check the JSON, fields and storage.", "hr": "Could not save. Check the JSON, fields and storage.", "sq": "Could not save. Check the JSON, fields and storage."},
-    "widgets.tracks.sync_auto": {"description": "Sync subtitles automatically", "en": "Sync subtitles automatically", "pt": "Sincronizar automaticamente", "es": "Sincronizar automáticamente", "fr": "Synchroniser automatiquement", "it": "Sincronizza automaticamente", "de": "Automatisch synchronisieren", "nl": "Automatisch synchroniseren", "pl": "Synchronizuj automatycznie", "ru": "Синхронизировать автоматически", "hu": "Automatikus szinkronizálás", "hr": "Automatski sinkroniziraj", "ca": "Sincronitza automàticament", "be": "Сінхранізаваць аўтаматычна", "sq": "Sync subtitles automatically"},
-    "widgets.tracks.sync_working": {"description": "Analyzing…", "en": "Analyzing…", "pt": "Analisando…", "es": "Analizando…", "fr": "Analyse…", "it": "Analisi…", "de": "Analyse läuft…", "nl": "Analyseren…", "pl": "Analizowanie…", "ru": "Анализ…", "hu": "Elemzés…", "hr": "Analiza…", "ca": "Analitzant…", "be": "Аналіз…", "sq": "Analyzing…"},
-    "widgets.tracks.sync_reference": {"description": "Play a section with more dialogue and try again.", "en": "Play a section with more dialogue and try again.", "pt": "Reproduza um trecho com mais falas e tente de novo.", "es": "Reproduce un tramo con más diálogo y vuelve a intentarlo.", "fr": "Lisez un passage avec plus de dialogues et réessayez.", "it": "Riproduci un tratto con più dialoghi e riprova.", "de": "Spiele eine Stelle mit mehr Dialog ab und versuche es erneut.", "nl": "Speel een stuk met meer dialoog af en probeer het opnieuw.", "pl": "Odtwórz fragment z większą ilością dialogów i spróbuj ponownie.", "ru": "Воспроизведите отрывок с большим количеством реплик и попробуйте снова.", "hu": "Játssz le egy párbeszédes részt, majd próbáld újra.", "hr": "Reproduciraj dio s više dijaloga i pokušaj ponovno.", "ca": "Reprodueix un fragment amb més diàleg i torna-ho a provar.", "be": "Прайграйце фрагмент з большай колькасцю рэплік і паспрабуйце зноў.", "sq": "Play a section with more dialogue and try again."},
-    "widgets.tracks.sync_manual": {"description": "Reset manual timing before analyzing.", "en": "Reset manual timing before analyzing.", "pt": "Zere a sincronização manual antes de analisar.", "es": "Restablece el ajuste manual antes de analizar.", "fr": "Réinitialisez le décalage manuel avant l’analyse.", "it": "Azzera il ritardo manuale prima dell’analisi.", "de": "Setze den manuellen Versatz vor der Analyse zurück.", "nl": "Zet de handmatige timing terug voor de analyse.", "pl": "Wyzeruj ręczne przesunięcie przed analizą.", "ru": "Сбросьте ручное смещение перед анализом.", "hu": "Az elemzés előtt nullázd a kézi időzítést.", "hr": "Poništi ručni pomak prije analize.", "ca": "Restableix el desfasament manual abans de l’anàlisi.", "be": "Скіньце ручны зрух перад аналізам.", "sq": "Reset manual timing before analyzing."},
-    "widgets.tracks.sync_no_match": {"description": "No reliable match found", "en": "No reliable match found", "pt": "Nenhuma correspondência confiável", "es": "No se encontró una coincidencia fiable", "fr": "Aucune correspondance fiable", "it": "Nessuna corrispondenza affidabile", "de": "Keine zuverlässige Übereinstimmung", "nl": "Geen betrouwbare overeenkomst gevonden", "pl": "Brak wiarygodnego dopasowania", "ru": "Надёжное совпадение не найдено", "hu": "Nincs megbízható egyezés", "hr": "Nema pouzdanog podudaranja", "ca": "No s’ha trobat cap coincidència fiable", "be": "Надзейнае супадзенне не знойдзена", "sq": "No reliable match found"},
-    "widgets.tracks.sync_aligned": {"description": "Already aligned", "en": "Already aligned", "pt": "Já sincronizada", "es": "Ya sincronizados", "fr": "Déjà synchronisés", "it": "Già sincronizzati", "de": "Bereits synchron", "nl": "Al gesynchroniseerd", "pl": "Już zsynchronizowane", "ru": "Уже синхронизировано", "hu": "Már szinkronban van", "hr": "Već sinkronizirano", "ca": "Ja sincronitzats", "be": "Ужо сінхранізавана", "sq": "Already aligned"},
-    "widgets.tracks.sync_undo": {"description": "Undo subtitle sync", "en": "Undo subtitle sync", "pt": "Desfazer sincronização automática", "es": "Deshacer sincronización automática", "fr": "Annuler la synchronisation automatique", "it": "Annulla sincronizzazione automatica", "de": "Automatische Synchronisierung rückgängig machen", "nl": "Automatische synchronisatie ongedaan maken", "pl": "Cofnij automatyczną synchronizację", "ru": "Отменить автосинхронизацию", "hu": "Automatikus szinkronizálás visszavonása", "hr": "Poništi automatsku sinkronizaciju", "ca": "Desfés la sincronització automàtica", "be": "Скасаваць аўтаматычную сінхранізацыю", "sq": "Undo subtitle sync"},
-    "widgets.tracks.external_audio_timing": {"description": "External audio timing", "en": "External audio timing", "pt": "Sincronia do áudio externo", "es": "Sincronización del audio externo", "fr": "Synchronisation de l’audio externe", "it": "Sincronizzazione audio esterno", "de": "Synchronisierung für externes Audio", "nl": "Timing van externe audio", "pl": "Synchronizacja zewnętrznego dźwięku", "ru": "Синхронизация внешнего звука", "hu": "Külső hang időzítése", "hr": "Sinkronizacija vanjskog zvuka", "ca": "Sincronització de l’àudio extern", "be": "Сінхранізацыя знешняга гуку", "sq": "External audio timing"},
-    "widgets.tracks.external_audio_auto": {"description": "Automatic sync", "en": "Automatic sync", "pt": "Sincronia automática", "es": "Sincronización automática", "fr": "Synchronisation automatique", "it": "Sincronizzazione automatica", "de": "Automatische Synchronisierung", "nl": "Automatische synchronisatie", "pl": "Synchronizacja automatyczna", "ru": "Автосинхронизация", "hu": "Automatikus szinkron", "hr": "Automatska sinkronizacija", "ca": "Sincronització automàtica", "be": "Аўтасінхранізацыя", "sq": "Automatic sync"},
-    "widgets.tracks.external_audio_inconclusive": {"description": "Inconclusive", "en": "Inconclusive", "pt": "Inconclusivo", "es": "No concluyente", "fr": "Non concluant", "it": "Inconcludente", "de": "Uneindeutig", "nl": "Onbeslist", "pl": "Niejednoznaczne", "ru": "Не определено", "hu": "Nem egyértelmű", "hr": "Neodređeno", "ca": "No concloent", "be": "Не вызначана", "sq": "Inconclusive"},
-    "widgets.tracks.external_audio_step": {"description": "Adjustment step", "en": "Adjustment step", "pt": "Passo do ajuste", "es": "Paso de ajuste", "fr": "Pas de réglage", "it": "Passo di regolazione", "de": "Schrittweite", "nl": "Aanpassingsstap", "pl": "Krok regulacji", "ru": "Шаг настройки", "hu": "Lépésköz", "hr": "Korak podešavanja", "ca": "Pas d’ajust", "be": "Крок рэгулявання", "sq": "Adjustment step"},
-    "widgets.tracks.external_audio_earlier": {"description": "Advance audio", "en": "Advance audio", "pt": "Adiantar áudio", "es": "Adelantar audio", "fr": "Avancer l’audio", "it": "Anticipa l’audio", "de": "Audio vorziehen", "nl": "Audio vervroegen", "pl": "Przyspiesz dźwięk", "ru": "Сдвинуть звук раньше", "hu": "Hang előrehozása", "hr": "Pomakni zvuk unaprijed", "ca": "Avança l’àudio", "be": "Пасунуць гук раней", "sq": "Advance audio"},
-    "widgets.tracks.external_audio_later": {"description": "Delay audio", "en": "Delay audio", "pt": "Atrasar áudio", "es": "Retrasar audio", "fr": "Retarder l’audio", "it": "Ritarda l’audio", "de": "Audio verzögern", "nl": "Audio vertragen", "pl": "Opóźnij dźwięk", "ru": "Задержать звук", "hu": "Hang késleltetése", "hr": "Odgodi zvuk", "ca": "Retarda l’àudio", "be": "Затрымаць гук", "sq": "Delay audio"},
-    "widgets.tracks.external_audio_reset": {"description": "Reset audio offset", "en": "Reset audio offset", "pt": "Zerar atraso do áudio", "es": "Restablecer desfase de audio", "fr": "Réinitialiser le décalage audio", "it": "Azzera lo scarto audio", "de": "Audio-Versatz zurücksetzen", "nl": "Audio-offset herstellen", "pl": "Wyzeruj przesunięcie dźwięku", "ru": "Сбросить сдвиг звука", "hu": "Hangeltolás visszaállítása", "hr": "Poništi pomak zvuka", "ca": "Restableix el desfasament d’àudio", "be": "Скінуць зрух гуку", "sq": "Reset audio offset"},
-    "settings.external_audio.language": {"description": "External audio language", "en": "External audio language", "pt": "Idioma do áudio externo", "es": "Idioma del audio externo", "be": "Мова знешняга аўдыя", "ca": "Idioma de l’àudio extern", "fr": "Langue de l’audio externe", "it": "Lingua dell’audio esterno", "de": "Sprache für externes Audio", "hu": "Külső hang nyelve", "ru": "Язык внешней аудиодорожки", "pl": "Język zewnętrznej ścieżki audio", "nl": "Taal van externe audio", "hr": "Jezik vanjskog zvuka", "sq": "External audio language"},
-    "settings.external_audio.all": {"description": "All languages", "en": "All languages", "pt": "Todos os idiomas", "es": "Todos los idiomas", "be": "Усе мовы", "ca": "Tots els idiomes", "fr": "Toutes les langues", "it": "Tutte le lingue", "de": "Alle Sprachen", "hu": "Minden nyelv", "ru": "Все языки", "pl": "Wszystkie języki", "nl": "Alle talen", "hr": "Svi jezici", "sq": "All languages"},
-    "settings.external_audio.hint": {"description": "Press OK to change the language", "en": "Press OK to change the language", "pt": "Pressione OK para mudar o idioma", "es": "Pulsa OK para cambiar el idioma", "be": "Націсніце OK, каб змяніць мову", "ca": "Prem OK per canviar l’idioma", "fr": "Appuyez sur OK pour changer de langue", "it": "Premi OK per cambiare lingua", "de": "OK drücken, um die Sprache zu ändern", "hu": "A nyelvváltáshoz nyomja meg az OK gombot", "ru": "Нажмите OK, чтобы изменить язык", "pl": "Naciśnij OK, by zmienić język", "nl": "Druk op OK om de taal te wijzigen", "hr": "Pritisnite OK za promjenu jezika", "sq": "Press OK to change the language"},
-    "widgets.tracks.external_audio_searching": {"description": "Alternate audio discovery in progress", "en": "Checking other sources…", "es": "Buscando en otras fuentes…", "pt": "Buscando em outras fontes…", "fr": "Recherche dans les autres sources…", "it": "Ricerca in altre fonti…", "de": "Andere Quellen werden geprüft…", "nl": "Andere bronnen worden gecontroleerd…", "pl": "Sprawdzanie innych źródeł…", "ru": "Проверяем другие источники…", "hu": "Más források ellenőrzése…", "hr": "Provjeravanje drugih izvora…", "ca": "Cercant en altres fonts…", "be": "Правяраем іншыя крыніцы…", "sq": "Checking other sources…"},
-    "widgets.tracks.external_audio": {"description": "Playback audio from another source", "en": "Audio from other sources", "es": "Audio de otras fuentes", "be": "Гук з іншых крыніц", "ca": "Àudio d’altres fonts", "fr": "Audio d’autres sources", "it": "Audio da altre fonti", "pt": "Áudio de outras fontes", "de": "Audio aus anderen Quellen", "hu": "Hang más forrásokból", "ru": "Звук из других источников", "pl": "Dźwięk z innych źródeł", "nl": "Audio uit andere bronnen", "hr": "Zvuk iz drugih izvora", "sq": "Audio from other sources"},
-    "settings.home_rows.section": {"description": "Settings Home catalog rows: section", "en": "Home rows", "es": "Filas de inicio", "be": "Радкі галоўнай", "ca": "Files de l’inici", "fr": "Rangées de l’accueil", "it": "Righe della Home", "pt": "Fileiras da tela inicial", "de": "Startseitenreihen", "hu": "Kezdőképernyő sorai", "ru": "Ряды на главной", "pl": "Rzędy na stronie głównej", "nl": "Rijen op startscherm", "hr": "Redovi početnog zaslona", "sq": "Home rows"},
-    "settings.home_rows.limit": {"description": "Settings Home catalog rows: limit", "en": "Catalog row limit", "es": "Límite de filas", "be": "Ліміт радкоў", "ca": "Límit de files", "fr": "Limite de rangées", "it": "Limite di righe", "pt": "Limite de fileiras", "de": "Reihenlimit", "hu": "Sorok korlátja", "ru": "Лимит рядов", "pl": "Limit rzędów", "nl": "Rijlimiet", "hr": "Ograničenje redova", "sq": "Catalog row limit"},
-    "settings.home_rows.unlimited": {"description": "Settings Home catalog rows: unlimited", "en": "All", "es": "Todas", "be": "Усе", "ca": "Totes", "fr": "Toutes", "it": "Tutte", "pt": "Todas", "de": "Alle", "hu": "Összes", "ru": "Все", "pl": "Wszystkie", "nl": "Alle", "hr": "Svi", "sq": "All"},
-    "settings.home_rows.hint": {"description": "Settings Home catalog rows: hint", "en": "Press OK to change the limit", "es": "Pulsa OK para cambiar el límite", "be": "Націсніце OK, каб змяніць ліміт", "ca": "Prem OK per canviar el límit", "fr": "Appuyez sur OK pour modifier la limite", "it": "Premi OK per cambiare il limite", "pt": "Pressione OK para alterar o limite", "de": "OK drücken, um das Limit zu ändern", "hu": "Az OK gombbal módosítható", "ru": "Нажмите OK, чтобы изменить лимит", "pl": "Naciśnij OK, aby zmienić limit", "nl": "Druk op OK om de limiet te wijzigen", "hr": "Pritisnite OK za promjenu ograničenja", "sq": "Press OK to change the limit"},
-    "settings.home_rows.failed": {"description": "Settings Home catalog rows: failed", "en": "Could not save the change", "es": "No se pudo guardar el cambio", "be": "Не ўдалося захаваць змену", "ca": "No s’ha pogut desar el canvi", "fr": "Échec de l’enregistrement", "it": "Impossibile salvare la modifica", "pt": "Não foi possível salvar a alteração", "de": "Änderung konnte nicht gespeichert werden", "hu": "A módosítás nem menthető", "ru": "Не удалось сохранить изменение", "pl": "Nie udało się zapisać zmiany", "nl": "Wijziging kon niet worden opgeslagen", "hr": "Promjena nije spremljena", "sq": "Could not save the change"},
-    "settings.home.imdb_poster": {"description": "IMDb score on Home posters", "en": "IMDb score on posters", "pt": "Nota do IMDb nos pôsteres", "es": "Nota de IMDb en los carteles", "fr": "Note IMDb sur les affiches", "it": "Voto IMDb sulle locandine", "de": "IMDb-Wertung auf Postern", "nl": "IMDb-score op posters", "pl": "Ocena IMDb na plakatach", "ru": "Оценка IMDb на постерах", "hu": "IMDb-értékelés a plakátokon", "hr": "Ocjena IMDb-a na plakatima", "ca": "Nota d’IMDb als pòsters", "be": "Ацэнка IMDb на постарах", "sq": "IMDb score on posters"},
-    "settings.home.watched_poster": {"description": "Show watched icon on posters", "en": "Watched icon on posters", "pt": "Selo de assistido nos pôsteres", "es": "Icono de visto en los carteles", "fr": "Icône de visionnage sur les affiches", "it": "Icona visto sulle locandine", "de": "Gesehen-Symbol auf Postern", "nl": "Bekeken-pictogram op posters", "pl": "Ikona obejrzenia na plakatach", "ru": "Значок просмотра на постерах", "hu": "Megtekintve ikon a plakátokon", "hr": "Oznaka pogledanog na plakatima", "ca": "Icona de vist als pòsters", "be": "Значок прагляду на постарах", "sq": "Watched icon on posters"},
+    "browse.livetv.category": {"en": "Category", "pt": "Categoria", "be": "Катэгорыя", "ca": "Categoria", "de": "Kategorie", "es": "Categoría", "fr": "Catégorie", "hr": "Kategorija", "hu": "Kategória", "it": "Categoria", "nl": "Categorie", "pl": "Kategoria", "ru": "Категория", "sq": "Kategori", "description": "Category", "zh": "分类"},
+    "browse.livetv.all_categories": {"en": "All", "pt": "Todas", "be": "Усе", "ca": "Totes", "de": "Alle", "es": "Todas", "fr": "Toutes", "hr": "Sve", "hu": "Összes", "it": "Tutte", "nl": "Alle", "pl": "Wszystkie", "ru": "Все", "sq": "Të gjitha", "description": "All", "zh": "全部"},
+    "browse.livetv.list": {"en": "List", "pt": "Lista", "be": "Спіс", "ca": "Llista", "de": "Liste", "es": "Lista", "fr": "Liste", "hr": "Popis", "hu": "Lista", "it": "Lista", "nl": "Lijst", "pl": "Lista", "ru": "Список", "sq": "Listë", "description": "List", "zh": "列表"},
+    "browse.livetv.cards": {"en": "Cards", "pt": "Cartões", "be": "Карткі", "ca": "Targetes", "de": "Karten", "es": "Tarjetas", "fr": "Cartes", "hr": "Kartice", "hu": "Kártyák", "it": "Schede", "nl": "Kaarten", "pl": "Karty", "ru": "Карточки", "sq": "Kartat", "description": "Cards", "zh": "卡片"},
+    "browse.livetv.search": {"description": "Search channels", "en": "Search channels", "pt": "Buscar canais", "be": "Пошук каналаў", "ca": "Cerca canals", "de": "Kanäle suchen", "es": "Buscar canales", "fr": "Rechercher des chaînes", "hr": "Pretraži kanale", "hu": "Csatornák keresése", "it": "Cerca canali", "nl": "Zenders zoeken", "pl": "Szukaj kanałów", "ru": "Поиск каналов", "sq": "Kërko kanale", "zh": "搜索频道"},
+    "browse.livetv.import": {"description": "+ M3U playlist", "en": "+ M3U playlist", "pt": "+ Lista M3U", "be": "+ Спіс M3U", "ca": "+ Llista M3U", "de": "+ M3U-Liste", "es": "+ Lista M3U", "fr": "+ Liste M3U", "hr": "+ M3U popis", "hu": "+ M3U-lista", "it": "+ Lista M3U", "nl": "+ M3U-lijst", "pl": "+ Lista M3U", "ru": "+ Список M3U", "sq": "+ Listë M3U", "zh": "+ M3U 播放列表"},
+    "browse.livetv.import_edit": {"description": "Playlist URL or source JSON · OK to import", "en": "Playlist URL or source JSON · OK to import", "pt": "URL da lista ou JSON da fonte · OK para importar", "be": "URL спіса · OK для імпарту", "ca": "URL de la llista · OK per importar", "de": "Listen-URL · OK zum Importieren", "es": "URL de la lista · OK para importar", "fr": "URL de la liste · OK pour importer", "hr": "URL popisa · OK za uvoz", "hu": "Lista URL-je · OK az importáláshoz", "it": "URL della lista · OK per importare", "nl": "Lijst-URL · OK om te importeren", "pl": "URL listy · OK, aby zaimportować", "ru": "URL списка · OK для импорта", "sq": "URL-ja e listës · OK për importim", "zh": "播放列表网址或来源 JSON · 按确定导入"},
+    "browse.livetv.import_working": {"description": "Importing playlist…", "en": "Importing playlist…", "pt": "Importando lista…", "be": "Імпарт спіса…", "ca": "S’està important la llista…", "de": "Liste wird importiert…", "es": "Importando lista…", "fr": "Importation de la liste…", "hr": "Uvoz popisa…", "hu": "Lista importálása…", "it": "Importazione della lista…", "nl": "Lijst importeren…", "pl": "Importowanie listy…", "ru": "Импорт списка…", "sq": "Po importohet lista…", "zh": "正在导入播放列表…"},
+    "browse.livetv.import_done": {"description": "Playlist imported", "en": "Playlist imported", "pt": "Lista importada", "be": "Спіс імпартаваны", "ca": "Llista importada", "de": "Liste importiert", "es": "Lista importada", "fr": "Liste importée", "hr": "Popis je uvezen", "hu": "Lista importálva", "it": "Lista importata", "nl": "Lijst geïmporteerd", "pl": "Lista zaimportowana", "ru": "Список импортирован", "sq": "Lista u importua", "zh": "已导入播放列表"},
+    "browse.livetv.import_failed": {"description": "Could not import playlist", "en": "Could not import playlist", "pt": "Não foi possível importar a lista", "be": "Не ўдалося імпартаваць спіс", "ca": "No s’ha pogut importar la llista", "de": "Liste konnte nicht importiert werden", "es": "No se pudo importar la lista", "fr": "Impossible d’importer la liste", "hr": "Popis nije moguće uvesti", "hu": "A lista importálása sikertelen", "it": "Impossibile importare la lista", "nl": "Kan de lijst niet importeren", "pl": "Nie udało się zaimportować listy", "ru": "Не удалось импортировать список", "sq": "Lista nuk u importua", "zh": "无法导入播放列表"},
+    "browse.streams.all": {"description": "All", "en": "All", "be": "All", "ca": "All", "de": "All", "es": "Todos", "fr": "All", "hr": "All", "hu": "All", "it": "All", "ja": "All", "ko": "All", "nl": "All", "pl": "All", "pt": "Todos", "ru": "All", "sq": "All", "sv": "All", "tr": "All", "zh": "全部"},
+    "browse.streams.sources": {"description": "Playback sources", "en": "Playback sources", "be": "Playback sources", "ca": "Playback sources", "de": "Playback sources", "es": "Fuentes de reproducción", "fr": "Playback sources", "hr": "Playback sources", "hu": "Playback sources", "it": "Playback sources", "ja": "Playback sources", "ko": "Playback sources", "nl": "Playback sources", "pl": "Playback sources", "pt": "Fontes de reprodução", "ru": "Playback sources", "sq": "Playback sources", "sv": "Playback sources", "tr": "Playback sources", "zh": "播放来源"},
+    "browse.streams.filter.mp4": {"description": "MP4 only", "en": "MP4 only", "be": "MP4 only", "ca": "MP4 only", "de": "MP4 only", "es": "Sólo MP4", "fr": "MP4 only", "hr": "MP4 only", "hu": "MP4 only", "it": "MP4 only", "ja": "MP4 only", "ko": "MP4 only", "nl": "MP4 only", "pl": "MP4 only", "pt": "Só MP4", "ru": "MP4 only", "sq": "MP4 only", "sv": "MP4 only", "tr": "MP4 only", "zh": "仅 MP4"},
+    "browse.streams.filter.cached": {"description": "Cached", "en": "Cached", "be": "Cached", "ca": "Cached", "de": "Cached", "es": "En caché", "fr": "Cached", "hr": "Cached", "hu": "Cached", "it": "Cached", "ja": "Cached", "ko": "Cached", "nl": "Cached", "pl": "Cached", "pt": "Em cache", "ru": "Cached", "sq": "Cached", "sv": "Cached", "tr": "Cached", "zh": "已缓存"},
+    "browse.streams.filter.portuguese": {"description": "Portuguese audio", "en": "Portuguese audio", "be": "Portuguese audio", "ca": "Portuguese audio", "de": "Portuguese audio", "es": "Audio en portugués", "fr": "Portuguese audio", "hr": "Portuguese audio", "hu": "Portuguese audio", "it": "Portuguese audio", "ja": "Portuguese audio", "ko": "Portuguese audio", "nl": "Portuguese audio", "pl": "Portuguese audio", "pt": "Áudio PT", "ru": "Portuguese audio", "sq": "Portuguese audio", "sv": "Portuguese audio", "tr": "Portuguese audio", "zh": "葡萄牙语音轨"},
+    "browse.streams.filter.empty": {"description": "No sources match these filters.", "en": "No sources match these filters.", "be": "No sources match these filters.", "ca": "No sources match these filters.", "de": "No sources match these filters.", "es": "Ninguna fuente coincide con estos filtros.", "fr": "No sources match these filters.", "hr": "No sources match these filters.", "hu": "No sources match these filters.", "it": "No sources match these filters.", "ja": "No sources match these filters.", "ko": "No sources match these filters.", "nl": "No sources match these filters.", "pl": "No sources match these filters.", "pt": "Nenhuma fonte corresponde a esses filtros.", "ru": "No sources match these filters.", "sq": "No sources match these filters.", "sv": "No sources match these filters.", "tr": "No sources match these filters.", "zh": "没有符合筛选条件的来源。"},
+    "settings.sources.title": {"be": "Playback sources", "ca": "Playback sources", "de": "Playback sources", "en": "Playback sources", "es": "Fuentes de reproducción", "fr": "Playback sources", "hr": "Playback sources", "hu": "Playback sources", "it": "Playback sources", "nl": "Playback sources", "pl": "Playback sources", "pt": "Fontes de reprodução", "ru": "Playback sources", "sq": "Playback sources", "description": "Playback sources", "zh": "播放来源"},
+    "settings.sources.colored": {"be": "Colored descriptions", "ca": "Colored descriptions", "de": "Colored descriptions", "en": "Colored descriptions", "es": "Descripciones de color", "fr": "Colored descriptions", "hr": "Colored descriptions", "hu": "Colored descriptions", "it": "Colored descriptions", "nl": "Colored descriptions", "pl": "Colored descriptions", "pt": "Descrições coloridas", "ru": "Colored descriptions", "sq": "Colored descriptions", "description": "Colored descriptions", "zh": "彩色描述"},
+    "settings.sources.glass": {"be": "Frosted glass", "ca": "Frosted glass", "de": "Frosted glass", "en": "Frosted glass", "es": "Vidrio esmerilado", "fr": "Frosted glass", "hr": "Frosted glass", "hu": "Frosted glass", "it": "Frosted glass", "nl": "Frosted glass", "pl": "Frosted glass", "pt": "Vidro fosco", "ru": "Frosted glass", "sq": "Frosted glass", "description": "Frosted glass", "zh": "磨砂玻璃"},
+    "settings.sources.filter": {"be": "Filter sources by name (regex)", "ca": "Filter sources by name (regex)", "de": "Filter sources by name (regex)", "en": "Filter sources by name (regex)", "es": "Filtrar fuentes por nombre (regex)", "fr": "Filter sources by name (regex)", "hr": "Filter sources by name (regex)", "hu": "Filter sources by name (regex)", "it": "Filter sources by name (regex)", "nl": "Filter sources by name (regex)", "pl": "Filter sources by name (regex)", "pt": "Filtrar fontes pelo nome (regex)", "ru": "Filter sources by name (regex)", "sq": "Filter sources by name (regex)", "description": "Filter sources by name (regex)", "zh": "按名称筛选来源（正则表达式）"},
+    "settings.sources.filter_off": {"be": "Off", "ca": "Off", "de": "Off", "en": "Off", "es": "Desactivado", "fr": "Off", "hr": "Off", "hu": "Off", "it": "Off", "nl": "Off", "pl": "Off", "pt": "Desligada", "ru": "Off", "sq": "Off", "description": "Off", "zh": "关闭"},
+    "settings.sources.filter_require": {"be": "Require", "ca": "Require", "de": "Require", "en": "Require", "es": "Exigir", "fr": "Require", "hr": "Require", "hu": "Require", "it": "Require", "nl": "Require", "pl": "Require", "pt": "Exigir", "ru": "Require", "sq": "Require", "description": "Require", "zh": "必须匹配"},
+    "settings.sources.filter_prefer": {"be": "Prefer", "ca": "Prefer", "de": "Prefer", "en": "Prefer", "es": "Preferir", "fr": "Prefer", "hr": "Prefer", "hu": "Prefer", "it": "Prefer", "nl": "Prefer", "pl": "Prefer", "pt": "Preferir", "ru": "Prefer", "sq": "Prefer", "description": "Prefer", "zh": "优先"},
+    "settings.sources.filter_pattern": {"be": "Regex pattern", "ca": "Regex pattern", "de": "Regex pattern", "en": "Regex pattern", "es": "Patrón de regex", "fr": "Regex pattern", "hr": "Regex pattern", "hu": "Regex pattern", "it": "Regex pattern", "nl": "Regex pattern", "pl": "Regex pattern", "pt": "Padrão da regex", "ru": "Regex pattern", "sq": "Regex pattern", "description": "Regex pattern", "zh": "正则表达式"},
+    "settings.sources.filter_import": {"be": "Import filter", "ca": "Import filter", "de": "Import filter", "en": "Import filter", "es": "Importar filtro", "fr": "Import filter", "hr": "Import filter", "hu": "Import filter", "it": "Import filter", "nl": "Import filter", "pl": "Import filter", "pt": "Importar filtro pronto", "ru": "Import filter", "sq": "Import filter", "description": "Import filter", "zh": "导入筛选器"},
+    "settings.sources.filter_save": {"be": "Save filter", "ca": "Save filter", "de": "Save filter", "en": "Save filter", "es": "Guardar filtro", "fr": "Save filter", "hr": "Save filter", "hu": "Save filter", "it": "Save filter", "nl": "Save filter", "pl": "Save filter", "pt": "Salvar filtro", "ru": "Save filter", "sq": "Save filter", "description": "Save filter", "zh": "保存筛选器"},
+    "settings.sources.filter_hint": {"be": "Clear the pattern to disable the filter.", "ca": "Clear the pattern to disable the filter.", "de": "Clear the pattern to disable the filter.", "en": "Clear the pattern to disable the filter.", "es": "Borra el patrón para desactivar el filtro.", "fr": "Clear the pattern to disable the filter.", "hr": "Clear the pattern to disable the filter.", "hu": "Clear the pattern to disable the filter.", "it": "Clear the pattern to disable the filter.", "nl": "Clear the pattern to disable the filter.", "pl": "Clear the pattern to disable the filter.", "pt": "Apague o padrão para desligar o filtro.", "ru": "Clear the pattern to disable the filter.", "sq": "Clear the pattern to disable the filter.", "description": "Clear the pattern to disable the filter.", "zh": "清空表达式即可关闭筛选。"},
+    "settings.sources.formatter": {"description": "Source formatter", "en": "Source formatter", "es": "Source formatter", "be": "Source formatter", "ca": "Source formatter", "fr": "Source formatter", "it": "Source formatter", "pt": "Formatador das fontes", "de": "Source formatter", "hu": "Source formatter", "ru": "Source formatter", "pl": "Source formatter", "nl": "Source formatter", "hr": "Source formatter", "sq": "Source formatter", "zh": "来源格式"},
+    "settings.sources.native": {"description": "Native appearance", "en": "Native appearance", "es": "Native appearance", "be": "Native appearance", "ca": "Native appearance", "fr": "Native appearance", "it": "Native appearance", "pt": "Visual do Native", "de": "Native appearance", "hu": "Native appearance", "ru": "Native appearance", "pl": "Native appearance", "nl": "Native appearance", "hr": "Native appearance", "sq": "Native appearance", "zh": "原生外观"},
+    "settings.sources.native_hint": {"description": "Quality, codecs, size and addon in the current compact layout.", "en": "Quality, codecs, size and addon in the current compact layout.", "es": "Quality, codecs, size and addon in the current compact layout.", "be": "Quality, codecs, size and addon in the current compact layout.", "ca": "Quality, codecs, size and addon in the current compact layout.", "fr": "Quality, codecs, size and addon in the current compact layout.", "it": "Quality, codecs, size and addon in the current compact layout.", "pt": "Qualidade, codecs, tamanho e addon no visual compacto atual.", "de": "Quality, codecs, size and addon in the current compact layout.", "hu": "Quality, codecs, size and addon in the current compact layout.", "ru": "Quality, codecs, size and addon in the current compact layout.", "pl": "Quality, codecs, size and addon in the current compact layout.", "nl": "Quality, codecs, size and addon in the current compact layout.", "hr": "Quality, codecs, size and addon in the current compact layout.", "sq": "Quality, codecs, size and addon in the current compact layout.", "zh": "紧凑显示画质、编码、大小和插件。"},
+    "settings.sources.addon": {"description": "Addon text", "en": "Addon text", "es": "Addon text", "be": "Addon text", "ca": "Addon text", "fr": "Addon text", "it": "Addon text", "pt": "Texto do addon", "de": "Addon text", "hu": "Addon text", "ru": "Addon text", "pl": "Addon text", "nl": "Addon text", "hr": "Addon text", "sq": "Addon text", "zh": "插件文本"},
+    "settings.sources.addon_hint": {"description": "Show the name and description supplied by the addon.", "en": "Show the name and description supplied by the addon.", "es": "Show the name and description supplied by the addon.", "be": "Show the name and description supplied by the addon.", "ca": "Show the name and description supplied by the addon.", "fr": "Show the name and description supplied by the addon.", "it": "Show the name and description supplied by the addon.", "pt": "Mostra o nome e a descrição como o addon enviou.", "de": "Show the name and description supplied by the addon.", "hu": "Show the name and description supplied by the addon.", "ru": "Show the name and description supplied by the addon.", "pl": "Show the name and description supplied by the addon.", "nl": "Show the name and description supplied by the addon.", "hr": "Show the name and description supplied by the addon.", "sq": "Show the name and description supplied by the addon.", "zh": "显示插件提供的名称和描述。"},
+    "settings.sources.custom": {"description": "My template", "en": "My template", "es": "My template", "be": "My template", "ca": "My template", "fr": "My template", "it": "My template", "pt": "Meu modelo", "de": "My template", "hu": "My template", "ru": "My template", "pl": "My template", "nl": "My template", "hr": "My template", "sq": "My template", "zh": "我的模板"},
+    "settings.sources.custom_hint": {"description": "Apply your saved JSON template to the sources.", "en": "Apply your saved JSON template to the sources.", "es": "Apply your saved JSON template to the sources.", "be": "Apply your saved JSON template to the sources.", "ca": "Apply your saved JSON template to the sources.", "fr": "Apply your saved JSON template to the sources.", "it": "Apply your saved JSON template to the sources.", "pt": "Aplica seu modelo JSON salvo às fontes.", "de": "Apply your saved JSON template to the sources.", "hu": "Apply your saved JSON template to the sources.", "ru": "Apply your saved JSON template to the sources.", "pl": "Apply your saved JSON template to the sources.", "nl": "Apply your saved JSON template to the sources.", "hr": "Apply your saved JSON template to the sources.", "sq": "Apply your saved JSON template to the sources.", "zh": "将已保存的 JSON 模板应用到来源。"},
+    "settings.sources.edit": {"description": "Edit template JSON", "en": "Edit template JSON", "es": "Edit template JSON", "be": "Edit template JSON", "ca": "Edit template JSON", "fr": "Edit template JSON", "it": "Edit template JSON", "pt": "Editar JSON do modelo", "de": "Edit template JSON", "hu": "Edit template JSON", "ru": "Edit template JSON", "pl": "Edit template JSON", "nl": "Edit template JSON", "hr": "Edit template JSON", "sq": "Edit template JSON", "zh": "编辑 JSON 模板"},
+    "settings.sources.save": {"description": "Save and use my template", "en": "Save and use my template", "es": "Save and use my template", "be": "Save and use my template", "ca": "Save and use my template", "fr": "Save and use my template", "it": "Save and use my template", "pt": "Salvar e usar meu modelo", "de": "Save and use my template", "hu": "Save and use my template", "ru": "Save and use my template", "pl": "Save and use my template", "nl": "Save and use my template", "hr": "Save and use my template", "sq": "Save and use my template", "zh": "保存并使用我的模板"},
+    "settings.sources.fields": {"description": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "en": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "es": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "be": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "ca": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "fr": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "it": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "pt": "JSON com name e description. Campos: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n para novas linhas.", "de": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "hu": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "ru": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "pl": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "nl": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "hr": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "sq": "JSON with name and description. Fields: name, description, label, quality, videoCodec, audioCodec, size, addon, seeders. Use \\n for new lines.", "zh": "JSON 包含 name 和 description。字段：name, description, label, quality, videoCodec, audioCodec, size, addon, seeders。使用 \\n 换行。"},
+    "settings.sources.error": {"description": "Could not save. Check the JSON, fields and storage.", "en": "Could not save. Check the JSON, fields and storage.", "es": "Could not save. Check the JSON, fields and storage.", "be": "Could not save. Check the JSON, fields and storage.", "ca": "Could not save. Check the JSON, fields and storage.", "fr": "Could not save. Check the JSON, fields and storage.", "it": "Could not save. Check the JSON, fields and storage.", "pt": "Não foi possível salvar. Confira o JSON, os campos e o armazenamento.", "de": "Could not save. Check the JSON, fields and storage.", "hu": "Could not save. Check the JSON, fields and storage.", "ru": "Could not save. Check the JSON, fields and storage.", "pl": "Could not save. Check the JSON, fields and storage.", "nl": "Could not save. Check the JSON, fields and storage.", "hr": "Could not save. Check the JSON, fields and storage.", "sq": "Could not save. Check the JSON, fields and storage.", "zh": "保存失败。请检查 JSON、字段和存储空间。"},
+    "widgets.tracks.sync_auto": {"description": "Sync subtitles automatically", "en": "Sync subtitles automatically", "pt": "Sincronizar automaticamente", "es": "Sincronizar automáticamente", "fr": "Synchroniser automatiquement", "it": "Sincronizza automaticamente", "de": "Automatisch synchronisieren", "nl": "Automatisch synchroniseren", "pl": "Synchronizuj automatycznie", "ru": "Синхронизировать автоматически", "hu": "Automatikus szinkronizálás", "hr": "Automatski sinkroniziraj", "ca": "Sincronitza automàticament", "be": "Сінхранізаваць аўтаматычна", "sq": "Sync subtitles automatically", "zh": "自动同步字幕"},
+    "widgets.tracks.sync_working": {"description": "Analyzing…", "en": "Analyzing…", "pt": "Analisando…", "es": "Analizando…", "fr": "Analyse…", "it": "Analisi…", "de": "Analyse läuft…", "nl": "Analyseren…", "pl": "Analizowanie…", "ru": "Анализ…", "hu": "Elemzés…", "hr": "Analiza…", "ca": "Analitzant…", "be": "Аналіз…", "sq": "Analyzing…", "zh": "正在分析…"},
+    "widgets.tracks.sync_reference": {"description": "Play a section with more dialogue and try again.", "en": "Play a section with more dialogue and try again.", "pt": "Reproduza um trecho com mais falas e tente de novo.", "es": "Reproduce un tramo con más diálogo y vuelve a intentarlo.", "fr": "Lisez un passage avec plus de dialogues et réessayez.", "it": "Riproduci un tratto con più dialoghi e riprova.", "de": "Spiele eine Stelle mit mehr Dialog ab und versuche es erneut.", "nl": "Speel een stuk met meer dialoog af en probeer het opnieuw.", "pl": "Odtwórz fragment z większą ilością dialogów i spróbuj ponownie.", "ru": "Воспроизведите отрывок с большим количеством реплик и попробуйте снова.", "hu": "Játssz le egy párbeszédes részt, majd próbáld újra.", "hr": "Reproduciraj dio s više dijaloga i pokušaj ponovno.", "ca": "Reprodueix un fragment amb més diàleg i torna-ho a provar.", "be": "Прайграйце фрагмент з большай колькасцю рэплік і паспрабуйце зноў.", "sq": "Play a section with more dialogue and try again.", "zh": "请播放对白较多的片段后重试。"},
+    "widgets.tracks.sync_manual": {"description": "Reset manual timing before analyzing.", "en": "Reset manual timing before analyzing.", "pt": "Zere a sincronização manual antes de analisar.", "es": "Restablece el ajuste manual antes de analizar.", "fr": "Réinitialisez le décalage manuel avant l’analyse.", "it": "Azzera il ritardo manuale prima dell’analisi.", "de": "Setze den manuellen Versatz vor der Analyse zurück.", "nl": "Zet de handmatige timing terug voor de analyse.", "pl": "Wyzeruj ręczne przesunięcie przed analizą.", "ru": "Сбросьте ручное смещение перед анализом.", "hu": "Az elemzés előtt nullázd a kézi időzítést.", "hr": "Poništi ručni pomak prije analize.", "ca": "Restableix el desfasament manual abans de l’anàlisi.", "be": "Скіньце ручны зрух перад аналізам.", "sq": "Reset manual timing before analyzing.", "zh": "请先重置手动调整的时间。"},
+    "widgets.tracks.sync_no_match": {"description": "No reliable match found", "en": "No reliable match found", "pt": "Nenhuma correspondência confiável", "es": "No se encontró una coincidencia fiable", "fr": "Aucune correspondance fiable", "it": "Nessuna corrispondenza affidabile", "de": "Keine zuverlässige Übereinstimmung", "nl": "Geen betrouwbare overeenkomst gevonden", "pl": "Brak wiarygodnego dopasowania", "ru": "Надёжное совпадение не найдено", "hu": "Nincs megbízható egyezés", "hr": "Nema pouzdanog podudaranja", "ca": "No s’ha trobat cap coincidència fiable", "be": "Надзейнае супадзенне не знойдзена", "sq": "No reliable match found", "zh": "未找到可靠匹配"},
+    "widgets.tracks.sync_aligned": {"description": "Already aligned", "en": "Already aligned", "pt": "Já sincronizada", "es": "Ya sincronizados", "fr": "Déjà synchronisés", "it": "Già sincronizzati", "de": "Bereits synchron", "nl": "Al gesynchroniseerd", "pl": "Już zsynchronizowane", "ru": "Уже синхронизировано", "hu": "Már szinkronban van", "hr": "Već sinkronizirano", "ca": "Ja sincronitzats", "be": "Ужо сінхранізавана", "sq": "Already aligned", "zh": "已对齐"},
+    "widgets.tracks.sync_undo": {"description": "Undo subtitle sync", "en": "Undo subtitle sync", "pt": "Desfazer sincronização automática", "es": "Deshacer sincronización automática", "fr": "Annuler la synchronisation automatique", "it": "Annulla sincronizzazione automatica", "de": "Automatische Synchronisierung rückgängig machen", "nl": "Automatische synchronisatie ongedaan maken", "pl": "Cofnij automatyczną synchronizację", "ru": "Отменить автосинхронизацию", "hu": "Automatikus szinkronizálás visszavonása", "hr": "Poništi automatsku sinkronizaciju", "ca": "Desfés la sincronització automàtica", "be": "Скасаваць аўтаматычную сінхранізацыю", "sq": "Undo subtitle sync", "zh": "撤销字幕同步"},
+    "widgets.tracks.external_audio_timing": {"description": "External audio timing", "en": "External audio timing", "pt": "Sincronia do áudio externo", "es": "Sincronización del audio externo", "fr": "Synchronisation de l’audio externe", "it": "Sincronizzazione audio esterno", "de": "Synchronisierung für externes Audio", "nl": "Timing van externe audio", "pl": "Synchronizacja zewnętrznego dźwięku", "ru": "Синхронизация внешнего звука", "hu": "Külső hang időzítése", "hr": "Sinkronizacija vanjskog zvuka", "ca": "Sincronització de l’àudio extern", "be": "Сінхранізацыя знешняга гуку", "sq": "External audio timing", "zh": "外部音轨时间"},
+    "widgets.tracks.external_audio_auto": {"description": "Automatic sync", "en": "Automatic sync", "pt": "Sincronia automática", "es": "Sincronización automática", "fr": "Synchronisation automatique", "it": "Sincronizzazione automatica", "de": "Automatische Synchronisierung", "nl": "Automatische synchronisatie", "pl": "Synchronizacja automatyczna", "ru": "Автосинхронизация", "hu": "Automatikus szinkron", "hr": "Automatska sinkronizacija", "ca": "Sincronització automàtica", "be": "Аўтасінхранізацыя", "sq": "Automatic sync", "zh": "自动同步"},
+    "widgets.tracks.external_audio_inconclusive": {"description": "Inconclusive", "en": "Inconclusive", "pt": "Inconclusivo", "es": "No concluyente", "fr": "Non concluant", "it": "Inconcludente", "de": "Uneindeutig", "nl": "Onbeslist", "pl": "Niejednoznaczne", "ru": "Не определено", "hu": "Nem egyértelmű", "hr": "Neodređeno", "ca": "No concloent", "be": "Не вызначана", "sq": "Inconclusive", "zh": "未能确定"},
+    "widgets.tracks.external_audio_step": {"description": "Adjustment step", "en": "Adjustment step", "pt": "Passo do ajuste", "es": "Paso de ajuste", "fr": "Pas de réglage", "it": "Passo di regolazione", "de": "Schrittweite", "nl": "Aanpassingsstap", "pl": "Krok regulacji", "ru": "Шаг настройки", "hu": "Lépésköz", "hr": "Korak podešavanja", "ca": "Pas d’ajust", "be": "Крок рэгулявання", "sq": "Adjustment step", "zh": "调整步长"},
+    "widgets.tracks.external_audio_earlier": {"description": "Advance audio", "en": "Advance audio", "pt": "Adiantar áudio", "es": "Adelantar audio", "fr": "Avancer l’audio", "it": "Anticipa l’audio", "de": "Audio vorziehen", "nl": "Audio vervroegen", "pl": "Przyspiesz dźwięk", "ru": "Сдвинуть звук раньше", "hu": "Hang előrehozása", "hr": "Pomakni zvuk unaprijed", "ca": "Avança l’àudio", "be": "Пасунуць гук раней", "sq": "Advance audio", "zh": "提前音频"},
+    "widgets.tracks.external_audio_later": {"description": "Delay audio", "en": "Delay audio", "pt": "Atrasar áudio", "es": "Retrasar audio", "fr": "Retarder l’audio", "it": "Ritarda l’audio", "de": "Audio verzögern", "nl": "Audio vertragen", "pl": "Opóźnij dźwięk", "ru": "Задержать звук", "hu": "Hang késleltetése", "hr": "Odgodi zvuk", "ca": "Retarda l’àudio", "be": "Затрымаць гук", "sq": "Delay audio", "zh": "延迟音频"},
+    "widgets.tracks.external_audio_reset": {"description": "Reset audio offset", "en": "Reset audio offset", "pt": "Zerar atraso do áudio", "es": "Restablecer desfase de audio", "fr": "Réinitialiser le décalage audio", "it": "Azzera lo scarto audio", "de": "Audio-Versatz zurücksetzen", "nl": "Audio-offset herstellen", "pl": "Wyzeruj przesunięcie dźwięku", "ru": "Сбросить сдвиг звука", "hu": "Hangeltolás visszaállítása", "hr": "Poništi pomak zvuka", "ca": "Restableix el desfasament d’àudio", "be": "Скінуць зрух гуку", "sq": "Reset audio offset", "zh": "重置音频偏移"},
+    "settings.external_audio.language": {"description": "External audio language", "en": "External audio language", "pt": "Idioma do áudio externo", "es": "Idioma del audio externo", "be": "Мова знешняга аўдыя", "ca": "Idioma de l’àudio extern", "fr": "Langue de l’audio externe", "it": "Lingua dell’audio esterno", "de": "Sprache für externes Audio", "hu": "Külső hang nyelve", "ru": "Язык внешней аудиодорожки", "pl": "Język zewnętrznej ścieżki audio", "nl": "Taal van externe audio", "hr": "Jezik vanjskog zvuka", "sq": "External audio language", "zh": "外部音轨语言"},
+    "settings.external_audio.all": {"description": "All languages", "en": "All languages", "pt": "Todos os idiomas", "es": "Todos los idiomas", "be": "Усе мовы", "ca": "Tots els idiomes", "fr": "Toutes les langues", "it": "Tutte le lingue", "de": "Alle Sprachen", "hu": "Minden nyelv", "ru": "Все языки", "pl": "Wszystkie języki", "nl": "Alle talen", "hr": "Svi jezici", "sq": "All languages", "zh": "所有语言"},
+    "settings.external_audio.hint": {"description": "Press OK to change the language", "en": "Press OK to change the language", "pt": "Pressione OK para mudar o idioma", "es": "Pulsa OK para cambiar el idioma", "be": "Націсніце OK, каб змяніць мову", "ca": "Prem OK per canviar l’idioma", "fr": "Appuyez sur OK pour changer de langue", "it": "Premi OK per cambiare lingua", "de": "OK drücken, um die Sprache zu ändern", "hu": "A nyelvváltáshoz nyomja meg az OK gombot", "ru": "Нажмите OK, чтобы изменить язык", "pl": "Naciśnij OK, by zmienić język", "nl": "Druk op OK om de taal te wijzigen", "hr": "Pritisnite OK za promjenu jezika", "sq": "Press OK to change the language", "zh": "按确定更改语言"},
+    "widgets.tracks.external_audio_searching": {"description": "Alternate audio discovery in progress", "en": "Checking other sources…", "es": "Buscando en otras fuentes…", "pt": "Buscando em outras fontes…", "fr": "Recherche dans les autres sources…", "it": "Ricerca in altre fonti…", "de": "Andere Quellen werden geprüft…", "nl": "Andere bronnen worden gecontroleerd…", "pl": "Sprawdzanie innych źródeł…", "ru": "Проверяем другие источники…", "hu": "Más források ellenőrzése…", "hr": "Provjeravanje drugih izvora…", "ca": "Cercant en altres fonts…", "be": "Правяраем іншыя крыніцы…", "sq": "Checking other sources…", "zh": "正在检查其他来源…"},
+    "widgets.tracks.external_audio": {"description": "Playback audio from another source", "en": "Audio from other sources", "es": "Audio de otras fuentes", "be": "Гук з іншых крыніц", "ca": "Àudio d’altres fonts", "fr": "Audio d’autres sources", "it": "Audio da altre fonti", "pt": "Áudio de outras fontes", "de": "Audio aus anderen Quellen", "hu": "Hang más forrásokból", "ru": "Звук из других источников", "pl": "Dźwięk z innych źródeł", "nl": "Audio uit andere bronnen", "hr": "Zvuk iz drugih izvora", "sq": "Audio from other sources", "zh": "其他来源的音轨"},
+    "settings.home_rows.section": {"description": "Settings Home catalog rows: section", "en": "Home rows", "es": "Filas de inicio", "be": "Радкі галоўнай", "ca": "Files de l’inici", "fr": "Rangées de l’accueil", "it": "Righe della Home", "pt": "Fileiras da tela inicial", "de": "Startseitenreihen", "hu": "Kezdőképernyő sorai", "ru": "Ряды на главной", "pl": "Rzędy na stronie głównej", "nl": "Rijen op startscherm", "hr": "Redovi početnog zaslona", "sq": "Home rows", "zh": "主页行"},
+    "settings.home_rows.limit": {"description": "Settings Home catalog rows: limit", "en": "Catalog row limit", "es": "Límite de filas", "be": "Ліміт радкоў", "ca": "Límit de files", "fr": "Limite de rangées", "it": "Limite di righe", "pt": "Limite de fileiras", "de": "Reihenlimit", "hu": "Sorok korlátja", "ru": "Лимит рядов", "pl": "Limit rzędów", "nl": "Rijlimiet", "hr": "Ograničenje redova", "sq": "Catalog row limit", "zh": "目录行数上限"},
+    "settings.home_rows.unlimited": {"description": "Settings Home catalog rows: unlimited", "en": "All", "es": "Todas", "be": "Усе", "ca": "Totes", "fr": "Toutes", "it": "Tutte", "pt": "Todas", "de": "Alle", "hu": "Összes", "ru": "Все", "pl": "Wszystkie", "nl": "Alle", "hr": "Svi", "sq": "All", "zh": "全部"},
+    "settings.home_rows.hint": {"description": "Settings Home catalog rows: hint", "en": "Press OK to change the limit", "es": "Pulsa OK para cambiar el límite", "be": "Націсніце OK, каб змяніць ліміт", "ca": "Prem OK per canviar el límit", "fr": "Appuyez sur OK pour modifier la limite", "it": "Premi OK per cambiare il limite", "pt": "Pressione OK para alterar o limite", "de": "OK drücken, um das Limit zu ändern", "hu": "Az OK gombbal módosítható", "ru": "Нажмите OK, чтобы изменить лимит", "pl": "Naciśnij OK, aby zmienić limit", "nl": "Druk op OK om de limiet te wijzigen", "hr": "Pritisnite OK za promjenu ograničenja", "sq": "Press OK to change the limit", "zh": "按确定更改上限"},
+    "settings.home_rows.failed": {"description": "Settings Home catalog rows: failed", "en": "Could not save the change", "es": "No se pudo guardar el cambio", "be": "Не ўдалося захаваць змену", "ca": "No s’ha pogut desar el canvi", "fr": "Échec de l’enregistrement", "it": "Impossibile salvare la modifica", "pt": "Não foi possível salvar a alteração", "de": "Änderung konnte nicht gespeichert werden", "hu": "A módosítás nem menthető", "ru": "Не удалось сохранить изменение", "pl": "Nie udało się zapisać zmiany", "nl": "Wijziging kon niet worden opgeslagen", "hr": "Promjena nije spremljena", "sq": "Could not save the change", "zh": "无法保存更改"},
+    "settings.home.imdb_poster": {"description": "IMDb score on Home posters", "en": "IMDb score on posters", "pt": "Nota do IMDb nos pôsteres", "es": "Nota de IMDb en los carteles", "fr": "Note IMDb sur les affiches", "it": "Voto IMDb sulle locandine", "de": "IMDb-Wertung auf Postern", "nl": "IMDb-score op posters", "pl": "Ocena IMDb na plakatach", "ru": "Оценка IMDb на постерах", "hu": "IMDb-értékelés a plakátokon", "hr": "Ocjena IMDb-a na plakatima", "ca": "Nota d’IMDb als pòsters", "be": "Ацэнка IMDb на постарах", "sq": "IMDb score on posters", "zh": "海报上的 IMDb 评分"},
+    "settings.home.watched_poster": {"description": "Show watched icon on posters", "en": "Watched icon on posters", "pt": "Selo de assistido nos pôsteres", "es": "Icono de visto en los carteles", "fr": "Icône de visionnage sur les affiches", "it": "Icona visto sulle locandine", "de": "Gesehen-Symbol auf Postern", "nl": "Bekeken-pictogram op posters", "pl": "Ikona obejrzenia na plakatach", "ru": "Значок просмотра на постерах", "hu": "Megtekintve ikon a plakátokon", "hr": "Oznaka pogledanog na plakatima", "ca": "Icona de vist als pòsters", "be": "Значок прагляду на постарах", "sq": "Watched icon on posters", "zh": "海报上的已看图标"},
     "widgets.skip.recap": {
       "description": "Player action that skips the offered 'previously on' recap segment at the front of an episode. Deliberately the same English copy in every language.",
       "en": "Skip Recap", "es": "Skip Recap", "be": "Skip Recap",
       "ca": "Skip Recap", "fr": "Skip Recap", "it": "Skip Recap",
       "pt": "Skip Recap", "de": "Skip Recap", "hu": "Skip Recap",
       "ru": "Skip Recap", "pl": "Skip Recap", "nl": "Skip Recap",
-      "hr": "Skip Recap", "sq": "Skip Recap"
+      "hr": "Skip Recap", "sq": "Skip Recap",
+      "zh": "Skip Recap"
     },
     "widgets.watch.recap": {
       "description": "Cancellation action for the automatic recap skip prompt: keep watching the recap. Deliberately the same English copy in every language.",
@@ -371,7 +413,8 @@
       "ca": "Watch Recap", "fr": "Watch Recap", "it": "Watch Recap",
       "pt": "Watch Recap", "de": "Watch Recap", "hu": "Watch Recap",
       "ru": "Watch Recap", "pl": "Watch Recap", "nl": "Watch Recap",
-      "hr": "Watch Recap", "sq": "Watch Recap"
+      "hr": "Watch Recap", "sq": "Watch Recap",
+      "zh": "Watch Recap"
     },
     "settings.addons.sync": {
       "description": "Settings > Addons action row: pull the Nuvio cloud addon list and refresh the catalogs.",
@@ -379,7 +422,8 @@
       "ca": "Sincronitza addons", "fr": "Synchroniser les addons", "it": "Sincronizza addon",
       "pt": "Sincronizar addons", "de": "Addons synchronisieren", "hu": "Addonok szinkronizálása",
       "ru": "Синхронизировать дополнения", "pl": "Synchronizuj dodatki", "nl": "Addons synchroniseren",
-      "hr": "Sinkroniziraj dodatke", "sq": "Sync addons"
+      "hr": "Sinkroniziraj dodatke", "sq": "Sync addons",
+      "zh": "同步插件"
     },
     "settings.addons.syncing": {
       "description": "Settings > Addons action row while the cloud addon pull is in flight.",
@@ -387,163 +431,190 @@
       "ca": "Sincronitzant addons…", "fr": "Synchronisation des addons…", "it": "Sincronizzazione addon…",
       "pt": "Sincronizando addons…", "de": "Addons werden synchronisiert…", "hu": "Addonok szinkronizálása…",
       "ru": "Синхронизация дополнений…", "pl": "Synchronizowanie dodatków…", "nl": "Addons synchroniseren…",
-      "hr": "Sinkroniziranje dodataka…", "sq": "Syncing addons…"
+      "hr": "Sinkroniziranje dodataka…", "sq": "Syncing addons…",
+      "zh": "正在同步插件…"
     },
     "nuvio.profiles.delete_again": {
       "description": "The armed Delete row asks for a second press before removing a Nuvio profile.",
       "en": "Press again", "es": "Pulsa de nuevo", "be": "Націсніце яшчэ раз",
       "ca": "Press again", "fr": "Press again", "it": "Press again", "pt": "Press again",
-      "de": "Press again", "hu": "Press again", "ru": "Press again", "pl": "Press again", "nl": "Press again", "hr": "Press again", "sq": "Press again"
+      "de": "Press again", "hu": "Press again", "ru": "Press again", "pl": "Press again", "nl": "Press again", "hr": "Press again", "sq": "Press again",
+      "zh": "再次按下"
     },
     "nuvio.profiles.detail": {
       "description": "Settings row sentence and page subtitle for Nuvio Native profile management: what the page is for. Switching profiles happens on the Who's watching picker, not here.",
       "en": "Add, rename and lock profiles", "es": "Añade, renombra y bloquea perfiles", "be": "Дадайце, перайначуйце і заблакуйце профілі",
       "ca": "Add, rename and lock profiles", "fr": "Add, rename and lock profiles", "it": "Add, rename and lock profiles", "pt": "Add, rename and lock profiles",
-      "de": "Add, rename and lock profiles", "hu": "Add, rename and lock profiles", "ru": "Add, rename and lock profiles", "pl": "Add, rename and lock profiles", "nl": "Add, rename and lock profiles", "hr": "Add, rename and lock profiles", "sq": "Add, rename and lock profiles"
+      "de": "Add, rename and lock profiles", "hu": "Add, rename and lock profiles", "ru": "Add, rename and lock profiles", "pl": "Add, rename and lock profiles", "nl": "Add, rename and lock profiles", "hr": "Add, rename and lock profiles", "sq": "Add, rename and lock profiles",
+      "zh": "添加、重命名和锁定个人资料"
     },
     "nuvio.profiles.add": {
       "description": "Nuvio profile management row.",
       "en": "Add profile", "es": "Añadir perfil", "be": "Дадаць профіль",
       "ca": "Add profile", "fr": "Add profile", "it": "Add profile", "pt": "Add profile",
-      "de": "Add profile", "hu": "Add profile", "ru": "Add profile", "pl": "Add profile", "nl": "Add profile", "hr": "Add profile", "sq": "Add profile"
+      "de": "Add profile", "hu": "Add profile", "ru": "Add profile", "pl": "Add profile", "nl": "Add profile", "hr": "Add profile", "sq": "Add profile",
+      "zh": "添加个人资料"
     },
     "nuvio.profiles.rename": {
       "description": "Nuvio profile management row: edit the selected profile's name.",
       "en": "Rename", "es": "Renombrar", "be": "Перайменаваць",
       "ca": "Rename", "fr": "Rename", "it": "Rename", "pt": "Rename",
-      "de": "Rename", "hu": "Rename", "ru": "Rename", "pl": "Rename", "nl": "Rename", "hr": "Rename", "sq": "Rename"
+      "de": "Rename", "hu": "Rename", "ru": "Rename", "pl": "Rename", "nl": "Rename", "hr": "Rename", "sq": "Rename",
+      "zh": "重命名"
     },
     "nuvio.profiles.avatar": {
       "description": "Nuvio profile management row: open the avatar picker for the selected profile.",
       "en": "Avatar", "es": "Avatar", "be": "Аватар",
       "ca": "Avatar", "fr": "Avatar", "it": "Avatar", "pt": "Avatar",
-      "de": "Avatar", "hu": "Avatar", "ru": "Avatar", "pl": "Avatar", "nl": "Avatar", "hr": "Avatar", "sq": "Avatar"
+      "de": "Avatar", "hu": "Avatar", "ru": "Avatar", "pl": "Avatar", "nl": "Avatar", "hr": "Avatar", "sq": "Avatar",
+      "zh": "头像"
     },
     "nuvio.profiles.primary": {
       "description": "Nuvio profile management toggle: this profile shares the main profile's addons.",
       "en": "Share main addons", "es": "Compartir addons principales", "be": "Выкарыстоўваць асноўныя дадаткі",
       "ca": "Share main addons", "fr": "Share main addons", "it": "Share main addons", "pt": "Share main addons",
-      "de": "Share main addons", "hu": "Share main addons", "ru": "Share main addons", "pl": "Share main addons", "nl": "Share main addons", "hr": "Share main addons", "sq": "Share main addons"
+      "de": "Share main addons", "hu": "Share main addons", "ru": "Share main addons", "pl": "Share main addons", "nl": "Share main addons", "hr": "Share main addons", "sq": "Share main addons",
+      "zh": "共享主个人资料的插件"
     },
     "nuvio.profiles.pin_set": {
       "description": "Nuvio profile management row: create or change this TV's PIN for the selected profile.",
       "en": "Set TV PIN", "es": "Establecer PIN de TV", "be": "Устанавіць PIN ТБ",
       "ca": "Set TV PIN", "fr": "Set TV PIN", "it": "Set TV PIN", "pt": "Set TV PIN",
-      "de": "Set TV PIN", "hu": "Set TV PIN", "ru": "Set TV PIN", "pl": "Set TV PIN", "nl": "Set TV PIN", "hr": "Set TV PIN", "sq": "Set TV PIN"
+      "de": "Set TV PIN", "hu": "Set TV PIN", "ru": "Set TV PIN", "pl": "Set TV PIN", "nl": "Set TV PIN", "hr": "Set TV PIN", "sq": "Set TV PIN",
+      "zh": "设置电视 PIN"
     },
     "nuvio.profiles.pin_clear": {
       "description": "Nuvio profile management row: remove this TV's PIN for the selected profile.",
       "en": "Clear TV PIN", "es": "Quitar PIN de TV", "be": "Выдаліць PIN ТБ",
       "ca": "Clear TV PIN", "fr": "Clear TV PIN", "it": "Clear TV PIN", "pt": "Clear TV PIN",
-      "de": "Clear TV PIN", "hu": "Clear TV PIN", "ru": "Clear TV PIN", "pl": "Clear TV PIN", "nl": "Clear TV PIN", "hr": "Clear TV PIN", "sq": "Clear TV PIN"
+      "de": "Clear TV PIN", "hu": "Clear TV PIN", "ru": "Clear TV PIN", "pl": "Clear TV PIN", "nl": "Clear TV PIN", "hr": "Clear TV PIN", "sq": "Clear TV PIN",
+      "zh": "清除电视 PIN"
     },
     "nuvio.profiles.pin_current": {
       "description": "Prompt while a locked TV profile asks for its current PIN before a change.",
       "en": "Enter current PIN", "es": "Introduce el PIN actual", "be": "Увядзіце цяперашні PIN",
       "ca": "Enter current PIN", "fr": "Enter current PIN", "it": "Enter current PIN", "pt": "Enter current PIN",
-      "de": "Enter current PIN", "hu": "Enter current PIN", "ru": "Enter current PIN", "pl": "Enter current PIN", "nl": "Enter current PIN", "hr": "Enter current PIN", "sq": "Enter current PIN"
+      "de": "Enter current PIN", "hu": "Enter current PIN", "ru": "Enter current PIN", "pl": "Enter current PIN", "nl": "Enter current PIN", "hr": "Enter current PIN", "sq": "Enter current PIN",
+      "zh": "输入当前 PIN"
     },
     "nuvio.profiles.forgot_pin": {
       "description": "Nuvio profile management row: recover a forgotten TV PIN by approving the QR sign-in on the owner's phone.",
       "en": "Forgot PIN? Scan QR", "es": "¿Olvidó el PIN? Escanee QR", "be": "Забылі PIN? Сканіруйце QR",
       "ca": "Forgot PIN? Scan QR", "fr": "Forgot PIN? Scan QR", "it": "Forgot PIN? Scan QR", "pt": "Forgot PIN? Scan QR",
-      "de": "Forgot PIN? Scan QR", "hu": "Forgot PIN? Scan QR", "ru": "Forgot PIN? Scan QR", "pl": "Forgot PIN? Scan QR", "nl": "Forgot PIN? Scan QR", "hr": "Forgot PIN? Scan QR", "sq": "Forgot PIN? Scan QR"
+      "de": "Forgot PIN? Scan QR", "hu": "Forgot PIN? Scan QR", "ru": "Forgot PIN? Scan QR", "pl": "Forgot PIN? Scan QR", "nl": "Forgot PIN? Scan QR", "hr": "Forgot PIN? Scan QR", "sq": "Forgot PIN? Scan QR",
+      "zh": "忘记 PIN？扫描二维码"
     },
     "nuvio.profiles.section_edit": {
       "description": "Section header over the rows that edit the selected Nuvio profile's name and TV PIN.",
       "en": "Edit selected profile", "es": "Editar perfil seleccionado", "be": "Рэдагаваць выбраны профіль",
       "ca": "Edit selected profile", "fr": "Edit selected profile", "it": "Edit selected profile", "pt": "Edit selected profile",
-      "de": "Edit selected profile", "hu": "Edit selected profile", "ru": "Edit selected profile", "pl": "Edit selected profile", "nl": "Edit selected profile", "hr": "Edit selected profile", "sq": "Edit selected profile"
+      "de": "Edit selected profile", "hu": "Edit selected profile", "ru": "Edit selected profile", "pl": "Edit selected profile", "nl": "Edit selected profile", "hr": "Edit selected profile", "sq": "Edit selected profile",
+      "zh": "编辑所选个人资料"
     },
     "nuvio.profiles.section_profiles": {
       "description": "Section header over the Nuvio profile list.",
       "en": "Profiles", "es": "Perfiles", "be": "Профілі",
       "ca": "Profiles", "fr": "Profiles", "it": "Profiles", "pt": "Profiles",
-      "de": "Profiles", "hu": "Profiles", "ru": "Profiles", "pl": "Profiles", "nl": "Profiles", "hr": "Profiles", "sq": "Profiles"
+      "de": "Profiles", "hu": "Profiles", "ru": "Profiles", "pl": "Profiles", "nl": "Profiles", "hr": "Profiles", "sq": "Profiles",
+      "zh": "个人资料"
     },
     "nuvio.profiles.section_manage": {
       "description": "Section header over the rows that manage the selected Nuvio profile (add, avatar, addons, PIN recovery, delete).",
       "en": "Manage", "es": "Gestionar", "be": "Кіраванне",
       "ca": "Manage", "fr": "Manage", "it": "Manage", "pt": "Manage",
-      "de": "Manage", "hu": "Manage", "ru": "Manage", "pl": "Manage", "nl": "Manage", "hr": "Manage", "sq": "Manage"
+      "de": "Manage", "hu": "Manage", "ru": "Manage", "pl": "Manage", "nl": "Manage", "hr": "Manage", "sq": "Manage",
+      "zh": "管理"
     },
     "nuvio.profiles.loading": {
       "description": "Read-out shown on the profile management page while the roster has not loaded; writes stay disabled until it does.",
       "en": "Profiles not loaded yet", "es": "Los perfiles aún no se han cargado", "be": "Профілі яшчэ не загружаны",
       "ca": "Profiles not loaded yet", "fr": "Profiles not loaded yet", "it": "Profiles not loaded yet", "pt": "Profiles not loaded yet",
-      "de": "Profiles not loaded yet", "hu": "Profiles not loaded yet", "ru": "Profiles not loaded yet", "pl": "Profiles not loaded yet", "nl": "Profiles not loaded yet", "hr": "Profiles not loaded yet", "sq": "Profiles not loaded yet"
+      "de": "Profiles not loaded yet", "hu": "Profiles not loaded yet", "ru": "Profiles not loaded yet", "pl": "Profiles not loaded yet", "nl": "Profiles not loaded yet", "hr": "Profiles not loaded yet", "sq": "Profiles not loaded yet",
+      "zh": "个人资料尚未加载"
     },
     "nuvio.profiles.in_use": {
       "description": "Trailing read-out marking the Nuvio profile currently seated on this TV.",
       "en": "In use", "es": "En uso", "be": "Выкарыстоўваецца",
       "ca": "In use", "fr": "In use", "it": "In use", "pt": "In use",
-      "de": "In use", "hu": "In use", "ru": "In use", "pl": "In use", "nl": "In use", "hr": "In use", "sq": "In use"
+      "de": "In use", "hu": "In use", "ru": "In use", "pl": "In use", "nl": "In use", "hr": "In use", "sq": "In use",
+      "zh": "使用中"
     },
     "nuvio.profiles.no_pin": {
       "description": "Trailing read-out on the disabled Clear TV PIN and Forgot PIN rows: there is no PIN on the selected profile to clear or recover.",
       "en": "No PIN set", "es": "Sin PIN", "be": "PIN не ўсталяваны",
       "ca": "No PIN set", "fr": "No PIN set", "it": "No PIN set", "pt": "No PIN set",
-      "de": "No PIN set", "hu": "No PIN set", "ru": "No PIN set", "pl": "No PIN set", "nl": "No PIN set", "hr": "No PIN set", "sq": "No PIN set"
+      "de": "No PIN set", "hu": "No PIN set", "ru": "No PIN set", "pl": "No PIN set", "nl": "No PIN set", "hr": "No PIN set", "sq": "No PIN set",
+      "zh": "未设置 PIN"
     },
     "nuvio.profiles.delete_seated": {
       "description": "Trailing read-out on the disabled Delete row when the selected profile is the one in use on this TV.",
       "en": "Switch first", "es": "Cambie primero", "be": "Спачатку пераключыцеся",
       "ca": "Switch first", "fr": "Switch first", "it": "Switch first", "pt": "Switch first",
-      "de": "Switch first", "hu": "Switch first", "ru": "Switch first", "pl": "Switch first", "nl": "Switch first", "hr": "Switch first", "sq": "Switch first"
+      "de": "Switch first", "hu": "Switch first", "ru": "Switch first", "pl": "Switch first", "nl": "Switch first", "hr": "Switch first", "sq": "Switch first",
+      "zh": "请先切换"
     },
     "nuvio.profiles.delete_question": {
       "description": "Title of the confirmation alert before a Nuvio profile is deleted.",
       "en": "Delete this profile?", "es": "¿Eliminar este perfil?", "be": "Выдаліць гэты профіль?",
       "ca": "Delete this profile?", "fr": "Delete this profile?", "it": "Delete this profile?", "pt": "Delete this profile?",
-      "de": "Delete this profile?", "hu": "Delete this profile?", "ru": "Delete this profile?", "pl": "Delete this profile?", "nl": "Delete this profile?", "hr": "Delete this profile?", "sq": "Delete this profile?"
+      "de": "Delete this profile?", "hu": "Delete this profile?", "ru": "Delete this profile?", "pl": "Delete this profile?", "nl": "Delete this profile?", "hr": "Delete this profile?", "sq": "Delete this profile?",
+      "zh": "删除此个人资料？"
     },
     "nuvio.profiles.delete_body": {
       "description": "Body of the confirmation alert before a Nuvio profile is deleted: what goes away and that it cannot be undone.",
       "en": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "es": "El perfil y su historial local en este TV se eliminarán. Esto no se puede deshacer.", "be": "Профіль і яго лакальная гісторыя на гэтым тэлевізары будуць выдалены. Гэта нельга адмяніць.",
       "ca": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "fr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "it": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pt": "The profile and its local watch history on this TV will be removed. This cannot be undone.",
-      "de": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hu": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "ru": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "nl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "sq": "The profile and its local watch history on this TV will be removed. This cannot be undone."
+      "de": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hu": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "ru": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "pl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "nl": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "hr": "The profile and its local watch history on this TV will be removed. This cannot be undone.", "sq": "The profile and its local watch history on this TV will be removed. This cannot be undone.",
+      "zh": "此个人资料及其在此电视上的本地观看记录将被移除。此操作无法撤销。"
     },
     "nuvio.profiles.write_failed": {
       "description": "Read-out shown when a profile change could not be saved.",
       "en": "That change couldn't be saved. Try again.", "es": "No se pudo guardar el cambio. Inténtelo de nuevo.", "be": "Змены не ўдалося захаваць. Паспрабуйце яшчэ раз.",
       "ca": "That change couldn't be saved. Try again.", "fr": "That change couldn't be saved. Try again.", "it": "That change couldn't be saved. Try again.", "pt": "That change couldn't be saved. Try again.",
-      "de": "That change couldn't be saved. Try again.", "hu": "That change couldn't be saved. Try again.", "ru": "That change couldn't be saved. Try again.", "pl": "That change couldn't be saved. Try again.", "nl": "That change couldn't be saved. Try again.", "hr": "That change couldn't be saved. Try again.", "sq": "That change couldn't be saved. Try again."
+      "de": "That change couldn't be saved. Try again.", "hu": "That change couldn't be saved. Try again.", "ru": "That change couldn't be saved. Try again.", "pl": "That change couldn't be saved. Try again.", "nl": "That change couldn't be saved. Try again.", "hr": "That change couldn't be saved. Try again.", "sq": "That change couldn't be saved. Try again.",
+      "zh": "无法保存该更改。请重试。"
     },
     "nuvio.profiles.pin_wrong": {
       "description": "Read-out shown when the current TV PIN entered on the profile page did not match.",
       "en": "Wrong PIN — nothing was changed.", "es": "PIN incorrecto: no se cambió nada.", "be": "Няправільны PIN — нічога не зменена.",
       "ca": "Wrong PIN — nothing was changed.", "fr": "Wrong PIN — nothing was changed.", "it": "Wrong PIN — nothing was changed.", "pt": "Wrong PIN — nothing was changed.",
-      "de": "Wrong PIN — nothing was changed.", "hu": "Wrong PIN — nothing was changed.", "ru": "Wrong PIN — nothing was changed.", "pl": "Wrong PIN — nothing was changed.", "nl": "Wrong PIN — nothing was changed.", "hr": "Wrong PIN — nothing was changed.", "sq": "Wrong PIN — nothing was changed."
+      "de": "Wrong PIN — nothing was changed.", "hu": "Wrong PIN — nothing was changed.", "ru": "Wrong PIN — nothing was changed.", "pl": "Wrong PIN — nothing was changed.", "nl": "Wrong PIN — nothing was changed.", "hr": "Wrong PIN — nothing was changed.", "sq": "Wrong PIN — nothing was changed.",
+      "zh": "PIN 错误 — 未做任何更改。"
     },
     "nuvio.profiles.avatar_none": {
       "description": "Read-out on the avatar picker page when the avatar catalog could not be loaded.",
       "en": "No avatars available", "es": "No hay avatares disponibles", "be": "Аватараў няма",
       "ca": "No avatars available", "fr": "No avatars available", "it": "No avatars available", "pt": "No avatars available",
-      "de": "No avatars available", "hu": "No avatars available", "ru": "No avatars available", "pl": "No avatars available", "nl": "No avatars available", "hr": "No avatars available", "sq": "No avatars available"
+      "de": "No avatars available", "hu": "No avatars available", "ru": "No avatars available", "pl": "No avatars available", "nl": "No avatars available", "hr": "No avatars available", "sq": "No avatars available",
+      "zh": "没有可用的头像"
     },
     "nuvio.profiles.primary_detail": {
       "description": "Sub-line under the Share main addons toggle: what sharing the main profile's addons means.",
       "en": "Use profile 1's addons instead of this profile's own", "es": "Usar los addons del perfil 1", "be": "Выкарыстоўваць дадаткі профілю 1 замест уласных",
       "ca": "Use profile 1's addons instead of this profile's own", "fr": "Use profile 1's addons instead of this profile's own", "it": "Use profile 1's addons instead of this profile's own", "pt": "Use profile 1's addons instead of this profile's own",
-      "de": "Use profile 1's addons instead of this profile's own", "hu": "Use profile 1's addons instead of this profile's own", "ru": "Use profile 1's addons instead of this profile's own", "pl": "Use profile 1's addons instead of this profile's own", "nl": "Use profile 1's addons instead of this profile's own", "hr": "Use profile 1's addons instead of this profile's own", "sq": "Use profile 1's addons instead of this profile's own"
+      "de": "Use profile 1's addons instead of this profile's own", "hu": "Use profile 1's addons instead of this profile's own", "ru": "Use profile 1's addons instead of this profile's own", "pl": "Use profile 1's addons instead of this profile's own", "nl": "Use profile 1's addons instead of this profile's own", "hr": "Use profile 1's addons instead of this profile's own", "sq": "Use profile 1's addons instead of this profile's own",
+      "zh": "使用个人资料 1 的插件，而非此个人资料自己的插件"
     },
     "nuvio.profiles.retry": {
       "description": "Button on the profile management page while the roster has not loaded: ask for it again.",
       "en": "Try again", "es": "Intentar de nuevo", "be": "Паспрабаваць яшчэ раз",
       "ca": "Try again", "fr": "Try again", "it": "Try again", "pt": "Try again",
-      "de": "Try again", "hu": "Try again", "ru": "Try again", "pl": "Try again", "nl": "Try again", "hr": "Try again", "sq": "Try again"
+      "de": "Try again", "hu": "Try again", "ru": "Try again", "pl": "Try again", "nl": "Try again", "hr": "Try again", "sq": "Try again",
+      "zh": "重试"
     },
     "nuvio.profiles.pin_mismatch": {
       "description": "Read-out shown when the two entries of a new TV PIN do not match.",
       "en": "Those PINs didn't match — nothing was changed.", "es": "Los PIN no coinciden: no se cambió nada.", "be": "PIN не супадаюць — нічога не зменена.",
       "ca": "Those PINs didn't match — nothing was changed.", "fr": "Those PINs didn't match — nothing was changed.", "it": "Those PINs didn't match — nothing was changed.", "pt": "Those PINs didn't match — nothing was changed.",
-      "de": "Those PINs didn't match — nothing was changed.", "hu": "Those PINs didn't match — nothing was changed.", "ru": "Those PINs didn't match — nothing was changed.", "pl": "Those PINs didn't match — nothing was changed.", "nl": "Those PINs didn't match — nothing was changed.", "hr": "Those PINs didn't match — nothing was changed.", "sq": "Those PINs didn't match — nothing was changed."
+      "de": "Those PINs didn't match — nothing was changed.", "hu": "Those PINs didn't match — nothing was changed.", "ru": "Those PINs didn't match — nothing was changed.", "pl": "Those PINs didn't match — nothing was changed.", "nl": "Those PINs didn't match — nothing was changed.", "hr": "Those PINs didn't match — nothing was changed.", "sq": "Those PINs didn't match — nothing was changed.",
+      "zh": "两次输入的 PIN 不一致 — 未做任何更改。"
     },
     "nuvio.profiles.pin_confirm": {
       "description": "Prompt for the second entry of a new TV PIN.",
       "en": "Enter new PIN again", "es": "Introduce el PIN nuevo otra vez", "be": "Увядзіце новы PIN яшчэ раз",
       "ca": "Enter new PIN again", "fr": "Enter new PIN again", "it": "Enter new PIN again", "pt": "Enter new PIN again",
-      "de": "Enter new PIN again", "hu": "Enter new PIN again", "ru": "Enter new PIN again", "pl": "Enter new PIN again", "nl": "Enter new PIN again", "hr": "Enter new PIN again", "sq": "Enter new PIN again"
+      "de": "Enter new PIN again", "hu": "Enter new PIN again", "ru": "Enter new PIN again", "pl": "Enter new PIN again", "nl": "Enter new PIN again", "hr": "Enter new PIN again", "sq": "Enter new PIN again",
+      "zh": "再次输入新 PIN"
     },
     "browse.list.add": {
       "description": "Nuvio account My List action/status.",
@@ -558,7 +629,8 @@
       "hu": "Add to My List",
       "ru": "Add to My List",
       "pl": "Add to My List",
-      "nl": "Add to My List", "hr": "Add to My List", "sq": "Add to My List"
+      "nl": "Add to My List", "hr": "Add to My List", "sq": "Add to My List",
+      "zh": "添加到我的列表"
     },
     "browse.list.remove": {
       "description": "Nuvio account My List action/status.",
@@ -573,7 +645,8 @@
       "hu": "Remove from My List",
       "ru": "Remove from My List",
       "pl": "Remove from My List",
-      "nl": "Remove from My List", "hr": "Remove from My List", "sq": "Remove from My List"
+      "nl": "Remove from My List", "hr": "Remove from My List", "sq": "Remove from My List",
+      "zh": "从我的列表移除"
     },
     "browse.list.retry": {
       "description": "Nuvio account My List action/status.",
@@ -588,7 +661,8 @@
       "hu": "Retry My List",
       "ru": "Retry My List",
       "pl": "Retry My List",
-      "nl": "Retry My List", "hr": "Retry My List", "sq": "Retry My List"
+      "nl": "Retry My List", "hr": "Retry My List", "sq": "Retry My List",
+      "zh": "重试我的列表"
     },
     "browse.list.saving": {
       "description": "Nuvio account My List action/status.",
@@ -603,7 +677,8 @@
       "hu": "Syncing My List…",
       "ru": "Syncing My List…",
       "pl": "Syncing My List…",
-      "nl": "Syncing My List…", "hr": "Syncing My List…", "sq": "Syncing My List…"
+      "nl": "Syncing My List…", "hr": "Syncing My List…", "sq": "Syncing My List…",
+      "zh": "正在同步我的列表…"
     },
     "browse.list.signin": {
       "description": "Nuvio account My List action/status.",
@@ -618,7 +693,8 @@
       "hu": "Sign in for My List",
       "ru": "Sign in for My List",
       "pl": "Sign in for My List",
-      "nl": "Sign in for My List", "hr": "Sign in for My List", "sq": "Sign in for My List"
+      "nl": "Sign in for My List", "hr": "Sign in for My List", "sq": "Sign in for My List",
+      "zh": "登录以使用我的列表"
     },
     "browse.streams.empty": {
       "description": "Addon stream picker status",
@@ -633,7 +709,8 @@
       "hu": "No playable streams found.",
       "ru": "No playable streams found.",
       "pl": "No playable streams found.",
-      "nl": "No playable streams found.", "hr": "No playable streams found.", "sq": "No playable streams found."
+      "nl": "No playable streams found.", "hr": "No playable streams found.", "sq": "No playable streams found.",
+      "zh": "未找到可播放的流。"
     },
     "browse.streams.failed": {
       "description": "Addon stream picker status",
@@ -648,7 +725,8 @@
       "hu": "Couldn’t load streams.",
       "ru": "Couldn’t load streams.",
       "pl": "Couldn’t load streams.",
-      "nl": "Couldn’t load streams.", "hr": "Couldn’t load streams.", "sq": "Couldn’t load streams."
+      "nl": "Couldn’t load streams.", "hr": "Couldn’t load streams.", "sq": "Couldn’t load streams.",
+      "zh": "无法加载流。"
     },
     "browse.streams.loading": {
       "description": "Addon stream picker status",
@@ -663,7 +741,8 @@
       "hu": "Finding streams…",
       "ru": "Finding streams…",
       "pl": "Finding streams…",
-      "nl": "Finding streams…", "hr": "Finding streams…", "sq": "Finding streams…"
+      "nl": "Finding streams…", "hr": "Finding streams…", "sq": "Finding streams…",
+      "zh": "正在查找流…"
     },
     "browse.streams.other": {
       "description": "Fallback group name for streams whose addon returned no name",
@@ -678,7 +757,8 @@
       "hu": "Other sources",
       "ru": "Other sources",
       "pl": "Other sources",
-      "nl": "Other sources", "hr": "Other sources", "sq": "Other sources"
+      "nl": "Other sources", "hr": "Other sources", "sq": "Other sources",
+      "zh": "其他来源"
     },
     "library_header.catalogs": {
       "description": "Library header control: opens the menu of addon catalogs this library can list (Netflix Movies, Top Rated, ...). It is the label alone — the menu’s check marks the catalog in force — so keep it to one short word.",
@@ -693,7 +773,8 @@
       "hu": "Katalógusok",
       "ru": "Catalogs",
       "pl": "Catalogs",
-      "nl": "Catalogs", "hr": "Catalogs", "sq": "Catalogs"
+      "nl": "Catalogs", "hr": "Catalogs", "sq": "Catalogs",
+      "zh": "目录"
     },
     "settings.addons.detail": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.detail",
@@ -708,7 +789,8 @@
       "hu": "Enable or disable installed addons for this session",
       "ru": "Enable or disable installed addons for this session",
       "pl": "Enable or disable installed addons for this session",
-      "nl": "Enable or disable installed addons for this session", "hr": "Enable or disable installed addons for this session", "sq": "Enable or disable installed addons for this session"
+      "nl": "Enable or disable installed addons for this session", "hr": "Enable or disable installed addons for this session", "sq": "Enable or disable installed addons for this session",
+      "zh": "为此会话启用或禁用已安装的插件"
     },
     "settings.addons.section": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.section",
@@ -723,7 +805,8 @@
       "hu": "Addons",
       "ru": "Addons",
       "pl": "Addons",
-      "nl": "Addons", "hr": "Addons", "sq": "Addons"
+      "nl": "Addons", "hr": "Addons", "sq": "Addons",
+      "zh": "插件"
     },
     "settings.addons.title": {
       "description": "Settings, account, onboarding or privacy UI: settings.addons.title",
@@ -738,14 +821,16 @@
       "hu": "Addons",
       "ru": "Addons",
       "pl": "Addons",
-      "nl": "Addons", "hr": "Addons", "sq": "Addons"
+      "nl": "Addons", "hr": "Addons", "sq": "Addons",
+      "zh": "插件"
     },
     "settings.home_catalogues.title": {
       "description": "Settings row and page title: the addon catalogs that stand on Home and in what order. Short.",
       "en": "Home catalogs", "es": "Catálogos del inicio", "be": "Каталогі на галоўнай",
       "ca": "Catàlegs a l'inici", "fr": "Catalogues de l'accueil",
       "it": "Home catalogs", "pt": "Home catalogs", "de": "Home catalogs", "hu": "Home catalogs",
-      "ru": "Home catalogs", "pl": "Home catalogs", "nl": "Home catalogs", "hr": "Home catalogs", "sq": "Home catalogs"
+      "ru": "Home catalogs", "pl": "Home catalogs", "nl": "Home catalogs", "hr": "Home catalogs", "sq": "Home catalogs",
+      "zh": "主页目录"
     },
     "settings.home_catalogues.detail": {
       "description": "Sentence beside the Settings root while the Home catalogs row has focus, and the page's subtitle: what the page chooses. One sentence.",
@@ -762,28 +847,32 @@
       "pl": "Choose which addon catalogs stand on Home, and the order they stand in.",
       "nl": "Choose which addon catalogs stand on Home, and the order they stand in.",
       "hr": "Choose which addon catalogs stand on Home, and the order they stand in.",
-      "sq": "Choose which addon catalogs stand on Home, and the order they stand in."
+      "sq": "Choose which addon catalogs stand on Home, and the order they stand in.",
+      "zh": "选择哪些插件目录显示在主页，以及它们的排列顺序。"
     },
     "settings.home_catalogues.value_default": {
       "description": "Trailing read-out of the Home catalogs row when no preference is recorded: the catalogs stand in the order their addons list them. Short.",
       "en": "Addon order", "es": "Orden del addon", "be": "Парадак дадатку",
       "ca": "Ordre de l'addon", "fr": "Ordre de l'addon",
       "it": "Addon order", "pt": "Addon order", "de": "Addon order", "hu": "Addon order",
-      "ru": "Addon order", "pl": "Addon order", "nl": "Addon order", "hr": "Addon order", "sq": "Addon order"
+      "ru": "Addon order", "pl": "Addon order", "nl": "Addon order", "hr": "Addon order", "sq": "Addon order",
+      "zh": "插件顺序"
     },
     "settings.home_catalogues.value_custom": {
       "description": "Trailing read-out of the Home catalogs row when a preference is in effect but no catalog stands on Home to name first. Short.",
       "en": "Custom order", "es": "Orden personalizado", "be": "Свой парадак",
       "ca": "Ordre personalitzat", "fr": "Ordre personnalisé",
       "it": "Custom order", "pt": "Custom order", "de": "Custom order", "hu": "Custom order",
-      "ru": "Custom order", "pl": "Custom order", "nl": "Custom order", "hr": "Custom order", "sq": "Custom order"
+      "ru": "Custom order", "pl": "Custom order", "nl": "Custom order", "hr": "Custom order", "sq": "Custom order",
+      "zh": "自定义顺序"
     },
     "settings.home_catalogues.reset": {
       "description": "Button row at the end of the Home catalogs page: puts every catalog back in addon order and shows them all. Short imperative.",
       "en": "Reset to addon order", "es": "Restablecer al orden del addon", "be": "Скінуць да парадку дадатку",
       "ca": "Restablir a l'ordre de l'addon", "fr": "Rétablir l'ordre de l'addon",
       "it": "Reset to addon order", "pt": "Reset to addon order", "de": "Reset to addon order", "hu": "Reset to addon order",
-      "ru": "Reset to addon order", "pl": "Reset to addon order", "nl": "Reset to addon order", "hr": "Reset to addon order", "sq": "Reset to addon order"
+      "ru": "Reset to addon order", "pl": "Reset to addon order", "nl": "Reset to addon order", "hr": "Reset to addon order", "sq": "Reset to addon order",
+      "zh": "重置为插件顺序"
     },
     "settings.home_catalogues.state_idle": {
       "description": "Sentence on the Home catalogs page while a catalog row has focus: OK picks it up to move, Right shows or hides it on Home.",
@@ -800,7 +889,8 @@
       "pl": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
       "nl": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
       "hr": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
-      "sq": "Press OK to move this catalog up or down. Right shows or hides it on Home."
+      "sq": "Press OK to move this catalog up or down. Right shows or hides it on Home.",
+      "zh": "按 OK 可上下移动此目录。向右可显示或隐藏主页上的此目录。"
     },
     "settings.home_catalogues.state_moving": {
       "description": "Sentence on the Home catalogs page while a catalog has been picked up to be moved. Up and Down, OK and Back name the remote's buttons.",
@@ -817,7 +907,8 @@
       "pl": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
       "nl": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
       "hr": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
-      "sq": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back."
+      "sq": "Moving this catalog. Up and Down move it, OK puts it here, and Back puts it back.",
+      "zh": "正在移动此目录。上、下可移动，OK 将其放在此处，返回则放回原处。"
     },
     "settings.home_catalogues.state_confirm": {
       "description": "Sentence on the Home catalogs page after OK on Reset: the second OK resets, any other button cancels.",
@@ -834,7 +925,8 @@
       "pl": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
       "nl": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
       "hr": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
-      "sq": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours."
+      "sq": "Press OK again to put every catalog back in addon order and show them all. Any other button keeps yours.",
+      "zh": "再按一次 OK 将所有目录恢复为插件顺序并全部显示。按其他任何按键保留你的顺序。"
     },
     "settings.home_catalogues.state_reset": {
       "description": "Sentence on the Home catalogs page while the Reset row has focus.",
@@ -851,7 +943,8 @@
       "pl": "Puts every catalog back in addon order and shows them all.",
       "nl": "Puts every catalog back in addon order and shows them all.",
       "hr": "Puts every catalog back in addon order and shows them all.",
-      "sq": "Puts every catalog back in addon order and shows them all."
+      "sq": "Puts every catalog back in addon order and shows them all.",
+      "zh": "将所有目录恢复为插件顺序并全部显示。"
     },
     "settings.home_catalogues.state_reset_done": {
       "description": "Sentence on the Home catalogs page right after the reset.",
@@ -868,7 +961,8 @@
       "pl": "Your catalogs are back in addon order, all shown.",
       "nl": "Your catalogs are back in addon order, all shown.",
       "hr": "Your catalogs are back in addon order, all shown.",
-      "sq": "Your catalogs are back in addon order, all shown."
+      "sq": "Your catalogs are back in addon order, all shown.",
+      "zh": "你的目录已恢复为插件顺序，并全部显示。"
     },
     "settings.home_catalogues.state_dropped": {
       "description": "Sentence on the Home catalogs page right after a catalog was put down in its new place.",
@@ -885,7 +979,8 @@
       "pl": "Put down in its new place on Home.",
       "nl": "Put down in its new place on Home.",
       "hr": "Put down in its new place on Home.",
-      "sq": "Put down in its new place on Home."
+      "sq": "Put down in its new place on Home.",
+      "zh": "已放到主页上的新位置。"
     },
     "settings.home_catalogues.empty": {
       "description": "Sentence on the Home catalogs page when no addon catalogs are installed to manage.",
@@ -902,7 +997,8 @@
       "pl": "No addon catalogs yet. Install an addon that offers catalogs first.",
       "nl": "No addon catalogs yet. Install an addon that offers catalogs first.",
       "hr": "No addon catalogs yet. Install an addon that offers catalogs first.",
-      "sq": "No addon catalogs yet. Install an addon that offers catalogs first."
+      "sq": "No addon catalogs yet. Install an addon that offers catalogs first.",
+      "zh": "尚无插件目录。请先安装提供目录的插件。"
     },
     "settings.playback.p2p": {
       "description": "Settings > Playback section heading: the peer-to-peer (torrent) streaming settings.",
@@ -917,7 +1013,8 @@
       "hu": "P2P Streaming",
       "ru": "P2P Streaming",
       "pl": "P2P Streaming",
-      "nl": "P2P Streaming", "hr": "P2P Streaming", "sq": "P2P Streaming"
+      "nl": "P2P Streaming", "hr": "P2P Streaming", "sq": "P2P Streaming",
+      "zh": "P2P 串流"
     },
     "settings.playback.p2p_enable": {
       "description": "Settings > Playback toggle: whether torrent streams may be offered in the Source Picker.",
@@ -932,7 +1029,8 @@
       "hu": "Enable P2P",
       "ru": "Enable P2P",
       "pl": "Enable P2P",
-      "nl": "Enable P2P", "hr": "Enable P2P", "sq": "Enable P2P"
+      "nl": "Enable P2P", "hr": "Enable P2P", "sq": "Enable P2P",
+      "zh": "启用 P2P"
     },
     "settings.playback.p2p_enable.detail": {
       "description": "Settings > Playback: what the Enable P2P toggle does.",
@@ -947,7 +1045,8 @@
       "hu": "Offer torrents in the Source Picker.",
       "ru": "Offer torrents in the Source Picker.",
       "pl": "Offer torrents in the Source Picker.",
-      "nl": "Offer torrents in the Source Picker.", "hr": "Offer torrents in the Source Picker.", "sq": "Offer torrents in the Source Picker."
+      "nl": "Offer torrents in the Source Picker.", "hr": "Offer torrents in the Source Picker.", "sq": "Offer torrents in the Source Picker.",
+      "zh": "在来源选择器中提供种子下载。"
     },
     "settings.playback.p2p_off": {
       "description": "Settings > Playback read-out for the P2P switch when it is off.",
@@ -962,7 +1061,8 @@
       "hu": "Off",
       "ru": "Off",
       "pl": "Off",
-      "nl": "Off", "hr": "Off", "sq": "Off"
+      "nl": "Off", "hr": "Off", "sq": "Off",
+      "zh": "关闭"
     },
     "settings.playback.p2p_on": {
       "description": "Settings > Playback read-out for the P2P switch when it is on.",
@@ -977,7 +1077,8 @@
       "hu": "On",
       "ru": "On",
       "pl": "On",
-      "nl": "On", "hr": "On", "sq": "On"
+      "nl": "On", "hr": "On", "sq": "On",
+      "zh": "开启"
     },
     "settings.playback.audio_conversion": {
       "description": "Settings > Playback row directly below Dolby Vision: how surround audio the TV cannot decode itself is converted. PCM Stereo is the default; AC-3 5.1 keeps the surround channels.",
@@ -992,7 +1093,8 @@
       "hu": "Audio Conversion",
       "ru": "Конвертация аудио",
       "pl": "Konwersja audio",
-      "nl": "Audio Conversion", "hr": "Audio Conversion", "sq": "Audio Conversion"
+      "nl": "Audio Conversion", "hr": "Audio Conversion", "sq": "Audio Conversion",
+      "zh": "音频转换"
     },
     "settings.playback.audio_conversion.copy": {
       "description": "Explanation of the Audio Conversion setting, directly below Dolby Vision. PCM Stereo downmixes surround tracks the TV cannot decode to stereo; AC-3 5.1 encodes them on the TV and keeps up to 5.1 channels. Tracks the TV decodes itself are never converted either way.",
@@ -1007,7 +1109,8 @@
       "hu": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
       "ru": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
       "pl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
-      "nl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "hr": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "sq": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted."
+      "nl": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "hr": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.", "sq": "Surround sound the TV cannot decode itself is converted on the TV. PCM Stereo plays it in stereo; AC-3 5.1 keeps the surround channels. Sound the TV decodes itself is never converted.",
+      "zh": "电视自身无法解码的环绕声会在电视上转换。PCM 立体声会以立体声播放；AC-3 5.1 会保留环绕声道。电视能自行解码的声音永远不会被转换。"
     },
     "settings.playback.audio_conversion.pcm_stereo": {
       "description": "Choice for the Audio Conversion setting: surround sound the TV cannot decode itself is decoded in the app and played in stereo PCM.",
@@ -1022,7 +1125,8 @@
       "hu": "PCM Stereo",
       "ru": "PCM Stereo",
       "pl": "PCM Stereo",
-      "nl": "PCM Stereo", "hr": "PCM Stereo", "sq": "PCM Stereo"
+      "nl": "PCM Stereo", "hr": "PCM Stereo", "sq": "PCM Stereo",
+      "zh": "PCM 立体声"
     },
     "settings.playback.audio_conversion.ac3_surround": {
       "description": "Choice for the Audio Conversion setting: surround sound the TV cannot decode itself is encoded to AC-3 5.1 on the TV, keeping the surround channels.",
@@ -1037,7 +1141,8 @@
       "hu": "AC-3 5.1",
       "ru": "AC-3 5.1",
       "pl": "AC-3 5.1",
-      "nl": "AC-3 5.1", "hr": "AC-3 5.1", "sq": "AC-3 5.1"
+      "nl": "AC-3 5.1", "hr": "AC-3 5.1", "sq": "AC-3 5.1",
+      "zh": "AC-3 5.1"
     }
   }
 }

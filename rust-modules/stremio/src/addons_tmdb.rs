@@ -1,6 +1,6 @@
 //! TMDB movie/TV metadata for the in-process PMS shim (cast, recommendations, title logos,
 //! trailers, person pages, franchise shelves). This is a Nuvio-only enrichment source: upstream
-//! PlxNative talks to Plex, not TMDB, so there is no equivalent module to extend.
+//! Płyń talks to Plex, not TMDB, so there is no equivalent module to extend.
 //!
 //! added as a fork-owned metadata client. The shim needs one HTTP request per
 //! detail row (`append_to_response=credits,recommendations,images,videos`) and a 15-minute cache,
@@ -197,6 +197,14 @@ pub struct TmdbCast {
     pub name: String,
     pub character: String,
     pub profile_path: Option<String>,
+}
+
+/// One episode's details (`/tv/{id}/season/{s}/episode/{e}`) — only the guest cast
+/// the caller reads. The show's regulars come from its own credits.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TmdbEpisodeDetails {
+    pub guest_stars: Vec<TmdbCast>,
 }
 
 /// One crew/cast row of a person's combined credits. The kind is per row (`media_type`), and the
@@ -618,6 +626,16 @@ impl TmdbClient {
         Ok(response.cast)
     }
 
+    /// `/tv/{series_id}/season/{season}/episode/{episode}` — the episode's guest cast.
+    /// The base response already carries `guest_stars`, so no append is needed; the
+    /// caller merges them with the show's regulars.
+    pub fn episode_guest_stars(&self, series_id: u64, season: u32, episode: u32) -> Result<Vec<TmdbCast>> {
+        let details: TmdbEpisodeDetails = self.get(&format!(
+            "/tv/{series_id}/season/{season}/episode/{episode}"
+        ))?;
+        Ok(details.guest_stars)
+    }
+
     /// cast-only filmography, as the old `/library/people/{id}/media` used it.
     pub fn person_credits(&self, person_id: u64) -> Result<Vec<TmdbCredit>> {
         let response: TmdbCombinedCredits = self.get(&format!("/person/{person_id}/combined_credits"))?;
@@ -975,10 +993,24 @@ mod tests {
         let fixture = cache_key("http://127.0.0.1:9/3", "/movie/603");
         assert_ne!(real, fixture, "the same path on a different origin is a different entry");
         assert_eq!(real.0, API_BASE);
-        // By construction there is no key material to leak: changing only the
-        // client's api_key cannot change the key a lookup is stored under.
-        let other_key_same_base = cache_key(API_BASE, "/movie/603");
-        assert_eq!(real, other_key_same_base);
+        assert_eq!(real, cache_key(API_BASE, "/movie/603"));
+        let safe_debug = format!("{real:?}");
+        assert!(!safe_debug.to_ascii_lowercase().contains("api_key"), "no key material in the key: {safe_debug}");
+    }
+
+    #[test]
+    fn a_client_url_carries_the_key_but_its_cache_key_does_not() {
+        let client = TmdbClient {
+            api_key: "SECRETKEY".into(),
+            api_base: "http://127.0.0.1:9/3".into(),
+            cache: shared_cache(),
+            flights: shared_flights(),
+        };
+        let url = client.url("/movie/603");
+        assert!(url.contains("api_key=SECRETKEY"), "the request URL needs the credential: {url}");
+        assert!(!format!("{:?}", client).contains("SECRETKEY"), "Debug must redact the credential");
+        let key = cache_key("http://127.0.0.1:9/3", "/movie/603");
+        assert!(!format!("{key:?}").contains("SECRETKEY"), "the cache key never holds the key");
     }
 
     #[test]

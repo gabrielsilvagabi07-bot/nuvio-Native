@@ -485,7 +485,9 @@ impl RecommendedScreen {
             self.rebuild(cx, identity.as_ref(), epoch);
             self.shelf_publication = publication;
         }
-        self.readout = if self.section.is_none() || !settled(hubs) { Readout::Loading }
+        // Fork Nuvio: a staged refresh over already-committed rows leaves them on screen: the
+        // spinner is only for a page with nothing to draw yet.
+        self.readout = if self.section.is_none() || (!settled(hubs) && self.shelves.is_empty()) { Readout::Loading }
             else if self.shelves.is_empty() { Readout::Empty } else { Readout::Rows };
         // A page with no row yet has nothing on screen to dissolve: park the shelves dark and let
         // them fade in once the first publication lands (`Xfade::tick` in the page's tick).
@@ -692,7 +694,10 @@ impl RecommendedScreen {
                     .unwrap_or(0);
                 let seat = self.shelves.first().and_then(|row| row.elems.get(column.min(row.elems.len().saturating_sub(1))));
                 match seat {
-                    Some(&elem) => self.reseat(FocusTarget::Elem(self.key(elem)), fx),
+                    Some(&elem) => {
+                        self.shelves[0].cards.arrive(); // the first row's card rises from rest as on UP
+                        self.reseat(FocusTarget::Elem(self.key(elem)), fx);
+                    }
                     None => self.reseat_first(fx),
                 }
             }
@@ -849,11 +854,12 @@ impl RecommendedScreen {
         let mut asks = Vec::new();
         let mut withdrawn = Vec::new();
         let seen = hubs.revision().unwrap_or_default();
+        let deck_press = H::screen_inputs(cx).preference::<plx_plex::plex::session::DeckPressPref>();
         for (index, row) in self.shelves.iter_mut().enumerate() {
             let shelf = hubs.shelves().get(index);
             let at = focus.and_then(|elem| row.elems.iter().position(|key| *key == elem));
             let paging = at.is_some_and(|col| col.saturating_add(ui_cards::PAGE_EDGE_CARDS) >= row.elems.len());
-            let src = HubSrc { policy: self.caption_policy, elems: &row.elems, shelf, paging, deck: Some(&row.basis), deck_press: H::screen_inputs(cx).preference::<plx_plex::plex::session::DeckPressPref>() };
+            let src = HubSrc { policy: self.caption_policy, elems: &row.elems, shelf, paging, deck: Some(&row.basis), deck_press };
             row.cards.dormant(unseen);
             let want = row.cards.on(ev, cx, &src, fx);
             if !ticking && at.is_none() { row.cards.reset_page_requests(); }
@@ -961,6 +967,10 @@ impl RecommendedScreen {
                 LibraryReq::Play { sid: item.sid, rk: item.rk.clone(), resume_ns: plx_data::metadata::resume_ns(item.resume_ms, item.dur_ns / 1_000_000) }
             } else { LibraryReq::Detail { sid: item.sid, rk: item.rk.clone(), from_deck } };
             fx.push(Fx::App(AppFx::Library(req)));
+            return Handled::Yes;
+        }
+        if let Some(req) = crate::registry::room_press(elem) {
+            fx.push(Fx::App(AppFx::Loop(req)));
             return Handled::Yes;
         }
         use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOVIES, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};

@@ -162,7 +162,7 @@ pub enum DemuxFault {
     OpenInputFailed, FindStreamInfoFailed, NoVideoStream,
     NoFraming, LoadMismatch, NoAudioAu, NoUsableVideo,
     DtsCoreMissing, HlsFailed, HlsNotReady, DemuxPanicked,
-    NoAccessUnits, Other,
+    NoAccessUnits, ReceiverPackRefused, ReceiverLeaseRefused, ReceiverSeamUnavailable, Other,
 }
 
 /// The effect alphabet is expanded by physical capability, not by adding one
@@ -204,6 +204,9 @@ pub enum DemuxEffect {
     NetworkBytes(i64),
     DurationNs(i64),
     VideoRaster { width: i32, height: i32 },
+    /// Sample rate (Hz) of compressed audio handed to the TV's own decoder (never app-decoded PCM,
+    /// speed, DTS core, or receiver passthrough).
+    NativeAudioRate { hz: i32 },
     VideoTailNs(i64),
     AudioTailNs(i64),
     AudioExpected(bool),

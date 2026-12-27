@@ -36,9 +36,9 @@
 //! frozen top-level keys: no pick in this module ever writes one.
 use super::plan::{supported_quality, Quality, QUALITY_LADDER};
 use plx_plex::plex::session::{
-    DetailAutoplay, DetailAutoplayPref, MarkerSkipMode, IntroSkipPref, CreditsSkipPref, DolbyVisionMode, DolbyVisionModePref, InstantDpadSeeking, InstantDpadSeekingPref, RemoteControl, RemoteControlPref, UriEngine, UriEnginePref, effective, own_prefs, persist_profile_pref, AudioEnhancementsPref, DeckPress, DeckPressPref, DirectPlayMode, AudioConversion, AudioConversionPref, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
+    DetailAutoplay, DetailAutoplayPref, MarkerSkipMode, IntroSkipPref, CreditsSkipPref, DolbyVisionMode, DolbyVisionModePref, InstantDpadSeeking, InstantDpadSeekingPref, ReceiverAudio, ReceiverAudioPref, RemoteControl, RemoteControlPref, UriEngine, UriEnginePref, effective, own_prefs, persist_profile_pref, AudioEnhancementsPref, DeckPress, DeckPressPref, DirectPlayMode, AudioConversion, AudioConversionPref, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
     DirectPlayModePref, HdrOverlayBrightness, HdrOverlayBrightnessPref, NextEpisodeMode, NextEpisodeModePref, Preferences, ProfilePrefs, ProfilePrefsRecord,
-    ProfileSetting, ProfileWrite, QualityPref, Row, Setting, SkipInterval, SkipIntervalPref, SubtitlePosition,
+    AutomaticForcedSubtitlesPref, ProfileSetting, ProfileWrite, QualityPref, Row, Setting, SkipInterval, SkipIntervalPref, SubtitleBackground, SubtitleBackgroundPref, SubtitleEdge, SubtitleEdgePref, SubtitleFont, SubtitleFontPref, SubtitlePosition,
     SubtitlePositionPref, SubtitleSize, SubtitleSizePref, SubtitleTone, SubtitleTonePref, TrailerAutoplayPref, HudEndTimePref, UnderPosters,
     UnderPostersPref,
 };
@@ -80,8 +80,12 @@ pub struct LiveCell<T: Packed> {
 
 impl<T: Packed> LiveCell<T> {
     pub const fn new(name: &'static str) -> Self {
+        Self::with_seed(name, T::SEED)
+    }
+
+    const fn with_seed(name: &'static str, seed: u16) -> Self {
         LiveCell {
-            a: AtomicU16::new(T::SEED),
+            a: AtomicU16::new(seed),
             name,
             #[cfg(any(test, feature = "test-support"))]
             publishes: std::sync::atomic::AtomicU32::new(0),
@@ -143,9 +147,24 @@ macro_rules! packed_by_index {
         }
     )*};
 }
-// Fork Nuvio: SubtitlePosition's seed is 1, not 0 — Auto now heads the LADDER (index 0), and
-// the seed must stay the default rung (Low) so an unrestored cell reads Low, never Auto.
-packed_by_index!(DetailAutoplay = 0, MarkerSkipMode = 1, DolbyVisionMode = 0, InstantDpadSeeking = 0, RemoteControl = 0, UriEngine = 0, NextEpisodeMode = 0, SkipInterval = 1, DeckPress = 0, SubtitleSize = 1, SubtitlePosition = 1, SubtitleTone = 0, HdrOverlayBrightness = 1, AudioConversion = 0); // Fork Nuvio: AudioConversion packs by its ladder index, seed PcmStereo
+packed_by_index!(DetailAutoplay = 0, MarkerSkipMode = 1, DolbyVisionMode = 0, InstantDpadSeeking = 0, ReceiverAudio = 0, RemoteControl = 0, UriEngine = 0, NextEpisodeMode = 0, SkipInterval = 1, DeckPress = 0, SubtitleTone = 0, SubtitleFont = 0, SubtitleEdge = 1, SubtitleBackground = 0, HdrOverlayBrightness = 1, AudioConversion = 0); // Fork Nuvio: AudioConversion packs by its ladder index, seed PcmStereo
+
+/// Packed as its px, so any size round-trips; its seed is Medium's.
+impl Packed for SubtitleSize {
+    const SEED: u16 = SubtitleSize::Medium.px();
+    fn to_bits(self) -> u16 { self.px() }
+    fn from_bits(b: u16) -> Self { Self::from_px(b) }
+}
+
+/// Packed by its place on the px ladder (Auto uses a sentinel above the rungs); its seed is Low's
+/// place, not a literal.
+impl Packed for SubtitlePosition {
+    const SEED: u16 = SubtitlePosition::LOW.index() as u16;
+    fn to_bits(self) -> u16 { if self.is_auto() { u16::MAX } else { u16::from(self.index()) } }
+    fn from_bits(b: u16) -> Self {
+        if b == u16::MAX { SubtitlePosition::AUTO } else { SubtitlePosition::from_index(u8::try_from(b).unwrap_or(u8::MAX)) }
+    }
+}
 
 impl Packed for DirectPlayMode {
     const SEED: u16 = 0;
@@ -237,6 +256,7 @@ impl Packed for AudioEnhancements {
 live_cell!(pub(super) INSTANT_DPAD_SEEKING: InstantDpadSeeking, "instant D-pad seeking");
 live_cell!(pub(super) REMOTE_CONTROL: RemoteControl, "remote control");
 live_cell!(pub(super) URI_ENGINE: UriEngine, "playback engine");
+live_cell!(pub(super) RECEIVER_AUDIO: ReceiverAudio, "receiver audio");
 live_cell!(pub(super) INTRO_SKIP: MarkerSkipMode, "intro skip");
 live_cell!(pub(super) CREDITS_SKIP: MarkerSkipMode, "credits skip");
 live_cell!(pub(super) DOLBY_VISION_MODE: DolbyVisionMode, "Dolby Vision mode");
@@ -274,6 +294,18 @@ live_cell!(
 live_cell!(
     /// The client-rendered subtitle caption's text size.
     pub(super) SUBTITLE_SIZE: SubtitleSize, "subtitle size preference"
+);
+live_cell!(
+    /// The client-rendered text subtitles' typeface: the family the synthesized style names.
+    pub(super) SUBTITLE_FONT: SubtitleFont, "subtitle font preference"
+);
+live_cell!(
+    /// The edge around the client-rendered text subtitles' letters: the synthesized style's outline and shadow.
+    pub(super) SUBTITLE_EDGE: SubtitleEdge, "subtitle edge preference"
+);
+live_cell!(
+    /// The box behind the client-rendered text subtitles: the synthesized style's border style and box colour.
+    pub(super) SUBTITLE_BACKGROUND: SubtitleBackground, "subtitle background preference"
 );
 live_cell!(
     /// The client-rendered subtitle caption's vertical placement. Only the plain-text caption draw
@@ -344,16 +376,38 @@ macro_rules! live_setting {
 
 live_setting!(DirectPlayModePref, DIRECT_PLAY_MODE, "direct play mode");
 live_setting!(InstantDpadSeekingPref, INSTANT_DPAD_SEEKING, "instant D-pad seeking");
-live_setting!(RemoteControlPref, REMOTE_CONTROL, "remote control");
+static REMOTE_CONTROL_PUBLISH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl LiveSetting for RemoteControlPref {
+    fn live() -> RemoteControl { REMOTE_CONTROL.get() }
+    fn publish(v: RemoteControl) {
+        let _guard = REMOTE_CONTROL_PUBLISH_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        REMOTE_CONTROL.set(v);
+        plx_plex::plex::identity::set_pubsub_advertised(v == RemoteControl::On);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    fn publishes() -> u32 { REMOTE_CONTROL.publishes() }
+    fn log_label() -> &'static str { "remote control" }
+}
 live_setting!(UriEnginePref, URI_ENGINE, "playback engine");
+live_setting!(ReceiverAudioPref, RECEIVER_AUDIO, "receiver audio");
 live_setting!(IntroSkipPref, INTRO_SKIP, "intro skip");
 live_setting!(CreditsSkipPref, CREDITS_SKIP, "credits skip");
 live_setting!(DolbyVisionModePref, DOLBY_VISION_MODE, "Dolby Vision mode");
 live_setting!(AudioConversionPref, AUDIO_CONVERSION, "audio conversion"); // Fork Nuvio: the fork's audio-conversion row
 live_setting!(DeckPressPref, DECK_PRESS, "deck press");
 live_setting!(UnderPostersPref, UNDER_POSTERS, "under posters");
+/// Whether the next playback starts in Forced only mode. This switch defaults off.
+static AUTOMATIC_FORCED_SUBTITLES: LiveCell<bool> =
+    LiveCell::with_seed("automatic forced subtitles", 0);
+live_setting!(AutomaticForcedSubtitlesPref, AUTOMATIC_FORCED_SUBTITLES, "automatic forced subtitles");
 live_setting!(SubtitleSizePref, SUBTITLE_SIZE, "subtitle size");
 live_setting!(SubtitlePositionPref, SUBTITLE_POSITION, "subtitle position");
+live_setting!(SubtitleFontPref, SUBTITLE_FONT, "subtitle font");
+live_setting!(SubtitleEdgePref, SUBTITLE_EDGE, "subtitle edge");
+live_setting!(SubtitleBackgroundPref, SUBTITLE_BACKGROUND, "subtitle background");
 live_setting!(HdrOverlayBrightnessPref, HDR_OVERLAY_BRIGHTNESS, "HDR overlay brightness");
 live_setting!(SubtitleTonePref, crate::player::SUBTITLE_TONE, "subtitle tone");
 live_setting!(AudioEnhancementsPref, crate::player::AUDIO_ENHANCEMENTS, "audio enhancements");
@@ -418,13 +472,18 @@ pub const LIVE_ROWS: &[LiveRow] = &[
     LiveRow::of::<DirectPlayModePref>(),
     LiveRow::of::<SubtitleTonePref>(),
     LiveRow::of::<SubtitleSizePref>(),
+    LiveRow::of::<AutomaticForcedSubtitlesPref>(),
     LiveRow::of::<SubtitlePositionPref>(),
+    LiveRow::of::<SubtitleFontPref>(),
+    LiveRow::of::<SubtitleEdgePref>(),
+    LiveRow::of::<SubtitleBackgroundPref>(),
     LiveRow::of::<HdrOverlayBrightnessPref>(),
     LiveRow::of::<NextEpisodeModePref>(),
     LiveRow::of::<SkipIntervalPref>(),
     LiveRow::of::<InstantDpadSeekingPref>(),
     LiveRow::of::<RemoteControlPref>(),
     LiveRow::of::<UriEnginePref>(),
+    LiveRow::of::<ReceiverAudioPref>(),
     LiveRow::of::<DolbyVisionModePref>(),
     LiveRow::of::<AudioConversionPref>(), // Fork Nuvio: the fork's audio-conversion row
     LiveRow::of::<IntroSkipPref>(),
@@ -866,6 +925,7 @@ choices! {
     InstantDpadSeeking => InstantDpadSeekingPref,
     RemoteControl => RemoteControlPref,
     UriEngine => UriEnginePref,
+    ReceiverAudio => ReceiverAudioPref,
     DolbyVision => DolbyVisionModePref,
     AudioConversion => AudioConversionPref, // Fork Nuvio: the fork's audio-conversion row
     IntroSkip => IntroSkipPref,
@@ -875,7 +935,11 @@ choices! {
     DetailAutoplay => DetailAutoplayPref,
     HudEndTime => HudEndTimePref,
     SubtitleSize => SubtitleSizePref,
+    AutomaticForcedSubtitles => AutomaticForcedSubtitlesPref,
     SubtitlePosition => SubtitlePositionPref,
+    SubtitleFont => SubtitleFontPref,
+    SubtitleEdge => SubtitleEdgePref,
+    SubtitleBackground => SubtitleBackgroundPref,
     SubtitleTone => SubtitleTonePref,
     HdrOverlayBrightness => HdrOverlayBrightnessPref,
 }
@@ -1002,6 +1066,30 @@ pub fn restore_remote_control(mode: RemoteControl) { restore_live::<RemoteContro
 pub fn uri_engine() -> UriEngine { UriEnginePref::live() }
 pub fn restore_uri_engine(engine: UriEngine) { restore_live::<UriEnginePref>(engine) }
 
+pub fn receiver_audio() -> ReceiverAudio { ReceiverAudioPref::live() }
+pub fn restore_receiver_audio(mode: ReceiverAudio) { restore_live::<ReceiverAudioPref>(mode) }
+
+static RECEIVER_OFFER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Published by the Bridge after device/capability probing so the resolve press snapshot reads it
+/// without reading process globals inside a machine.
+pub fn set_receiver_offer(offer: plx_os::tv::sound::ReceiverOffer) {
+    let v = match offer {
+        plx_os::tv::sound::ReceiverOffer::None => 0,
+        plx_os::tv::sound::ReceiverOffer::DtsCore => 1,
+        plx_os::tv::sound::ReceiverOffer::DtsCoreAndHbr => 2,
+    };
+    RECEIVER_OFFER.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn receiver_offer() -> plx_os::tv::sound::ReceiverOffer {
+    match RECEIVER_OFFER.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => plx_os::tv::sound::ReceiverOffer::DtsCore,
+        2 => plx_os::tv::sound::ReceiverOffer::DtsCoreAndHbr,
+        _ => plx_os::tv::sound::ReceiverOffer::None,
+    }
+}
+
 pub fn dolby_vision_mode() -> DolbyVisionMode { DolbyVisionModePref::live() }
 pub fn restore_dolby_vision_mode(mode: DolbyVisionMode) { restore_live::<DolbyVisionModePref>(mode) }
 
@@ -1037,6 +1125,8 @@ pub fn restore_under_posters(v: UnderPosters) { restore_live::<UnderPostersPref>
 /// Blocking persistence seam, as [`set_next_episode_mode`].
 pub fn set_under_posters(v: UnderPosters) -> bool { confirm::<UnderPostersPref>(v) }
 
+pub fn automatic_forced_subtitles() -> bool { AutomaticForcedSubtitlesPref::live() }
+
 pub fn subtitle_size() -> SubtitleSize { SubtitleSizePref::live() }
 pub fn restore_subtitle_size(size: SubtitleSize) { restore_live::<SubtitleSizePref>(size) }
 /// **Pick a caption size: one optimistic operation, on the main thread** (see [`How::Optimistic`]).
@@ -1050,6 +1140,27 @@ pub fn restore_subtitle_position(position: SubtitlePosition) { restore_live::<Su
 /// [`select_subtitle_size`] for the caption's vertical placement.
 pub fn select_subtitle_position(position: SubtitlePosition, reply: Option<Sender<bool>>) {
     choose::<SubtitlePositionPref>(position, How::Optimistic(reply));
+}
+
+pub fn subtitle_font() -> SubtitleFont { SubtitleFontPref::live() }
+pub fn restore_subtitle_font(font: SubtitleFont) { restore_live::<SubtitleFontPref>(font) }
+/// [`select_subtitle_size`] for the caption face.
+pub fn select_subtitle_font(font: SubtitleFont, reply: Option<Sender<bool>>) {
+    choose::<SubtitleFontPref>(font, How::Optimistic(reply));
+}
+
+pub fn subtitle_edge() -> SubtitleEdge { SubtitleEdgePref::live() }
+pub fn restore_subtitle_edge(edge: SubtitleEdge) { restore_live::<SubtitleEdgePref>(edge) }
+/// [`select_subtitle_size`] for the edge around the caption's letters.
+pub fn select_subtitle_edge(edge: SubtitleEdge, reply: Option<Sender<bool>>) {
+    choose::<SubtitleEdgePref>(edge, How::Optimistic(reply));
+}
+
+pub fn subtitle_background() -> SubtitleBackground { SubtitleBackgroundPref::live() }
+pub fn restore_subtitle_background(background: SubtitleBackground) { restore_live::<SubtitleBackgroundPref>(background) }
+/// [`select_subtitle_size`] for the box behind the caption.
+pub fn select_subtitle_background(background: SubtitleBackground, reply: Option<Sender<bool>>) {
+    choose::<SubtitleBackgroundPref>(background, How::Optimistic(reply));
 }
 
 pub fn hdr_overlay_brightness() -> HdrOverlayBrightness { HdrOverlayBrightnessPref::live() }

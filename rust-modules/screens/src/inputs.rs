@@ -40,7 +40,7 @@ pub struct ScreenInputs {
     pub session: Arc<Session>,
     pub settled: bool,
     pub visible_generation: u64,
-    /// Advances only when the host publishes different screen-visible facts.
+    /// Advances only when the host publishes different screen-visible facts, except `watch_party`, which pages read each tick.
     pub revision: u64,
     pub profile: Arc<CurrentProfile>,
     pub current_server: ServerId,
@@ -52,25 +52,35 @@ pub struct ScreenInputs {
     /// A host-local semantic revision, independent of server-roster changes.
     pub grant_generation: u64,
     pub resolution_offered: bool,
+    /// Which receiver audio passthrough tier this platform offers (`None` hides the Settings row).
+    pub receiver_offer: plx_os::tv::sound::ReceiverOffer,
     /// The playback backends the platform composed, as the session was told them at boot. A host
     /// that never publishes the set (a cold or controlled one) keeps today's `FEED`, so nothing a
     /// screen draws changes unless a live host says no driver is composed.
     pub backends: plx_media::route::BackendSet,
-    /// Fork Nuvio: whether the Nuvio shim may offer P2P (torrent) sources. It is an install
-    /// policy the bridge publishes with the other frame inputs; a screen never reads the shim's
-    /// process-global registry itself.
+    /// Fork Nuvio: whether the Nuvio shim may offer P2P (torrent) sources.
     pub p2p_enabled: bool,
+    /// Whether ambient hero preview autoplay on Detail is permitted (defaults `true`).
+    pub allow_preview: bool,
+    /// Optional host-extension row to display in Account menu and Settings root.
+    pub extension_menu_row: Option<crate::registry::ExtensionMenuRow>,
+    /// What the television's own subtitle face draws, as the app read it at boot.
+    pub system_face: Option<plx_media::player::text_style::Drawn>,
+    pub watch_party: Arc<plx_appkit::watch_party::PartyView>,
+    pub update: plx_data::update_check::UpdateView,
+    pub update_check_offered: bool,
 }
 impl Default for ScreenInputs {
     fn default() -> Self {
         Self { session: Arc::new(Session::default()), settled: false, visible_generation: 0, revision: 0,
             profile: Arc::new(CurrentProfile { user: None, generation: 0, stamp: String::new() }),
             current_server: ServerId::UNSET, servers: Default::default(), deletable: Default::default(), grants: Arc::new(GrantInputs::default()),
-            grant_generation: 0, resolution_offered: false, backends: plx_media::route::BackendSet::FEED, runtime_policy: RuntimePolicy::default(), preferences: None,
+            grant_generation: 0, resolution_offered: false, receiver_offer: plx_os::tv::sound::ReceiverOffer::None, backends: plx_media::route::BackendSet::FEED, runtime_policy: RuntimePolicy::default(), preferences: None,
             install_language: Default::default(), running_language: Default::default(), player_presentation: Default::default(),
-            // Fork Nuvio: P2P is opt-out, so a cold/controlled host draws the same On row as a
-            // live install that has never disabled it.
-            p2p_enabled: true }
+            p2p_enabled: true,
+            allow_preview: true, extension_menu_row: None,
+            system_face: None, watch_party: Default::default(),
+            update: Default::default(), update_check_offered: false }
     }
 }
 /// **Did a setting a page draws from move since the page last held it?** Settings changes a
@@ -110,11 +120,15 @@ impl ScreenInputs {
             && self.servers == other.servers
             && self.deletable == other.deletable
             && self.resolution_offered == other.resolution_offered
+            && self.receiver_offer == other.receiver_offer
             && self.backends == other.backends
-            // Fork Nuvio: the Playback P2P row is drawn from this input, so a policy change
-            // has to rebuild the page rather than be missed as an invisible fact.
             && self.p2p_enabled == other.p2p_enabled
+            && self.allow_preview == other.allow_preview
+            && self.extension_menu_row == other.extension_menu_row
+            && self.system_face == other.system_face
             && self.grant_generation == other.grant_generation
+            && self.update == other.update
+            && self.update_check_offered == other.update_check_offered
             && self.profile.generation == other.profile.generation
             && self.profile.stamp == other.profile.stamp
             && match (&self.profile.user, &other.profile.user) {
@@ -153,11 +167,16 @@ pub(crate) fn capture_fixture() -> ScreenInputs {
         revision: { let (cache, profile) = session::screen_input_revision(); cache.wrapping_add(profile) },
         profile: session::current_snapshot(),
         current_server: plx_plex::plex::current_server(), servers: Arc::new(servers), deletable: Default::default(), grant_generation: grant::revision(),
-        resolution_offered: plx_os::tv::device::ui_resolution_offered(), runtime_policy: RuntimePolicy::default(),
+        resolution_offered: plx_os::tv::device::ui_resolution_offered(), receiver_offer: plx_os::tv::sound::ReceiverOffer::None, runtime_policy: RuntimePolicy::default(),
         install_language: plx_os::i18n::saved_preference(), running_language: plx_os::i18n::current().preference(), player_presentation: Default::default(),
         backends: plx_media::route::BackendSet::FEED,
-        // Fork Nuvio: fixture hosts draw the same default P2P policy as a live install.
         p2p_enabled: true,
+        allow_preview: true,
+        extension_menu_row: None,
+        system_face: None,
+        watch_party: Default::default(),
+        update: Default::default(),
+        update_check_offered: !plx_base::paths::is_store_install(),
         preferences: crate::registry::captions::TEST_UNDER_POSTERS.with(|cell| cell.get()).map(|setting|
             session::ProfilePrefs { under_posters: Some(setting), ..Default::default() }) }
 }
@@ -184,4 +203,18 @@ pub(crate) fn no_driver_fixture() -> &'static ScreenInputs {
 #[cfg(test)]
 pub(crate) fn publication_fixture() -> &'static ScreenInputs {
     Box::leak(Box::new(capture_fixture()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_event_is_not_a_fact_the_settings_pages_rebuild_on() {
+        let quiet = ScreenInputs::default();
+        let party = plx_appkit::watch_party::PartyView { code: "K7M-Q2X".to_owned(), ..Default::default() };
+        let room = ScreenInputs { watch_party: Arc::new(party), ..ScreenInputs::default() };
+        assert_eq!(quiet.session_key(), room.session_key());
+        assert!(quiet.same_facts(&room), "Preferences and the pickers rebuild, and snap their scroll, on same_facts");
+    }
 }

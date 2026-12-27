@@ -770,6 +770,11 @@ pub(crate) fn stop_p2p_service() {
         stop_torrentengine();
         P2P_SHUTDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // Fork Nuvio: a host sim boot that opted into the engine must stop it on teardown too.
+    #[cfg(all(feature = "sim", feature = "devtriggers"))]
+    if plx_base::devtrig::flag("nuvioengine") {
+        plx_stremio::torrentengine::stop_engine();
+    }
 }
 
 pub(super) fn apply_deferred_capture(rec: &mut super::recorder::Recplay,
@@ -1107,6 +1112,8 @@ pub(crate) unsafe fn construct(
     // once plain and once as the app, and logs each full outcome (`toast-probe …`).
     #[cfg(feature = "devtriggers")]
     crate::dev::scenarios::toast_probe::arm_at_boot();
+    #[cfg(feature = "devtriggers")]
+    crate::dev::scenarios::updater_probe::arm_at_boot();
     #[cfg(feature = "devtriggers")]
     crate::dev::scenarios::arm_hud_text_metrics();
     // dev: /tmp/plxnative-clockfact=nokey|keychanged|engaged[:<year>] — plants a wrong-clock fact
@@ -1585,7 +1592,7 @@ pub(crate) unsafe fn construct(
     #[cfg(feature = "devtools")]
     let buffer_flip_count = 0u8;
 
-    // All that is left of `HeldKey` on the loop's side (phase 10) — see `App::down_sym`.
+    // All that is left of the loop's old `HeldKey` (phase 10, not `appkit::held_key`'s) — see `App::down_sym`.
     let down_sym = 0u32;
     // Item 13: rate-limits a hardware auto-repeat forwarded into the Settings family, which is
     // owned by the dispatcher since phase 5b — so the gate is applied at the loop's hand-over,
@@ -1594,7 +1601,10 @@ pub(crate) unsafe fn construct(
     // deferred press's liveness beat, and nothing else since phase 12).
     let modal_repeat = RepeatGate::IDLE;
     let marker_tried = false; // dev: the /tmp/plxnative-marker jump has been resolved
-    let player = plx_media::player::machine::Player::new();
+    let mut player = plx_media::player::machine::Player::new();
+    if !plx_os::tv::native_video::repair_supported() {
+        player.repair = plx_media::player::machine::RepairAttempt::unavailable();
+    }
     // The token stops being an argument here and becomes a field. `PlayerAdapter::new` CONSUMES
     // it, so the adapter is the only thing in the process that holds one, and a `&mut` to it is
     // what every native-session call now asks for. See `player::adapter`.
@@ -1757,6 +1767,7 @@ pub(crate) unsafe fn construct(
     let hud = super::run::boot_hud(&mut bridge, controlled);
     // End the bootstrap capability before moving its physical owners into App.
     drop(bridge);
+    let extension = super::take_pending_extension();
     let mut app = App {
         home_one_poster,
         platform,
@@ -1777,6 +1788,7 @@ pub(crate) unsafe fn construct(
         buffer_flip_count,
         down_sym,
         modal_repeat,
+        held_direction: HeldDirection::IDLE,
         diagnostics: crate::app::diagnostics::Diagnostics::default(),
         lab_toast: Default::default(),
         player,
@@ -1784,6 +1796,10 @@ pub(crate) unsafe fn construct(
         repause_at,
         decoder_parked: false,
         foreground_retry: None,
+        extension,
+        pending_ext_actions: Vec::new(),
+        pending_extension_play: None,
+        extension_resume_pending: false,
 
         last_route_reported,
         ptr,
@@ -1891,6 +1907,7 @@ pub(crate) unsafe fn construct(
             content_boot: None,
             play_tried,
             play_await: None,
+            play_resume_ns: None,
             menu_tried,
             menupick_tried,
             menupick_target,
@@ -1941,6 +1958,9 @@ pub(crate) unsafe fn construct(
     // the event log says whether this boot's person and Watchlist reads reach a stand-in, the real
     // provider, or nothing, before any request is made.
     plx_plex::plex::account::announce_discover();
+    if !controlled {
+        app.extension.on_boot(app.platform.services());
+    }
     if controlled {
         let initial = app.snapshot_init().expect("controlled constructor retains initial inputs");
         initial.validate().map_err(|reason| { log(&format!("rec: REFUSED — {reason}")); Exit::refused(1) })?;

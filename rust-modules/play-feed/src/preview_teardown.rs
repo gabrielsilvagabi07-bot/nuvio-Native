@@ -216,6 +216,7 @@ mod tests {
             _: &plx_playback_contract::subtitle::Anchor, _: &mut Option<i64>, _: &dyn Fn(i64) -> i64,
             _: &dyn Fn() -> i64, _: &dyn Fn() -> (i64, i64),
             _: &dyn Fn() -> plx_playback_contract::subtitle::CaptionRetention, _: &dyn Fn(i64),
+            _: &dyn Fn(i64),
         ) -> crate::side_reader::RunEnd { crate::side_reader::RunEnd::Stopped }
         fn desired_sub_idx(&self) -> i32 { -1 }
         fn request_subtitle(&self, _: i32) {}
@@ -225,6 +226,7 @@ mod tests {
     const HOOKS: crate::native_executor::NativeHooks = crate::native_executor::NativeHooks {
         prepare: crate::native_executor::PrepareHooks {
             sink, on_exported_window_create: || {}, load_refusal_latch: 0,
+            receiver_lease_refused_latch: 0, receiver_seam_unavailable_latch: 0,
             side_reader_job: &NoSideJob,
         },
         launch: crate::native_executor::LaunchHooks {

@@ -9,12 +9,12 @@
 //! T-live and T-settings sit in media (`route/prefs_tests.rs`), where the lists they hold to these
 //! descriptors are declared.
 use super::prefs::{Descriptor, Fallback, ListRow, Parse, ProfileMemory, Row, Scope, Setting, SettingsWrite, DESCRIPTORS};
-use super::prefs::{DolbyVisionModePref, InstantDpadSeekingPref, RemoteControlPref, UriEnginePref, AudioEnhancementsPref, AutoSignInPref, DeckPressPref, UnderPostersPref, DirectPlayModePref, LastHeroBlurPref, AudioConversionPref, // Fork Nuvio: AudioConversionPref for the fork's audio-conversion row
+use super::prefs::{DolbyVisionModePref, InstantDpadSeekingPref, ReceiverAudioPref, RemoteControlPref, UriEnginePref, AudioEnhancementsPref, AutoSignInPref, DeckPressPref, UnderPostersPref, DirectPlayModePref, LastHeroBlurPref, AudioConversionPref, // Fork Nuvio: AudioConversionPref for the fork's audio-conversion row
     LastLibraryRow, LibraryOrderRow, LibraryViewsRow, NextEpisodeModePref, PlaintextConsentRow, QualityPref, ServerKeyPinsRow,
     HdrOverlayBrightnessPref, SkipIntervalPref, SubtitleOffsetsPref, SubtitlePositionPref, SubtitleSizePref, SubtitleTonePref, VersionChoicesPref,
     HoldHintTaughtPref, HudEndTimePref, TrailerAutoplayPref, DetailAutoplayPref, UiResolutionPref};
 use super::{
-    DetailAutoplay, DolbyVisionMode, InstantDpadSeeking, RemoteControl, UriEngine, CanonicalSessionPreferences, DeckPress, UnderPosters, UnderPostersLadder, DetailPart, DetailParts, DirectPlayMode, LastLibrary, LibraryOrder, LibraryViews, NextEpisodeMode, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
+    DetailAutoplay, DolbyVisionMode, InstantDpadSeeking, ReceiverAudio, RemoteControl, UriEngine, CanonicalSessionPreferences, DeckPress, UnderPosters, UnderPostersLadder, DetailPart, DetailParts, DirectPlayMode, LastLibrary, LibraryOrder, LibraryViews, NextEpisodeMode, AudioConversion, // Fork Nuvio: AudioConversion for the fork's audio-conversion row
     PlaintextChoice, PlaintextConsent, PlaybackQuality, Preferences, ServerKeyPin, Session, SkipInterval,
     HdrOverlayBrightness, HoldHintTaught, SubtitleOffsetEntry, VersionChoiceEntry, SubtitlePosition, SubtitleSize, SubtitleTone, UiResolution,
 };
@@ -106,12 +106,17 @@ fn every_marker_names_its_own_field() {
     check_row::<DirectPlayModePref>(DirectPlayMode::Forced);
     check_row::<SubtitleTonePref>(SubtitleTone::Grey);
     check_row::<SubtitleSizePref>(SubtitleSize::Large);
-    check_row::<SubtitlePositionPref>(SubtitlePosition::High);
+    check_row::<super::AutomaticForcedSubtitlesPref>(true);
+    check_row::<SubtitlePositionPref>(SubtitlePosition::HIGH);
+    check_row::<crate::plex::session::SubtitleFontPref>(crate::plex::session::SubtitleFont::Arimo);
+    check_row::<crate::plex::session::SubtitleEdgePref>(crate::plex::session::SubtitleEdge::DropShadow);
+    check_row::<crate::plex::session::SubtitleBackgroundPref>(crate::plex::session::SubtitleBackground::Translucent);
     check_row::<HdrOverlayBrightnessPref>(HdrOverlayBrightness::Half);
     check_row::<NextEpisodeModePref>(NextEpisodeMode::Off);
     check_row::<SkipIntervalPref>(SkipInterval::Seconds30);
     check_row::<InstantDpadSeekingPref>(InstantDpadSeeking::On);
     check_row::<UriEnginePref>(UriEngine::On);
+    check_row::<ReceiverAudioPref>(ReceiverAudio::DtsCore);
     check_row::<DolbyVisionModePref>(DolbyVisionMode::Off);
     check_row::<AudioConversionPref>(AudioConversion::Ac3Surround); // Fork Nuvio: the fork's audio-conversion row
     check_row::<super::IntroSkipPref>(super::MarkerSkipMode::Automatic);
@@ -129,7 +134,7 @@ fn every_marker_names_its_own_field() {
     check_row::<LastHeroBlurPref>(Some([[0.5, 0.25, 0.125]; 4]));
     check_row::<UiResolutionPref>(UiResolution::Hd720);
     check_row::<HoldHintTaughtPref>(HoldHintTaught { card: true, pill: false });
-    // The table lists exactly these twenty-five `Setting` rows, the five list rows below, the four
+    // The table lists exactly these thirty `Setting` rows, the five list rows below, the four
     // memory-door rows (`TrackMemoryPref`, whose field check is
     // `track_memory_tests::the_list_row_names_its_own_field`, `RecentChannelsPref`, checked by
     // `recent_channels_tests::the_list_row_names_its_own_field_and_is_account_bound`, `SubtitleOffsetsPref`, checked by
@@ -137,7 +142,7 @@ fn every_marker_names_its_own_field() {
     // `the_version_choices_row_names_its_own_field`) and the per-profile record list
     // (`ProfilePrefsPref`, `profile_prefs_tests::nothing_picked_serializes_to_no_key`): a row needs
     // its line in one of the four places.
-    assert_eq!(DESCRIPTORS.len(), 25 + 5 + 4 + 1 + 1, "plus `HudSelectionPref`, a `String` row checked by `profile_prefs_tests`"); // Fork Nuvio: +1 for the audio-conversion row
+    assert_eq!(DESCRIPTORS.len(), 30 + 5 + 4 + 1 + 1, "plus `HudSelectionPref`, a `String` row checked by `profile_prefs_tests`");
 }
 
 /// The list rows do what `check_row` proves for the `Copy` ones: the marker names its own field
@@ -239,7 +244,11 @@ fn the_declared_live_and_settings_facts_are_the_ones_main_has() {
         ("deck_press", Some(Confirm)),
         ("under_posters", Some(Confirm)),
         ("subtitle_size", Some(Optimistic)),
+        ("automatic_forced_subtitles", Some(Confirm)),
         ("subtitle_position", Some(Optimistic)),
+        ("subtitle_font", Some(Optimistic)),
+        ("subtitle_edge", Some(Optimistic)),
+        ("subtitle_background", Some(Optimistic)),
         ("hdr_overlay_brightness", Some(Optimistic)),
         ("subtitle_tone", Some(Optimistic)),
         ("audio_enhancements", None),
@@ -323,7 +332,8 @@ fn the_subtitle_offsets_row_names_its_own_field() {
     assert!(default_json.get("subtitle_offsets").is_none(), "an empty list writes no key: {default_json}");
     let mut p = Preferences::default();
     assert!(p.subtitle_offsets.upsert_with("u1", "", &("m".to_string(), "42".to_string()), |_| {
-        Some(SubtitleOffsetEntry { machine_id: "m".into(), rating_key: "42".into(), offset_ms: 1_500, extensions: Default::default() })
+        // Fork Nuvio: optional subtitle drift fields on SubtitleOffsetEntry.
+        Some(SubtitleOffsetEntry { machine_id: "m".into(), rating_key: "42".into(), offset_ms: 1_500, rate_ppm: 0, anchor_ms: 0, extensions: Default::default() })
     }));
     let body = serde_json::to_value(&p).unwrap();
     assert!(body["subtitle_offsets"].is_array(), "{body}");
@@ -373,12 +383,17 @@ fn garbage_fixtures() -> Vec<(&'static str, Vec<Value>)> {
         ("direct_play_mode", generic()),
         ("subtitle_tone", generic()),
         ("subtitle_size", generic()),
-        ("subtitle_position", generic()),
+        // A number is a VALID value for the position (its gap in px), so its garbage has none.
+        ("subtitle_position", vec![Value::Null, json!("zzz-not-a-spelling"), json!(-17), json!(1.5), json!(true), json!([1, "x"]), json!({"unexpected": 1})]),
+        ("subtitle_font", vec![Value::Null, json!("zzz-not-a-spelling"), json!(-17), json!(1.5), json!(true), json!([1, "x"]), json!({"unexpected": 1})]),
+        ("subtitle_edge", generic()),
+        ("subtitle_background", generic()),
         ("hdr_overlay_brightness", generic()),
         ("next_episode_mode", generic()),
         ("skip_interval", generic()),
         ("instant_dpad_seeking", generic()),
         ("uri_engine", generic()),
+        ("receiver_audio", generic()),
         ("dolby_vision_mode", generic()),
         ("audio_conversion", generic()), // Fork Nuvio: the fork's audio-conversion row
         ("intro_skip", generic()),
@@ -395,6 +410,7 @@ fn garbage_fixtures() -> Vec<(&'static str, Vec<Value>)> {
         ("trailer_autoplay", not_a_bool()),
         ("detail_autoplay", generic()),
         ("hud_end_time", not_a_bool()),
+        ("automatic_forced_subtitles", not_a_bool()),
         ("last_hero_blur", vec![Value::Null, json!("zzz"), json!(17), json!([1, "x"]), json!([[1, 2, 3]]), json!({"unexpected": 1})]),
         // A list's garbage is anything that is not an array; a mixed array is driven separately.
         ("plaintext_consent", not_a_list()),

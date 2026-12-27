@@ -1684,6 +1684,14 @@ fn donor_probe(result: Result<crate::shim_probe::ProbeInfo, String>) -> Option<c
     probe.subtitles = Vec::new();
     Some(probe)
 }
+/// One episode's background cast lookup. `Warming` keeps a repeat poll from spawning a
+/// second worker; `Ready(None)` settles an empty or failed lookup so the poll stops and
+/// the player keeps the show cast.
+#[derive(Clone)]
+enum EpisodeCastLeg {
+    Warming,
+    Ready(Option<Vec<Value>>),
+}
 
 pub struct Shim {
     home_rows: Mutex<shim_home_rows::HomeRows>,
@@ -1712,6 +1720,11 @@ pub struct Shim {
     /// Last play-read TMDB attempt per title (`fill_play_roles`'s network leg):
     /// a failing TMDB is retried at most once a minute per title, never per play.
     role_fill_attempts: Mutex<HashMap<(String, String), Instant>>,
+    /// The per-episode cast leg for the player's late-data poll. Keyed by
+    /// `(series, season, episode)`; each entry is warmed once in the background and holds
+    /// the merged regulars + guest-star `Role[]` (or `None` on a failed/empty lookup, which
+    /// leaves the show cast the playing leaf already carries).
+    episode_cast: Arc<Mutex<HashMap<(String, u32, u32), EpisodeCastLeg>>>,
     /// This shim's own facts-fill handle (see `shim_facts::FactsFill`): card rows ask it for
     /// a missing runtime/rating off the request path, and `addons_changed` resets its seen
     /// set. Owned per shim — there is no process-global worker — and under `cfg(test)` a
@@ -2867,6 +2880,58 @@ fn set_roles(row: &mut Value, cast: &[TmdbCast]) {
     if !roles.is_empty() {
         row["Role"] = Value::Array(roles);
     }
+}
+
+/// The episode's own cast — the show's regulars plus TMDB's guest stars for
+/// that episode, deduped by person id/name and capped at the twenty the detail shelf keeps.
+/// `None` when the lookup failed or the episode names nobody new: the player then keeps
+/// the show cast already on the playing leaf. Runs on the detached warm thread.
+fn tmdb_episode_cast_roles(
+    series: &str,
+    known_tmdb: Option<u64>,
+    season: u32,
+    episode: u32,
+    regulars: Vec<Value>,
+) -> Option<Vec<Value>> {
+    let client = TmdbClient::from_env()?;
+    let tmdb_id = match known_tmdb {
+        Some(id) => id,
+        None => match series.strip_prefix("tmdb:").and_then(|s| s.parse::<u64>().ok()) {
+            Some(id) => id,
+            None => client.series_id(series).ok().flatten()?,
+        },
+    };
+    let guests = client.episode_guest_stars(tmdb_id, season, episode).ok()?;
+    let mut roles: Vec<Value> = regulars.into_iter().take(20).collect();
+    let regular_count = roles.len();
+    let mut seen_ids: HashSet<i64> = roles
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+        .collect();
+    let mut seen_names: HashSet<String> = roles
+        .iter()
+        .filter_map(|r| r.get("tag").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    for guest in &guests {
+        let Some(role) = tmdb_role(guest) else { continue };
+        let id = role.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let name = role.get("tag").and_then(Value::as_str).unwrap_or("").to_string();
+        if (id != 0 && seen_ids.contains(&id)) || seen_names.contains(&name) {
+            continue;
+        }
+        if id != 0 {
+            seen_ids.insert(id);
+        }
+        seen_names.insert(name);
+        roles.push(role);
+    }
+    roles.truncate(20);
+    // Guests only land past the regulars; when there is no room for any of them the list
+    // is the show cast unchanged, so settle as None rather than churning the playing item.
+    if regular_count >= 20 || roles.len() <= regular_count {
+        return None;
+    }
+    Some(roles)
 }
 
 /// A TMDB crew department as a filmography tab's `(type, title)`. The three departments a viewer
@@ -5396,6 +5461,7 @@ impl Shim {
             metas,
             enrich: EnrichCache::open_with_store(store.clone(), dir.as_deref()),
             role_fill_attempts: Mutex::new(HashMap::new()),
+            episode_cast: Arc::new(Mutex::new(HashMap::new())),
             facts,
             subtitle_cache: crate::shim_subtitle_cache::SubtitleCache::open(store.clone()),
             addons_fp: Mutex::new(Some(initial_fp)),
@@ -5844,9 +5910,31 @@ impl Shim {
         format!("account_watch_pulled_at:{profile}")
     }
 
+    /// Whether a profile's account pull is wanted now: forced foreground revalidation bypasses the
+    /// TTL window, otherwise the ordinary due check applies.
+    fn watch_pull_wanted(now: i64, last: Option<i64>, ttl_secs: i64, force: bool) -> bool {
+        force || Self::watch_pull_due(now, last, ttl_secs)
+    }
+
+    /// Revalidate the account-backed shelves when the app comes back to the foreground: pull
+    /// Continue Watching past the relaunch window and re-read My List in the background, so edits
+    /// made on another device show up without waiting out either cache window. Both land
+    /// asynchronously; a real change moves the content generation Home already watches.
+    pub fn refresh_account_cloud(&self) {
+        if self.cfg.synthetic || !self.account.signed_in() {
+            return;
+        }
+        self.pull_account_watch_inner(true);
+        self.account.revalidate_saved_library(Arc::clone(&self.content_gen));
+    }
+
     /// Pull the account's resume points and merge them into the local watch state, so Continue
     /// Watching draws what another device played. Runs off the caller's thread.
     pub fn pull_account_watch(&self) {
+        self.pull_account_watch_inner(false);
+    }
+
+    fn pull_account_watch_inner(&self, force: bool) {
         // The generation whose deferred hold release this pull owes (armed before the
         // addon sink installed): every exit below finishes it, so the hold cannot
         // outlive the pull. `u64::MAX` when nothing armed it (the boot pull), and
@@ -5871,7 +5959,7 @@ impl Shim {
             .and_then(|s| s.get(plx_nuvio_store::Table::InstallPrefs, &stamp_key))
             .and_then(|b| String::from_utf8(b).ok())
             .and_then(|s| s.parse::<i64>().ok());
-        if !Self::watch_pull_due(now_secs(), last, WATCH_PULL_TTL.as_secs() as i64) {
+        if !Self::watch_pull_wanted(now_secs(), last, WATCH_PULL_TTL.as_secs() as i64, force) {
             self.finish_hold_pull(hold_gen);
             return;
         }
@@ -7828,6 +7916,90 @@ impl Shim {
         }
     }
 
+    /// The `(series, season, episode)` an episode ident names, when it carries both
+    /// numbers. `None` for a film, a series or a season row.
+    fn episode_cast_key(ident: &Ident) -> Option<(String, u32, u32)> {
+        let Ident::Episode { series, video } = ident else { return None };
+        let (season, episode) = episode_numbers(video);
+        let (season, episode) = (season?, episode?);
+        (season >= 0 && episode > 0).then(|| (series.clone(), season as u32, episode as u32))
+    }
+
+    /// The show's regular cast as `Role[]` JSON: the enriched TMDB roles when the detail
+    /// page (or an earlier play) warmed them, else the addon's names-only cast the episode
+    /// leaf already carries.
+    fn episode_regular_roles(&self, series: &str) -> Vec<Value> {
+        let Some(m) = self.metas.get("series", series) else { return Vec::new() };
+        let tmdb_id = m.moviedb_id.or_else(|| tmdb_content_number(series));
+        let rec = tmdb_id
+            .and_then(|id| self.canonical_record("series", id))
+            .or_else(|| {
+                let id = tmdb_id
+                    .map(|n| format!("tmdb:{n}"))
+                    .unwrap_or_else(|| series.to_string());
+                let id = self.canonical_key_for("series", &id);
+                self.enrich.get("series", &id)
+            });
+        if let Some(roles) = rec
+            .as_ref()
+            .and_then(|e| e.roles.as_ref())
+            .and_then(Value::as_array)
+        {
+            if !roles.is_empty() {
+                return roles.clone();
+            }
+        }
+        tags(&m.cast, true).as_array().cloned().unwrap_or_default()
+    }
+
+    /// Start the background TMDB episode-cast lookup once per episode. Detached so the
+    /// poll that triggers it never waits; the answer lands in `episode_cast` and the next
+    /// poll returns it. A failure or an episode with no guest stars settles as `None`, so
+    /// the player keeps the show cast.
+    fn warm_episode_cast_background(&self, ident: &Ident) {
+        let Some(key) = Self::episode_cast_key(ident) else { return };
+        {
+            let mut legs = self.episode_cast.lock().unwrap_or_else(|e| e.into_inner());
+            if legs.contains_key(&key) {
+                return;
+            }
+            legs.insert(key.clone(), EpisodeCastLeg::Warming);
+        }
+        let (series, season, episode) = key.clone();
+        let fail_key = key.clone();
+        let regulars = self.episode_regular_roles(&series);
+        let known_tmdb = self.metas.get("series", &series).and_then(|m| m.moviedb_id);
+        let map = Arc::clone(&self.episode_cast);
+        let guard = self.worker_guard();
+        let spawned = std::thread::Builder::new()
+            .name("pmsshim-episode-cast".into())
+            .spawn(move || {
+                let _guard = guard;
+                let roles = tmdb_episode_cast_roles(&series, known_tmdb, season, episode, regulars);
+                let mut legs = map.lock().unwrap_or_else(|e| e.into_inner());
+                legs.insert(key, EpisodeCastLeg::Ready(roles));
+            })
+            .is_ok();
+        if !spawned {
+            let mut legs = self.episode_cast.lock().unwrap_or_else(|e| e.into_inner());
+            legs.insert(fail_key, EpisodeCastLeg::Ready(None));
+            plx_base::eventlog::log("episode-cast: spawn refused; keeping the show cast");
+        }
+    }
+
+    /// The settled per-episode cast and whether the leg is done. A film or any non-episode
+    /// is complete immediately with no cast; an episode is complete once the warm settled
+    /// (including a failure, with no cast).
+    fn cached_episode_cast(&self, ident: &Ident) -> (Vec<Value>, bool) {
+        let Some(key) = Self::episode_cast_key(ident) else { return (Vec::new(), true) };
+        let legs = self.episode_cast.lock().unwrap_or_else(|e| e.into_inner());
+        match legs.get(&key) {
+            Some(EpisodeCastLeg::Ready(Some(roles))) => (roles.clone(), true),
+            Some(EpisodeCastLeg::Ready(None)) => (Vec::new(), true),
+            Some(EpisodeCastLeg::Warming) | None => (Vec::new(), false),
+        }
+    }
+
     /// Whether either marker leg still needs its background warm (cold, unclaimed,
     /// not warm-attempted) — the picker poll's cheap pre-check, so repeat polls
     /// skip even the `row()` duration lookup. Key computation needs only the ident
@@ -8718,7 +8890,7 @@ impl Shim {
                 role["filter"] = json!(format!("actor={}", tag_id(name)));
             }
             role["tagKey"] = json!(guid);
-            role["thumb"] = json!(thumb);
+            if !thumb.is_empty() { role["thumb"] = json!(thumb); }
             if profiles.len() >= 512 && !profiles.contains_key(&guid) {
                 profiles.clear();
             }
@@ -11486,7 +11658,23 @@ impl Shim {
     /// already in memory, so this never waits on addons or TMDB; the client re-reads the chosen
     /// episode later for its `Media`/versions, so no stream slot is touched here either.
     fn on_deck_row(&self, show_rk: RatingKey, m: &Meta) -> Option<Value> {
-        let candidates: Vec<crate::shim_on_deck::Candidate<'_>> = episodes_of(m)
+        let candidates = self.on_deck_candidates(m);
+        let (season, ep, video) = crate::shim_on_deck::pick(&candidates, &self.watch_sync.watch)?;
+        Some(self.episode_row(show_rk, m, season, ep, video))
+    }
+
+    /// The on-deck choice for a profile whose watch state has not been seated yet (a switch hold):
+    /// read that profile's durable rows for this show's episodes without touching the active one.
+    fn on_deck_row_for_profile(&self, show_rk: RatingKey, m: &Meta, profile: u32) -> Option<Value> {
+        let candidates = self.on_deck_candidates(m);
+        let keys: Vec<RatingKey> = candidates.iter().map(|c| c.rating_key).collect();
+        let snapshot = self.watch_sync.watch.watches_for(profile, &keys);
+        let (season, ep, video) = crate::shim_on_deck::pick_from_snapshot(&candidates, &snapshot)?;
+        Some(self.episode_row(show_rk, m, season, ep, video))
+    }
+
+    fn on_deck_candidates<'a>(&self, m: &'a Meta) -> Vec<crate::shim_on_deck::Candidate<'a>> {
+        episodes_of(m)
             .into_iter()
             .map(|(season, episode, video)| crate::shim_on_deck::Candidate {
                 season,
@@ -11494,9 +11682,7 @@ impl Shim {
                 rating_key: self.episode_key(&m.id, &video.id),
                 video,
             })
-            .collect();
-        let (season, ep, video) = crate::shim_on_deck::pick(&candidates, &self.watch_sync.watch)?;
-        Some(self.episode_row(show_rk, m, season, ep, video))
+            .collect()
     }
 
     /// The series meta behind a season/episode ident, with the show's ratingKey.
@@ -12334,7 +12520,7 @@ impl Shim {
         // cannot consult the outgoing profile's in-memory twins): a strictly newer
         // twin record wins over the kept entry — including an offset-0 twin (a remote
         // watched/cleared state), which drops the card instead of resurrecting it.
-        let in_progress = if hold.in_flight {
+        let mut in_progress = if hold.in_flight {
             in_progress
         } else {
             let mut kept: Vec<(RatingKey, Watch, Value)> = Vec::new();
@@ -12367,6 +12553,38 @@ impl Shim {
             }
             kept
         };
+        // A show whose episode just finished keeps a Continue Watching card,
+        // naming its next unwatched episode (the shim's OnDeck pick) instead of vanishing.
+        let mut shows_on_card: HashSet<String> = in_progress
+            .iter()
+            .filter_map(|(rk, _, _)| match self.keys.ident(*rk) {
+                Some(Ident::Episode { series, .. }) => Some(series),
+                _ => None,
+            })
+            .collect();
+        let finished = if hold.in_flight {
+            self.watch_sync.watch.recently_finished_for(hold.profile)
+        } else {
+            self.watch_sync.watch.recently_finished()
+        };
+        for (rk, w) in finished {
+            let Some(Ident::Episode { series, .. }) = self.keys.ident(rk) else { continue };
+            if !shows_on_card.insert(series.clone()) {
+                continue;
+            }
+            let Some(meta) = self.metas.get("series", &series) else { continue };
+            let show_rk = self.keys.key_of(&Ident::Title { type_: "series".into(), id: series });
+            let row = if hold.in_flight {
+                self.on_deck_row_for_profile(show_rk, &meta, hold.profile)
+            } else {
+                self.on_deck_row(show_rk, &meta)
+            };
+            let Some(row) = row else { continue };
+            let Some(next_rk) = row["ratingKey"].as_str().and_then(|s| s.parse::<RatingKey>().ok()) else { continue };
+            let next = Watch { last_viewed_at: w.last_viewed_at, ..Default::default() };
+            in_progress.push((next_rk, next, row));
+        }
+        in_progress.sort_by_key(|(_, w, _)| -w.last_viewed_at);
         // A real PMS hub lists ONE episode per show. The client's cross-server grouping
         // (`stores::deck_group`) is a no-op with the shim's single server, so collapse here instead:
         // `in_progress()` is already sorted newest-first, so the first episode of a show wins and
@@ -14137,6 +14355,11 @@ impl Shim {
                     crate::shim_source_format::apply(&mut row, source, &format, template.as_ref());
                     row
                 }).collect();
+                // The per-episode cast leg, warmed in the background and read
+                // cache-only here so the poll never waits. A non-episode (or a failed/empty
+                // lookup) is complete with no cast, leaving the show cast the player opened with.
+                self.warm_episode_cast_background(&ident);
+                let (episode_cast, cast_complete) = self.cached_episode_cast(&ident);
                 Response::json(&json!({"ratingKey": rk.0, "complete": done,
                     "subtitlesComplete": subs_done, "subtitlesFaulted": subs_faulted,
                     "faulted": faulted, "failed": failed, "retryAfterMs": retry_after_ms,
@@ -14144,6 +14367,7 @@ impl Shim {
                     "streams": summaries,
                     "coloredDescriptions": colored,
                     "frostedGlass": glass,
+                    "cast": episode_cast, "castComplete": cast_complete,
                     "subtitles": subs.iter().map(|s| json!({
                         "id": s.id, "lang": s.lang, "title": s.title, "selected": s.selected,
                         "key": format!("/library/streams/{}.srt", s.id), "codec": "srt"
@@ -15221,7 +15445,7 @@ impl Shim {
                 &container(json!({"Stream": [], "error": "subtitle search failed"})),
             );
         }
-        let want = req.q("language").unwrap_or("").trim().to_ascii_lowercase();
+        let want = shim_media::lang_key(req.q("language").unwrap_or(""));
         let mut hits = builtin.unwrap_or_default();
         let mut seen: HashSet<String> = hits.iter().map(|s| s.url.clone()).collect();
         for sub in own.rows {
@@ -15454,8 +15678,14 @@ impl Shim {
                 Some(12 << 20),
                 None,
             ) {
+                // Some image providers reply 200 with HTML or JSON on a miss. Passing
+                // that to the renderer permanently poisons the card instead of trying
+                // the original URL or the alternate poster.
                 if r.ok() && !r.body.is_empty() {
-                    let content_type = sniff_image(&r.body);
+                    let Some(content_type) = artwork_type(&r.body) else {
+                        status = 502;
+                        continue;
+                    };
                     return Response::bytes(200, content_type, r.body);
                 }
                 status = r.status.max(400);
@@ -15480,6 +15710,16 @@ fn metadata_art(local: &str) -> Option<(&str, &str)> {
             Some((rk, kind))
         }
         _ => None,
+    }
+}
+
+fn artwork_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+    {
+        Some(sniff_image(bytes))
+    } else {
+        None
     }
 }
 
@@ -19085,6 +19325,14 @@ mod playback_regressions {
     }
 
     #[test]
+    fn invalid_provider_payloads_do_not_block_the_artwork_fallback() {
+        assert_eq!(artwork_type(b"<html>rate limited"), None);
+        assert_eq!(artwork_type(b"{}"), None);
+        assert_eq!(artwork_type(b"RIFFabcdWEBPdata"), Some("image/webp"));
+        assert_eq!(artwork_type(b"\xff\xd8\xffdata"), Some("image/jpeg"));
+    }
+
+    #[test]
     fn photo_endpoint_passes_through_source_image_bytes() {
         use std::io::{Read, Write};
         plx_net::net::global_init();
@@ -20468,6 +20716,45 @@ mod account_progress_tests {
         *shim.torrent_server.write().unwrap() = Some("http://127.0.0.1:11470".into());
         let _ = shim.ranked(rk, &ident, Some(5400), Duration::ZERO, false);
         assert_eq!(computes(&slot), 5, "changed torrent_server re-ranks");
+    }
+
+    /// A title played first from source A and then from source B must resume B, including the
+    /// same torrent file index, rather than falling back to A or the top-ranked source C. The
+    /// store's own test (`last_stream_survives_a_reopen_and_clears_with_the_resume_point`) covers
+    /// that the fingerprint survives an app restart; this covers the ranking used on resume.
+    #[test]
+    fn the_latest_played_source_file_wins_on_resume_if_still_offered() {
+        let hash_a = "a".repeat(40);
+        let hash_b = "b".repeat(40);
+        let hash_c = "c".repeat(40);
+        let mut a = cache_stream("a", "https://x/a.mkv");
+        a.info_hash = Some(hash_a.clone());
+        let mut b = cache_stream("b", "https://x/b.mkv");
+        b.info_hash = Some(hash_b.clone());
+        b.file_idx = Some(2);
+        let mut c = cache_stream("c", "https://x/c.mkv");
+        c.info_hash = Some(hash_c.clone());
+        let (shim, rk, ident, _slot) = ranked_cache_fixture(vec![a, b, c]);
+        shim.watch_sync.watch.progress(rk, 60_000, 3_600_000, None);
+
+        shim.watch_sync.watch.set_last_stream(
+            rk,
+            LastStream { addon: "Torrentio".into(), info_hash: Some(hash_a.clone()), file_idx: Some(0), ..Default::default() },
+        );
+        let first = shim.ranked(rk, &ident, None, Duration::ZERO, false);
+        assert_eq!(first.streams[0].1.stream.info_hash.as_deref(), Some(hash_a.as_str()));
+
+        shim.watch_sync.watch.set_last_stream(
+            rk,
+            LastStream { addon: "Torrentio".into(), info_hash: Some(hash_b.clone()), file_idx: Some(2), ..Default::default() },
+        );
+        let resumed = shim.ranked(rk, &ident, None, Duration::ZERO, false);
+        assert_eq!(
+            resumed.streams[0].1.stream.info_hash.as_deref(),
+            Some(hash_b.as_str()),
+            "the latest played source wins over the earlier one and the normal ranking"
+        );
+        assert_eq!(resumed.streams[0].1.stream.file_idx, Some(2), "and keeps its file index");
     }
 
     /// **A Part request (the seek-reopen path) resolves the same first playable
@@ -27795,6 +28082,21 @@ mod subtitle_search_tests {
         );
     }
 
+    #[test]
+    fn the_search_folds_the_asked_language_like_the_subtitle_tags() {
+        let backend = Arc::new(SearchBackend::default());
+        let shim = Arc::new(Shim::new(backend.clone(), Config::default()));
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        for language in ["eng", "English", "en-US"] {
+            let response = shim.handle(&request("GET", &search_path(rk), &[("language", language)]));
+            assert_eq!(response.status, 200, "language={language}");
+            let body = body(&response);
+            let streams = body["MediaContainer"]["Stream"].as_array().unwrap();
+            assert_eq!(streams.len(), 1, "language={language} must find the English row");
+            assert_eq!(streams[0]["languageCode"], "eng");
+        }
+    }
+
     /// A series is searched by the EPISODE's video id (`tt…:S:E`), which is what OpenSubtitles v3
     /// indexes; asking for the show would return the show's own subtitles, not this episode's.
     #[test]
@@ -28319,6 +28621,173 @@ mod compatibility_surface_tests {
         assert_eq!(mc["Metadata"][0]["OnDeck"]["Metadata"]["index"], 2);
     }
 
+    /// Finishing S2E3 drops its resume point, but the show's Continue Watching card should move
+    /// to the next unwatched episode (S2E4) instead of disappearing.
+    #[test]
+    fn continue_watching_promotes_the_next_episode_after_a_finished_one() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-next",
+            Arc::new(Meta {
+                id: "show-next".into(),
+                type_: "series".into(),
+                name: "Next Show".into(),
+                videos: vec![
+                    Video { id: "show-next:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-next:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-next", "show-next:2:3");
+        let ep4 = shim.episode_key("show-next", "show-next:2:4");
+        let _clean = Unwatch(Arc::clone(&shim), ep3);
+        shim.watch_sync.watch.progress(ep3, 950_000, 1_000_000, Some(json!({"ratingKey": ep3.to_string()})));
+        let hub = shim.continue_hub(5, None);
+        let rows = hub["Metadata"].as_array().unwrap();
+        let next = rows
+            .iter()
+            .find(|r| r["ratingKey"] == ep4.to_string())
+            .unwrap_or_else(|| panic!("S2E4 should be the show's Continue Watching card: {rows:?}"));
+        assert_eq!(next["parentIndex"], 2);
+        assert_eq!(next["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+    }
+
+    /// An in-progress episode still owns the show's Continue Watching card; the finished
+    /// predecessor must not add a second next-episode row for the same show.
+    #[test]
+    fn continue_watching_prefers_an_in_progress_episode_over_the_finished_predecessor() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-progress",
+            Arc::new(Meta {
+                id: "show-progress".into(),
+                type_: "series".into(),
+                name: "Progress Show".into(),
+                videos: vec![
+                    Video { id: "show-progress:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-progress:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                    Video { id: "show-progress:2:5".into(), title: Some("Fifth".into()), season: Some(2), episode: Some(5), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-progress", "show-progress:2:3");
+        let ep4 = shim.episode_key("show-progress", "show-progress:2:4");
+        let ep5 = shim.episode_key("show-progress", "show-progress:2:5");
+        let _clean3 = Unwatch(Arc::clone(&shim), ep3);
+        let _clean4 = Unwatch(Arc::clone(&shim), ep4);
+        let _clean5 = Unwatch(Arc::clone(&shim), ep5);
+        shim.watch_sync.watch.progress(ep3, 950_000, 1_000_000, Some(json!({"ratingKey": ep3.to_string()})));
+        shim.watch_sync.watch.progress(ep4, 120_000, 1_000_000, Some(json!({
+            "ratingKey": ep4.to_string(), "index": 4, "parentIndex": 2,
+        })));
+        let rows = shim.continue_rows(None);
+        let matching: Vec<&Value> = rows
+            .iter()
+            .filter(|r| r["ratingKey"] == ep4.to_string() || r["ratingKey"] == ep5.to_string())
+            .collect();
+        assert_eq!(matching.len(), 1, "one card per show, never a finished-episode duplicate: {rows:?}");
+        assert_eq!(matching[0]["ratingKey"], ep4.to_string(), "the in-progress episode wins");
+        assert_eq!(matching[0]["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+    }
+
+    /// Finishing the last episode leaves no next episode, so the show drops out of Continue
+    /// Watching instead of keeping a phantom card.
+    #[test]
+    fn continue_watching_drops_a_show_after_its_last_episode_finishes() {
+        let _watch_rows = watch_rows_serial();
+        let shim = shim();
+        shim.metas.insert(
+            "series",
+            "show-final",
+            Arc::new(Meta {
+                id: "show-final".into(),
+                type_: "series".into(),
+                name: "Final Show".into(),
+                videos: vec![
+                    Video { id: "show-final:1:1".into(), title: Some("Only".into()), season: Some(1), episode: Some(1), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let only = shim.episode_key("show-final", "show-final:1:1");
+        let _clean = Unwatch(Arc::clone(&shim), only);
+        shim.watch_sync.watch.progress(only, 950_000, 1_000_000, Some(json!({"ratingKey": only.to_string()})));
+        let rows = shim.continue_rows(None);
+        assert!(
+            rows.iter().all(|r| r["ratingKey"] != only.to_string()),
+            "the finished episode is gone: {rows:?}"
+        );
+        assert!(
+            rows.iter().all(|r| r["grandparentTitle"] != "Final Show" && r["title"] != "Only"),
+            "no next episode exists, so the show drops out: {rows:?}"
+        );
+    }
+
+    /// The incoming profile's finished history drives the promoted next-episode card while a
+    /// profile-switch hold is up, even though the watch state has not switched yet.
+    #[test]
+    fn continue_watching_hold_promotes_the_next_episode_from_the_incoming_profile() {
+        let _watch_rows = watch_rows_serial();
+        let store = temp_test_store();
+        let _ = store.remove(plx_nuvio_store::Table::Watch, "state:2");
+        let shim = Arc::new(Shim::new(Arc::new(CatalogBackend), Config {
+            store: Some(store.clone()),
+            ..Config::default()
+        }));
+        shim.metas.insert(
+            "series",
+            "show-hold",
+            Arc::new(Meta {
+                id: "show-hold".into(),
+                type_: "series".into(),
+                name: "Hold Show".into(),
+                videos: vec![
+                    Video { id: "show-hold:2:3".into(), title: Some("Third".into()), season: Some(2), episode: Some(3), ..Default::default() },
+                    Video { id: "show-hold:2:4".into(), title: Some("Fourth".into()), season: Some(2), episode: Some(4), ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+        );
+        let ep3 = shim.episode_key("show-hold", "show-hold:2:3");
+        let ep4 = shim.episode_key("show-hold", "show-hold:2:4");
+        let k = ep3.to_string();
+        let file = json!({
+            "items": {
+                k.clone(): {
+                    "offset_ms": 0, "duration_ms": 600_000,
+                    "last_viewed_at": 1_700_000_100, "view_count": 1, "last_stream": null
+                }
+            },
+            "rows": { k: { "ratingKey": ep3.to_string(), "title": "Third", "type": "episode", "librarySectionID": 2 } },
+            "account_keys": {}
+        });
+        store.put(
+            plx_nuvio_store::Table::Watch,
+            "state:2",
+            &serde_json::to_vec(&file).unwrap(),
+        ).unwrap();
+
+        shim.invalidate_for_profile_switch("nuvio-profile-2");
+        assert!(shim.switching_profiles(), "premise: the incoming profile hold is up");
+        let rows = shim.continue_rows(None);
+        let next = rows
+            .iter()
+            .find(|r| r["ratingKey"] == ep4.to_string())
+            .unwrap_or_else(|| panic!("S2E4 should follow the incoming profile's finished S2E3: {rows:?}"));
+        assert_eq!(next["parentIndex"], 2);
+        assert_eq!(next["index"], 4);
+        assert!(rows.iter().all(|r| r["ratingKey"] != ep3.to_string()), "the finished episode is gone");
+        let _ = store.remove(plx_nuvio_store::Table::Watch, "state:2");
+    }
+
     #[test]
     fn a_show_keyed_queue_selects_the_requested_episode_with_its_predecessors() {
         let _watch_rows = watch_rows_serial();
@@ -28442,6 +28911,8 @@ mod watch_pull_window_tests {
         // the only way the window ever re-stamps to a sane value.
         assert!(Shim::watch_pull_due(1000, Some(1000 + ttl), ttl), "a future stamp is due");
         assert!(Shim::watch_pull_due(1000, Some(i64::MAX / 2), ttl), "an absurd future stamp is due");
+        assert!(Shim::watch_pull_wanted(1000 + ttl - 1, Some(1000), ttl, true), "foreground force bypasses the window");
+        assert!(!Shim::watch_pull_wanted(1000 + ttl - 1, Some(1000), ttl, false));
         assert_eq!(Shim::watch_pull_stamp_key(3), "account_watch_pulled_at:3");
     }
 
@@ -29319,5 +29790,186 @@ mod slice4_tests {
             .collect();
         assert_eq!(titles, vec!["Movie 0", "Show 0", "Movie 1", "Show 1", "Movie 2"]);
         assert_eq!(shim.handoff_state.cards.lock().unwrap().len(), 5, "only kept hits were built");
+    }
+}
+
+#[cfg(test)]
+mod nuvio_account_routes_tests {
+    use super::*;
+    use crate::shim_fake::FakeBackend;
+
+    fn request(method: &str, path: &str, query: &[(&str, &str)]) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: query.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        }
+    }
+
+    fn shim_with_session(profile_id: &str) -> Arc<Shim> {
+        let store = crate::shim_store::test_store();
+        let session = json!({
+            "access_token": "token",
+            "refresh_token": "refresh",
+            "user_id": "user",
+            "expires_at_unix": 4_102_444_800u64,
+            "profile_id": profile_id,
+        });
+        store.put(
+            plx_nuvio_store::Table::AccountSession,
+            "session",
+            &serde_json::to_vec(&session).unwrap(),
+        ).unwrap();
+        Arc::new(Shim::new(Arc::new(FakeBackend), Config { store: Some(store), ..Config::default() }))
+    }
+
+    fn signed_out_shim() -> Arc<Shim> {
+        Arc::new(Shim::new(Arc::new(FakeBackend), Config::default()))
+    }
+
+    #[test]
+    fn signed_out_profile_routes_refuse_and_library_answers_signed_out() {
+        let shim = signed_out_shim();
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        for (method, path) in [
+            ("GET", "/nuvio/profiles"),
+            ("POST", "/nuvio/profiles"),
+            ("POST", "/nuvio/profiles/2/delete"),
+        ] {
+            assert_eq!(shim.handle(&request(method, path, &[])).status, 503, "{method} {path}");
+        }
+        let library = shim.handle(&request("GET", "/nuvio/library", &[("ratingKey", &rk.0.to_string())]));
+        assert_eq!(library.status, 200);
+        let body: Value = serde_json::from_slice(&library.body).unwrap();
+        assert_eq!(body, json!({"signedIn": false, "saved": false}));
+        assert_eq!(shim.handle(&request("GET", "/nuvio/library", &[("ratingKey", "not-a-key")])).status, 400);
+    }
+
+    #[test]
+    fn signed_in_profile_routes_validate_before_any_request() {
+        let shim = shim_with_session("2");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles", &[])).status, 400, "empty body");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/2/delete", &[])).status, 400, "seated profile");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/x/delete", &[])).status, 400, "bad index");
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profiles/9/delete", &[])).status, 400, "out of range");
+    }
+
+    #[test]
+    fn profile_pin_route_enforces_the_pin_contract() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(FakeBackend),
+            Config { store: Some(crate::shim_store::test_store()), ..Config::default() },
+        ));
+        let pin = |method: &str, query: &[(&str, &str)]| shim.handle(&request(method, "/nuvio/profile-pin", query));
+        assert_eq!(pin("POST", &[("index", "0"), ("pin", "1234")]).status, 400);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "abcd")]).status, 400);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "1234")]).status, 200, "first set needs no current PIN");
+        assert_eq!(pin("GET", &[("index", "2")]).status, 200);
+        let body: Value = serde_json::from_slice(&pin("GET", &[("index", "2")]).body).unwrap();
+        assert_eq!(body["locked"], true);
+        assert_eq!(pin("GET", &[("index", "2"), ("pin", "0000")]).status, 200);
+        let bad: Value = serde_json::from_slice(&pin("GET", &[("index", "2"), ("pin", "0000")]).body).unwrap();
+        assert_eq!(bad["ok"], false);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999")]).status, 401, "replace needs current");
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999"), ("current", "0000")]).status, 401);
+        assert_eq!(pin("POST", &[("index", "2"), ("pin", "9999"), ("current", "1234")]).status, 200);
+        assert!(shim.account.pin_allows(2, Some("9999")));
+        assert_eq!(pin("POST", &[("index", "2"), ("clear", "1")]).status, 401, "clear needs current");
+        assert_eq!(pin("POST", &[("index", "2"), ("clear", "1"), ("current", "9999")]).status, 200);
+        assert!(!shim.account.pin_locked(2));
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profile-pin/forgot", &[("index", "2")])).status, 200);
+        assert_eq!(shim.handle(&request("POST", "/nuvio/profile-pin/forgot", &[("index", "7")])).status, 400);
+    }
+
+    #[test]
+    fn profile_routes_reject_the_wrong_method() {
+        let shim = signed_out_shim();
+        assert_eq!(shim.handle(&request("DELETE", "/nuvio/profile-pin", &[])).status, 404);
+        assert_eq!(shim.handle(&request("GET", "/nuvio/profile-pin/forgot", &[])).status, 404);
+        assert_eq!(shim.handle(&request("PUT", "/nuvio/avatars", &[])).status, 404);
+        assert_eq!(shim.handle(&request("POST", "/nuvio/library", &[])).status, 400, "no ratingKey");
+    }
+
+    #[test]
+    fn a_removal_needs_no_cached_metadata_but_an_add_does() {
+        let saved_type = "movie";
+        let save_id = "tt0133093";
+        let removed = Shim::write_meta(None, saved_type, save_id, false).expect("a removal makes a stub Meta");
+        assert_eq!(removed.id, save_id);
+        assert_eq!(removed.type_, saved_type);
+        assert!(removed.name.is_empty());
+        assert!(Shim::write_meta(None, saved_type, save_id, true).is_none(), "an add still needs the cache");
+        let cached = Arc::new(Meta { id: save_id.into(), type_: saved_type.into(), name: "The Matrix".into(), ..Meta::default() });
+        assert_eq!(Shim::write_meta(Some(cached), saved_type, save_id, true).unwrap().name, "The Matrix");
+    }
+
+    #[test]
+    fn a_signed_in_library_write_refuses_a_bad_saved_flag() {
+        let shim = shim_with_session("1");
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt0133093".into() });
+        let response = shim.handle(&request("POST", "/nuvio/library", &[("ratingKey", &rk.0.to_string()), ("saved", "2")]));
+        assert_eq!(response.status, 400);
+    }
+}
+
+#[cfg(test)]
+mod seeded_catalog_route_tests {
+    use super::*;
+
+    struct PanicCatalogBackend;
+
+    impl Backend for PanicCatalogBackend {
+        fn catalogs(&self) -> Vec<CatalogInfo> {
+            vec![CatalogInfo {
+                key: "a/movie/top".into(),
+                title: "Top Movies".into(),
+                type_: "movie".into(),
+                genres: vec![],
+            }]
+        }
+        fn catalog_page(&self, _: &str, _: u32, _: Option<&str>) -> Fetch<MetaPreview> {
+            panic!("a seeded catalog page must never touch the addon");
+        }
+        fn search(&self, _: &str) -> Vec<(CatalogInfo, Vec<MetaPreview>)> { Vec::new() }
+        fn meta(&self, _: &str, _: &str) -> Fetch<Meta> { Fetch::ok(Vec::new(), 0, 1) }
+        fn streams(&self, _: &str, _: &str, _: Duration, _: &mut dyn FnMut(&[Stream])) -> Vec<Stream> { Vec::new() }
+        fn subtitles(&self, _: &str, _: &str) -> Vec<plx_stremio::model::Subtitle> { Vec::new() }
+    }
+
+    #[test]
+    fn the_hubs_route_serves_a_seeded_catalog_without_calling_the_addon() {
+        let shim = Arc::new(Shim::new(
+            Arc::new(PanicCatalogBackend),
+            Config { store: Some(crate::shim_store::test_store()), ..Config::default() },
+        ));
+        let ns = shim.catalog_state.ns.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let key = crate::shim_catalog_cache::CatalogCache::key(&ns, "a/movie/top", None);
+        shim.catalog_state.durable.put(
+            &key,
+            vec![MetaPreview {
+                id: "tt-cached".into(),
+                type_: "movie".into(),
+                name: "Cached".into(),
+                ..Default::default()
+            }],
+            true,
+        );
+        shim.catalog_state.windows.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let response = shim.handle(&Request {
+            method: "GET".into(),
+            path: "/hubs/sections/1".into(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        });
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let hubs = body["MediaContainer"]["Hub"].as_array().unwrap();
+        let movie = hubs.iter().find(|h| h["title"] == "Top Movies").expect("the seeded hub is returned");
+        let rows = movie["Metadata"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["title"], "Cached");
     }
 }

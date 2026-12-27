@@ -1,7 +1,7 @@
 # Nuvio Native playback: third-party stream URLs through the PMS shim
 
 How a Stremio stream (debrid CDN link, AIOStreams proxy, Torrentio RD link, a LAN Stremio
-streaming server) reaches LG's decoder through PlxNative's unchanged direct-play path, and what
+streaming server) reaches LG's decoder through Płyń's unchanged direct-play path, and what
 the shim (`plx_pmsshim`) must do for that to work. Read with `ARCHITECTURE.md`.
 
 ## The path
@@ -108,14 +108,17 @@ shim decision it is **30 s, deadline-only** (no silence watchdog), as below. A p
 container — the bundled FFmpeg demuxes only Matroska/WebM, MP4/MOV, MPEG-TS and raw H.264/HEVC —
 or unreachable); say so instead of starting the player. An **HLS manifest** is the exception the
 bundled FFmpeg does not cover: the probe recognizes `#EXTM3U` with the private curl transport,
-picks the highest-bandwidth variant and probes its first MPEG-TS segment (`nuvio-probe/src/hls.rs`),
+picks the highest-bandwidth variant and probes its first media segment (`nuvio-probe/src/hls.rs`),
 and publishes that codec/track record like any other file. The route then direct-plays the
 playlist (`part_is_streamable` accepts a `.m3u8` Part) and the Feed's segmented-HLS demux reads
 the CDN's segments, its children resolving onto the variant's own origin. MPEG-TS HLS is read
-with H.264 or HEVC video and AAC, AC-3 or E-AC-3 audio; CMAF/fMP4 HLS is refused by name. An
-AES-128 movie playlist is refused on this direct path — the player reads the CDN's playlist
-itself — while Live TV's shim proxy decrypts AES-128 segments before serving them (see the Live TV
-paragraph in `MERGE-AUDIT.md`).
+with H.264 or HEVC video and AAC, AC-3 or E-AC-3 audio; CMAF/fMP4 HLS is read too: the probe
+resolves `#EXT-X-MAP` and prepends the init segment before parsing, the demux caches init bytes
+per origin+path and prepends them to each `.m4s`/`.mp4` media segment (byte-range maps and
+segments are refused). A direct addon playlist with `#EXT-X-KEY` is refused — the player reads
+the CDN's playlist itself — while Live TV's shim proxy decrypts AES-128-CBC and clear-key
+SAMPLE-AES MPEG-TS segments before serving them (see the Live TV paragraph in `MERGE-AUDIT.md`);
+SAMPLE-AES over fMP4 and HEVC SAMPLE-AES are refused by name.
 
 The probe also **pre-warms** slow sources: a cold torrent takes far longer than the player's 15 s
 plaintext header timeout (`stream.rs MEDIA_RECV_TIMEOUT_MS`) and curl's 30 s low-speed floor. The
@@ -185,7 +188,7 @@ natively keeps using its own decoder, because the app arm only fires when there 
 path. A stream that is unprobed, has undecodable video, or has no playable audio at all is still
 refused by the shim as before.
 
-Two refinements on top of that path:
+Three refinements on top of that path:
 
 - **The initial pick prefers a native sibling.** The probe now also records whether the set
   decodes a track itself (`native`, from the same supports-plus-rate-fit test the route
@@ -212,6 +215,22 @@ Two refinements on top of that path:
   `ff: ac3 encoder open (delay 256 samples)`) and played through — the owner reports it works.
   The DTS-HD MA core-shape path and frame-accurate lip-sync are unmeasured; no sync claim is
   made beyond that playback.
+
+- **Settings > Playback > Receiver passthrough (below Audio Conversion): Off | DTS 5.1 core | High-bitrate eARC.**
+  This is the fork's port of upstream commits `5a87a85c7` (#1619), `c0794cecd` (#1780),
+  `7a1e463dc` (#1785) and `87d4be774` (#1788), kept as its own row so `Audio Conversion` still
+  decides what happens when passthrough cannot engage. **Off** is the default, so a user with no
+  receiver keeps the existing path. The row is offer-gated: upstream's `ReceiverOffer` offers
+  DTS 5.1 core on webOS 5/6 `liblxa` ARM (ARC/eARC or optical via `getSoundOutput`), and
+  adds High-bitrate eARC on webOS 6 with the rooted external `earc_route` lease; unsupported
+  platforms hide the row and an HBR selection downgrades to DTS 5.1 core. WebOS 10 /
+  `lgaudiosink` sets have no offer, so the row does not appear there. The fork labels the row
+  "Receiver passthrough" and rewrites the explanation (all fourteen languages in
+  `nuvio-locales/brand.json`) to drop upstream's "Requires Direct Play Auto and Standard"
+  wording, because this fork hides those two rows. Playback always watches the active output
+  during a receiver play; if it leaves a suitable receiver or packing is refused, playback
+  steps down or reopens on the normal audio path. Host-tested across the route, receiver
+  machine, packer, KADP seam and UI; no device run on the fork's webOS 10 set is claimed.
 
 **Verified on the 7500PSC (owner, 2026-11-25):** DTS, TrueHD and Opus tracks each played through
 that in-app stereo PCM path. This set has no native path for those tracks, so this is an
@@ -241,18 +260,25 @@ the CX; the owner confirmed the fallback on the 7500PSC on 2026-11-25.
   the shim must fetch the addon URL itself and answer **200 with UTF-8 text** (gunzip, transcode
   cp1252/etc. to UTF-8). SRT and WebVTT both parse; ASS goes to libass.
 - Sidecar auto-sync (`media/src/player/subsync.rs`, fork-owned): when the container's demuxer
-  observes embedded **text** subtitle cues, those timespans are the reference for one constant
-  shift of the selected sidecar, computed with `alass-core`'s `align_nosplit` on a bounded recent
-  window. Nothing extra is read or fetched; a file with no embedded text track (or no embedded
-  cues observed yet, including image-only PGS/VOBSUB references) draws the sidecar unchanged. A
-  shift is applied once and only with at least eight matching cues spanning 20 s, at least 80% of
-  the reference sample matched (a short window can produce a coincidental offset), cue starts
-  within 500 ms and cue overlap at least 60%, and `|delta| ≤ 60 s`; it is written into the
-  player's subtitle timing offset (`player::subtitle_offset_ms`) so the in-player Timing menu
-  shows the automatic value and the viewer's own adjustment composes on top. A nonzero manual
-  offset suppresses auto-sync; the automatic value is not persisted and is cleared on sidecar
-  change, deselect, or new item (the collected reference cues stay for the next pick, so picking
-  another sidecar re-aligns at once when enough cues exist).
+  observes embedded **text** subtitle cues, those timespans are the reference for aligning the
+  selected sidecar in a bounded recent window. Nothing extra is read or fetched; a file with no
+  embedded text track (or no embedded cues observed yet, including image-only PGS/VOBSUB
+  references) draws the sidecar unchanged. It first tries one constant shift with `alass-core`'s
+  `align_nosplit`; if that fails and the sidecar drifts (the usual wrong-frame-rate file), it
+  fits a bounded linear playback-rate correction (rate candidates vote by matched reference
+  starts, then least-squares refinement, bounded to ±10% or 100,000 ppm). A correction is applied
+  once and only with at least eight matching cues spanning 20 s, at least 80% of the reference
+  sample matched (a short window can produce a coincidental offset), cue starts within 500 ms and
+  cue overlap at least 60%, and `|delta| ≤ 60 s`. It is written into the player's subtitle timing
+  (`player::subtitle_offset_ms` plus the `rate_ppm`/`anchor_ms` drift pair), which the renderer
+  applies to every sidecar cue; the Timing menu shows the automatic value and the viewer's own
+  adjustment composes on top while preserving any active drift. The automatic alignment is
+  queued from the worker, drained on the app's frame loop while on Player, and persisted with
+  the item in `SubtitleOffsetEntry` (`rate_ppm`/`anchor_ms` are omitted when zero), so a later
+  resume restores the aligned timing (and a retry carries the complete snapshot). A nonzero
+  manual offset or rate suppresses auto-sync; choosing Original (offset 0) clears the drift, and
+  auto-sync is cleared on sidecar change, deselect, or new item (the collected reference cues
+  stay for the next pick, so picking another sidecar re-aligns at once when enough cues exist).
 
 ## What the shim must answer during playback
 
@@ -324,9 +350,9 @@ See `VALIDATION.md` for the stable install's final checks.
 
 The contracts above still describe the shipped path. The current upstream merge point and its gate
 results are recorded in `MERGE-AUDIT.md`; earlier gate counts are dated snapshots in
-`VALIDATION.md` and `HANDOFF.md`. The current stable release is v0.1.2. The locally built stable
+`VALIDATION.md` and `HANDOFF.md`. The current stable release is v0.1.7. The locally built stable
 package carrying these changes was deployed with `make FLAVOR=stable RELEASE=1 deploy`
-— `verify-deploy: 50 files match` — and the owner confirmed it works. The three `transcoder.rs`
+— `verify-deploy: 47 files match` — and the owner confirmed it works. The three `transcoder.rs`
 lossy-gate failures mentioned in older validation notes were fixed by an earlier `make check`
 alignment pass. Re-run the gates before treating any older count as current.
 

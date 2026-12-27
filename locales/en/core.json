@@ -41,8 +41,8 @@
   "core.footer_tag": {
     "value": "S{season} E{episode} ·",
     "args": {
-      "season": "i64",
-      "episode": "i64"
+      "season": "str",
+      "episode": "str"
     },
     "description": "The episode tag that leads a still's footer line, with its trailing middle dot: 'S2 E4 ·'. The time-left text follows it after one space (so 'S2 E4 · 38m left'). Where a language's footer is too long the tag is dropped, never the time unit. DRAFT per language until a native reviewer has read it."
   },
@@ -94,22 +94,22 @@
   "core.season": {
     "value": "S{season}",
     "args": {
-      "season": "i64"
+      "season": "str"
     },
     "description": "Shared display formatter: season"
   },
   "core.episode": {
     "value": "E{episode}",
     "args": {
-      "episode": "i64"
+      "episode": "str"
     },
     "description": "Shared display formatter: episode"
   },
   "core.episode_ordinal": {
     "value": "S{season}, E{episode}",
     "args": {
-      "season": "i64",
-      "episode": "i64"
+      "season": "str",
+      "episode": "str"
     },
     "description": "Shared display formatter: episode_ordinal"
   },
@@ -195,6 +195,10 @@
   "core.preview_domain_pipeline_error": {
     "value": "TV firmware error number (0 = none recorded)",
     "description": "Field name in the consent preview's list of possible playback-error values: the whole number the television's own video pipeline reported with its first error, or 0 when it reported none. Its possible values are a range of integers rather than a list of codes."
+  },
+  "core.preview_domain_audio_rate": {
+    "value": "measured audio sample rate",
+    "description": "Field name in the consent preview's list of possible playback-error values: the sampling-rate class of compressed audio handed to the television's own decoder (unknown, at or below 48 kHz, or above 48 kHz)."
   },
   "core.preview_domain_attempt_started": {
     "value": "picture shown in this attempt",

@@ -806,10 +806,16 @@ pub enum DemuxExitClass {
     LoadRefused = 16,
     /// Any other exit.
     Other = 17,
+    /// Receiver passthrough lane refused to pack audio (missing/unsupported core, missing EXSS, or MAT error).
+    ReceiverPackRefused = 18,
+    /// High-bitrate eARC kernel lease (`/dev/earc_route`) could not be armed before `Load`.
+    ReceiverLeaseRefused = 19,
+    /// `KADP_AUDIO_FeedRenderer` interposer seam could not resolve `libkadaptor.so.2`.
+    ReceiverSeamUnavailable = 20,
 }
 
 impl DemuxExitClass {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::None,
         Self::HttpsReserveFailed,
         Self::HttpsOpenFailed,
@@ -828,6 +834,9 @@ impl DemuxExitClass {
         Self::NoAccessUnits,
         Self::LoadRefused,
         Self::Other,
+        Self::ReceiverPackRefused,
+        Self::ReceiverLeaseRefused,
+        Self::ReceiverSeamUnavailable,
     ];
 
     pub const fn code(self) -> &'static str {
@@ -850,6 +859,9 @@ impl DemuxExitClass {
             Self::NoAccessUnits => "no_access_units",
             Self::LoadRefused => "load_refused",
             Self::Other => "other",
+            Self::ReceiverPackRefused => "receiver_pack_refused",
+            Self::ReceiverLeaseRefused => "receiver_lease_refused",
+            Self::ReceiverSeamUnavailable => "receiver_seam_unavailable",
         }
     }
 
@@ -878,6 +890,10 @@ impl DemuxExitClass {
             14 => Self::DemuxPanicked,
             15 => Self::NoAccessUnits,
             16 => Self::LoadRefused,
+            17 => Self::Other,
+            18 => Self::ReceiverPackRefused,
+            19 => Self::ReceiverLeaseRefused,
+            20 => Self::ReceiverSeamUnavailable,
             _ => Self::Other,
         }
     }
@@ -1025,12 +1041,47 @@ pub struct PlaybackErrorContext {
     /// nothing else: the callback's string is free text that can carry a URI or a path and has no
     /// field here.
     pub pipeline_error: i32,
+    /// Sampling rate class of compressed audio handed to the TV's native decoder (`unknown` when
+    /// unmeasured, or for URI, app-decoded PCM, speed, DTS core, or receiver passthrough).
+    pub audio_rate: AudioRateClass,
     /// Only for a refusal the server made at `/decision` — see [`RefusalContext`].
     pub refusal: Option<RefusalContext>,
     /// Which condition refused a trailer preview — see [`PreviewRefusal`]. `Some` only for a
     /// session whose plan carried the preview verdict; the wire sends it only for the
     /// `preview_not_direct` kind.
     pub preview_refusal: Option<PreviewRefusal>,
+}
+
+/// The measured sampling rate of compressed audio handed to the TV's native decoder, bucketed
+/// against [`plx_os::devcaps::AUDIO_RATE_CEILING`] (48 kHz; #1822). `Unknown` covers URI, no audio,
+/// app-decoded PCM, playback speed, DTS core extraction, and receiver passthrough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioRateClass {
+    Unknown,
+    AtMost48k,
+    Above48k,
+}
+
+impl AudioRateClass {
+    pub const ALL: [Self; 3] = [Self::Unknown, Self::AtMost48k, Self::Above48k];
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::AtMost48k => "le_48k",
+            Self::Above48k => "above_48k",
+        }
+    }
+
+    pub const fn from_hz(hz: i32) -> Self {
+        if hz <= 0 {
+            Self::Unknown
+        } else if hz <= plx_os::devcaps::AUDIO_RATE_CEILING as i32 {
+            Self::AtMost48k
+        } else {
+            Self::Above48k
+        }
+    }
 }
 
 /// The video codec, as a CLOSED domain.

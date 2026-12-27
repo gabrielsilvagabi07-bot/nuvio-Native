@@ -6325,6 +6325,38 @@ fn the_audio_and_subtitles_disc_follows_the_pages_tracks_and_opens_the_picker() 
     clear();
 }
 
+/// Installing a playing item (such as a refused playback plan) must not hide the Detail hero's
+/// Audio & Subtitles control (#1664).
+#[test]
+fn installing_a_playing_item_without_a_started_playback_keeps_audio_and_subtitles_on_detail() {
+    use plx_data::stores::metadata::MetadataCmd;
+    let d = Detail { audio: vec![stream(1, true), stream(2, false)], subs: vec![stream(3, false)], ..versioned("movie", 1) };
+    let _guard = install(d.clone());
+    let screen = bare(&_guard, ServerId::UNSET, "leaf");
+    let playing = test_store().view().cached_playing(ServerId::UNSET, "leaf").expect("initial page provides cached playing item");
+    assert!(test_store().run(MetadataCmd::InstallPlaying(Some(playing))));
+    let set = screen.hero_set(test_store().view());
+    assert!(set.tracks, "InstallPlaying alone must not hide pre-play tracks");
+    let (row, n) = hero::hero_ctls(set);
+    assert!(row[..n].contains(&hero::HeroCtl::AudioSubtitles), "Audio & Subtitles remains in hero controls after InstallPlaying");
+
+    assert!(test_store().run(MetadataCmd::MarkPlayed { sid: ServerId::UNSET, rk: "leaf".into() }));
+    let set_after_start = screen.hero_set(test_store().view());
+    assert!(!set_after_start.tracks, "MarkPlayed hides stale pre-play tracks until Detail re-reads");
+    let (row_after, n_after) = hero::hero_ctls(set_after_start);
+    assert!(!row_after[..n_after].contains(&hero::HeroCtl::AudioSubtitles));
+
+    let keys = plx_plex::plex::ClientKeys::default();
+    assert!(test_store().run(MetadataCmd::RequestDetail { sid: ServerId::UNSET, rk: "leaf".into() }));
+    let _ = test_store().take_jobs();
+    let gen = plx_data::metadata::detail_generation_for_test(test_store().adapter_ref());
+    let (state, adapter) = test_store().split_for_test();
+    assert!(plx_data::metadata::land_detail_for_test(&keys, false, state, adapter, ServerId::UNSET, "leaf", gen, Some(d)));
+    assert!(screen.hero_set(test_store().view()).tracks, "fresh Detail landing restores Audio & Subtitles");
+    test_store().run(MetadataCmd::Reset);
+    clear();
+}
+
 /// **The picker follows the file Play starts** (`taken_version`, the Select Version check mark's rule),
 /// not only the viewer's explicit choice: a two-version item whose first file the set cannot decode
 /// plays the second with no choice made, and the disc shows and the panel's rows and PUT part are
@@ -6850,6 +6882,64 @@ fn a_nuvio_item_keeps_its_sources_out_of_play_version() {
     let screen = bare(&guard, ServerId::UNSET, "leaf");
     let set = screen.hero_set(test_store().view());
     assert!(!set.version, "addon sources are in Streams, not Play Version");
+}
+
+/// Fork Nuvio: a Nuvio show offers the Streams pill too (for the episode its hero plays); a plain
+/// Plex show keeps upstream's film-only rule, and a Nuvio movie keeps its pill.
+#[test]
+fn a_nuvio_show_offers_the_streams_pill() {
+    let sid = ServerId::UNSET;
+    {
+        let mut d = detail(sid, "show");
+        d.guid = "nuvio://series/abc".into();
+        let _guard = install(d);
+        let screen = bare(&_guard, sid, "show");
+        let set = screen.hero_set(test_store().view());
+        assert!(set.alt, "a Nuvio show offers Streams");
+        assert!(hero::index_of(set, hero::HeroCtl::Alt).is_some(), "the pill is in the hero row");
+        clear();
+    }
+    {
+        let _guard = install(detail(sid, "show"));
+        let screen = bare(&_guard, sid, "show");
+        assert!(!screen.hero_set(test_store().view()).alt, "a plain Plex show keeps the film-only rule");
+        clear();
+    }
+    {
+        let mut d = movie_with_guid("nuvio://movie/tt0133093");
+        d.rk = "10069".into();
+        let _guard = install(d);
+        let screen = bare(&_guard, sid, "10069");
+        assert!(screen.hero_set(test_store().view()).alt, "a Nuvio movie keeps its Streams pill");
+        clear();
+    }
+}
+
+/// Fork Nuvio: pressing a Nuvio show's Streams pill opens the picker for the episode its hero
+/// plays — the resume/on-deck episode, not the show's ratingKey (the shim has no stream list for
+/// one) — and latches it so the pick starts that episode.
+#[test]
+fn a_nuvio_show_streams_pill_opens_the_picker_for_the_episode_the_hero_plays() {
+    let sid = ServerId::UNSET;
+    let mut d = detail(sid, "show");
+    d.guid = "nuvio://series/abc".into();
+    d.on_deck = Some(plx_data::metadata::Episode {
+        rk: "e2".into(),
+        season: 1,
+        index: 2,
+        resume_ms: 30_000,
+        ..Default::default()
+    });
+    let _guard = install(d);
+    let mut screen = bare(&_guard, sid, "show");
+    let (_, effects) = step(&mut screen, &ScreenEvent::Activate(hero::ELEM_ALT), Some(hero::ELEM_ALT));
+    assert!(effects.iter().any(|effect| matches!(
+        &effect.fx,
+        Fx::App(AppFx::Content(ContentReq::Panel(ContentPanel::AltSources { item: Some(rk), opener: Some((en, op)), grows: true, consume: true, .. })))
+            if rk == "e2" && *op == hero::ELEM_ALT && *en == screen.entry
+    )), "the picker opens for the episode the hero plays");
+    assert_eq!(screen.streams_episode.as_deref(), Some("e2"), "the pick will start that episode");
+    clear();
 }
 
 #[test]

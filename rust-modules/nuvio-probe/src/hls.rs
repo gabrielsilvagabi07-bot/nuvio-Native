@@ -17,7 +17,13 @@
 /// playlist names the segment whose streams describe the feed.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PlaylistNext {
-    Segment { url: String, duration_ms: i64 },
+    Segment {
+        url: String,
+        /// The `#EXT-X-MAP` initialization segment, when this is CMAF/fMP4 HLS. The probe
+        /// prepends its bytes to the first media segment so libavformat can open the pair.
+        init_url: Option<String>,
+        duration_ms: i64,
+    },
     Playlist(String),
 }
 
@@ -76,6 +82,7 @@ pub(crate) fn parse(text: &str, base: &str) -> Result<PlaylistNext, String> {
     let mut variant: Option<(u64, String)> = None;
     let mut bandwidth = 0u64;
     let mut segment = None;
+    let mut init_url = None;
     let mut duration_ms = 0i64;
     let mut master = false;
     let mut ended = false;
@@ -92,8 +99,26 @@ pub(crate) fn parse(text: &str, base: &str) -> Result<PlaylistNext, String> {
         if line.starts_with("#EXT-X-KEY:") {
             return Err("encrypted HLS is not supported".into());
         }
-        if line.starts_with("#EXT-X-MAP:") {
-            return Err("fragmented-MP4 HLS is not supported".into());
+        if let Some(attrs) = line.strip_prefix("#EXT-X-MAP:") {
+            // CMAF/fMP4 HLS. Resolve the init segment against the playlist that
+            // named it, exactly like a media URI; byte-range maps are refused by name.
+            let mut uri = None;
+            for part in attrs.split(',') {
+                if let Some((name, value)) = part.trim().split_once('=') {
+                    if name.eq_ignore_ascii_case("BYTERANGE") {
+                        return Err("byte-range HLS is not supported".into());
+                    }
+                    if name.eq_ignore_ascii_case("URI") {
+                        uri = Some(value.trim().trim_matches('"').to_owned());
+                    }
+                }
+            }
+            let uri = uri.ok_or_else(|| "EXT-X-MAP has no URI".to_string())?;
+            init_url = Some(resolve(&uri, base));
+            continue;
+        }
+        if line.starts_with("#EXT-X-BYTERANGE:") {
+            return Err("byte-range HLS is not supported".into());
         }
         if let Some(secs) = line.strip_prefix("#EXTINF:") {
             let secs = secs
@@ -117,7 +142,7 @@ pub(crate) fn parse(text: &str, base: &str) -> Result<PlaylistNext, String> {
         }
         let next = resolve(line, base);
         if master {
-            if variant.as_ref().is_none_or(|(best, _)| bandwidth >= *best) {
+            if variant.as_ref().is_none_or(|(best, _)| bandwidth > *best) {
                 variant = Some((bandwidth, next));
             }
             bandwidth = 0;
@@ -133,7 +158,7 @@ pub(crate) fn parse(text: &str, base: &str) -> Result<PlaylistNext, String> {
     if !ended {
         duration_ms = 0;
     }
-    Ok(PlaylistNext::Segment { url, duration_ms })
+    Ok(PlaylistNext::Segment { url, init_url, duration_ms })
 }
 
 #[cfg(test)]
@@ -158,6 +183,7 @@ mod tests {
             parse(text, BASE),
             Ok(PlaylistNext::Segment {
                 url: "https://addon.example/api/seg/1.ts?url=a%2Fb&rck=x".into(),
+                init_url: None,
                 duration_ms: 8004,
             })
         );
@@ -170,6 +196,7 @@ mod tests {
             parse(text, BASE),
             Ok(PlaylistNext::Segment {
                 url: "https://cdn.example/one.ts".into(),
+                init_url: None,
                 duration_ms: 0,
             })
         );
@@ -188,11 +215,33 @@ mod tests {
     }
 
     #[test]
+    fn an_equal_bandwidth_tie_keeps_the_first_variant() {
+        let text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nfirst.m3u8\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\nsecond.m3u8\n";
+        assert_eq!(
+            parse(text, BASE),
+            Ok(PlaylistNext::Playlist(
+                "https://addon.example/api/first.m3u8?url=a%2Fb&rck=x".into()
+            ))
+        );
+    }
+
+    #[test]
     fn variants_and_segments_the_probe_cannot_open_are_refused_by_name() {
         let keyed = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\none.ts\n";
         assert!(parse(keyed, BASE).unwrap_err().contains("encrypted"));
         let fmp4 = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\none.m4s\n";
-        assert!(parse(fmp4, BASE).unwrap_err().contains("fragmented"));
+        assert_eq!(
+            parse(fmp4, BASE),
+            Ok(PlaylistNext::Segment {
+                url: "https://addon.example/api/one.m4s?url=a%2Fb&rck=x".into(),
+                init_url: Some("https://addon.example/api/init.mp4?url=a%2Fb&rck=x".into()),
+                duration_ms: 0,
+            })
+        );
+        let byte_map = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"720@0\"\n\
+                        #EXTINF:4,\none.m4s\n";
+        assert!(parse(byte_map, BASE).unwrap_err().contains("byte-range"));
         assert!(parse("not a playlist", BASE)
             .unwrap_err()
             .contains("not an HLS"));
@@ -208,6 +257,7 @@ mod tests {
             parse(media, BASE),
             Ok(PlaylistNext::Segment {
                 url: "https://addon.example/seg/one.ts?url=a%2Fb&rck=x".into(),
+                init_url: None,
                 duration_ms: 0,
             }),
             "root-relative keeps the host, replaces the whole path, inherits the query"
@@ -217,6 +267,7 @@ mod tests {
             parse(proto, BASE),
             Ok(PlaylistNext::Segment {
                 url: "https://cdn.example/s/one.ts".into(),
+                init_url: None,
                 duration_ms: 0,
             }),
             "protocol-relative inherits the base scheme"

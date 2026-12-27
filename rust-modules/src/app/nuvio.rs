@@ -102,6 +102,15 @@ pub(crate) fn content_generation() -> Option<u64> {
     handle().map(|h| h.shim.content_generation())
 }
 
+/// Revalidate the account's cloud shelves (Continue Watching, My List) when the app returns to
+/// the foreground. No-op without a signed-in shim; both pulls land on shim workers and bump
+/// `content_generation` only when they actually changed something.
+pub(crate) fn refresh_account_cloud() {
+    if let Some(handle) = handle() {
+        handle.shim.refresh_account_cloud();
+    }
+}
+
 /// the shim bumps this only when a background series-episode revalidation
 /// lands fresh meta. The app polls it once a frame; a move while that
 /// series' detail page is open owes the page one re-read (its landing
@@ -420,6 +429,17 @@ pub(crate) fn boot() {
             from_file
         })
         .unwrap_or_default();
+    // A host simulator normally keeps the torrent engine dormant (the seedpipe facade's
+    // host posture). The `nuvioengine` trigger opts one boot into starting it, so the P2P Settings
+    // gate and the addon stream picker can be exercised against torrent rows on the host.
+    #[cfg(all(feature = "sim", feature = "devtriggers"))]
+    if plx_base::devtrig::flag("nuvioengine") {
+        if plx_stremio::torrentengine::available() || plx_stremio::torrentengine::start_engine() {
+            log("torrentengine: host sim engine started (opt-in)");
+        } else {
+            log("torrentengine: host sim start_engine failed (opt-in)");
+        }
+    }
     let cfg = plx_pmsshim::Config {
         store: store.clone(),
         data_dir: Some(data.join("shim")),
@@ -822,5 +842,58 @@ mod tests {
         assert_eq!(value["p2pEnabled"], false);
         assert_eq!(value["enableTorrents"], false, "the other fields keep their shape on write");
         assert!(value["torrentServer"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod import_parser_tests {
+    use super::*;
+
+    fn write_import(label: &str, body: &str) -> std::path::PathBuf {
+        let dir = plx_base::testscratch::process_dir(label);
+        let path = dir.join("import.json");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_valid_local_storage_export_imports_addons_and_profile() {
+        let path = write_import("nuvio-import-valid", &serde_json::json!({
+            "local_storage": {
+                "installedAddonUrls": "[\"https://v3-cinemeta.strem.io\"]",
+            },
+            "profile_id": "2"
+        }).to_string());
+        let set = import(&path).expect("valid export imports");
+        assert_eq!(set.addons.len(), 1);
+        assert_eq!(set.addons[0].manifest.id, "com.linvo.cinemeta");
+    }
+
+    #[test]
+    fn the_active_profile_id_is_unquoted_when_profile_id_is_absent() {
+        let path = write_import("nuvio-import-active", &serde_json::json!({
+            "local_storage": {
+                "installedAddonUrls": "{\"__profileScoped\":true,\"version\":1,\"profiles\":{\"1\":[\"https://v3-cinemeta.strem.io\"]}}",
+                "activeProfileId": "\"2\""
+            }
+        }).to_string());
+        let set = import(&path).expect("profile fallback imports");
+        assert_eq!(set.addons.len(), 1);
+    }
+
+    #[test]
+    fn malformed_and_incomplete_exports_return_none() {
+        let malformed = write_import("nuvio-import-bad-json", "not json");
+        assert!(import(&malformed).is_none());
+        let missing = write_import("nuvio-import-missing", &serde_json::json!({"local_storage": {}}).to_string());
+        assert!(import(&missing).is_none());
+        let no_storage = write_import("nuvio-import-no-storage", &serde_json::json!({"profile_id": "1"}).to_string());
+        assert!(import(&no_storage).is_none());
+        let not_array = write_import("nuvio-import-not-array", &serde_json::json!({
+            "local_storage": {"installedAddonUrls": "\"oops\""},
+            "profile_id": "1"
+        }).to_string());
+        assert!(import(&not_array).is_none());
+        assert!(import(&plx_base::testscratch::process_dir("nuvio-import-nofile").join("missing.json")).is_none());
     }
 }

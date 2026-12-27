@@ -502,6 +502,11 @@ fn decode_in_app(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter
     if crate::route::is_transcoding(ps) {
         return fail_engine_for_good(ps);
     }
+    // App-decode fallback replaces receiver passthrough on this play request: stop the sound
+    // watch, strip receiver admission, and clear `DtsCore` before qualifying the app-audio
+    // offer and reloading, so the reload opens the in-app decoder (`stream_pcm_is_lossy`)
+    // instead of repeating the refused receiver recipe.
+    crate::route::abandon_receiver_withdrawal(ps, "in-app audio decode fallback");
     // This recovery rung changes the physical recipe while preserving the original URL.
     // The attempt's narrowed caps now declare PCM; spend the fixed app-audio candidate before
     // the reload instead of reopening the refused native-audio recipe.
@@ -582,6 +587,203 @@ fn withdraw_dolby_vision(
         target as f64 / 1e9,
     ));
     Some(target)
+}
+
+/// Poll the active sound-output watch (while `ReceiverState::Planned`), catch demuxer/load
+/// receiver faults (`ReceiverPackRefused`, `ReceiverLeaseRefused`, `ReceiverSeamUnavailable`)
+/// before `OpenRecovery`, and finish any withdrawal that was deferred while a native `Load`
+/// thread was still running.
+///
+/// While `!raw.load.load_thread_finished`, we NEVER enter `Teardown::Reload` (which joins `load_th`
+/// and would block the UI frame thread). Instead we stop the watch immediately, strip receiver
+/// admission, latch `ReceiverState::PendingWithdraw`, tick the load timeout watchdog, and return
+/// `true` so `tick_feed_presentation` / `feed_both_lanes` cannot feed any IEC 61937 burst. On the
+/// first frame `load_thread_finished` becomes true (before `load_failed`, `OpenRecovery`, or any
+/// feed), we tear down Feed non-blockingly and reopen as `DtsCore`, `Standard`, or a server rebuild.
+fn maybe_withdraw_receiver(
+    ps: &mut crate::route::PlaybackSession,
+    pa: &mut super::adapter::PlayerAdapter,
+    now: u32,
+) -> bool {
+    let pending_why = crate::route::receiver_withdrawal_pending(ps);
+    let pending_downgrade = crate::route::receiver_downgrade_pending(ps);
+    if pending_why.is_none()
+        && pending_downgrade.is_none()
+        && !crate::route::receiver_watch_active(ps)
+    {
+        return false;
+    }
+    // Always poll the active sound-output watch (including during `PendingDowngrade`) so an
+    // output switch to TV speakers or a refused/disconnected watch escalates immediately.
+    let watch_trigger: Option<(&'static str, Option<String>, bool)> = if pending_why.is_none()
+        && crate::route::receiver_watch_active(ps)
+    {
+        match crate::route::receiver::classify_watch_status(plx_os::tv::sound::poll_watch()) {
+            crate::route::receiver::WatchAction::Keep => None,
+            crate::route::receiver::WatchAction::UpdateOutput(output) => {
+                if crate::route::receiver_optical_to_arc_needs_withdrawal(ps, &output) {
+                    Some(("sound output switched from optical to ARC", None, false))
+                } else if !plx_os::tv::sound::arc_output(&output)
+                    && (crate::route::receiver_plan(ps).declares_hbr_carrier()
+                        || crate::route::receiver_hbr_admitted(ps))
+                {
+                    Some(("sound output switched from ARC to optical", Some(output), true))
+                } else {
+                    crate::route::update_receiver_output(ps, output);
+                    None
+                }
+            }
+            crate::route::receiver::WatchAction::Withdraw(reason) => Some((reason, None, false)),
+        }
+    } else {
+        None
+    };
+    let pending_downgrade = crate::route::receiver_downgrade_pending(ps);
+
+    // Priority: existing full withdrawal > watch full withdrawal > demux/load receiver fault
+    // (preserving any pending or same-frame ARC -> optical downgrade target) >
+    // watch ARC->optical downgrade > existing pending downgrade.
+    let optical_downgrade_target = watch_trigger
+        .as_ref()
+        .filter(|(_, _, allow)| *allow)
+        .and_then(|(_, out, _)| out.clone())
+        .or_else(|| pending_downgrade.as_ref().map(|(_, out)| out.clone()));
+    let trigger: Option<(&'static str, Option<String>, bool)> = if let Some(reason) = pending_why {
+        Some((reason, None, false))
+    } else if matches!(watch_trigger, Some((_, _, false))) {
+        watch_trigger
+    } else if let Some(latch) = ps.attempt_view().facts().demux_exit {
+        if latch
+            == super::demux_session::demux_exit_latch(
+                plx_playback_contract::demux::DemuxFault::ReceiverPackRefused,
+            )
+        {
+            let allow = optical_downgrade_target.is_some();
+            Some(("demuxer refused receiver passthrough packing", optical_downgrade_target, allow))
+        } else if latch
+            == super::demux_session::demux_exit_latch(
+                plx_playback_contract::demux::DemuxFault::ReceiverLeaseRefused,
+            )
+        {
+            let allow = optical_downgrade_target.is_some();
+            Some(("HBR earc_route lease refused", optical_downgrade_target, allow))
+        } else if latch
+            == super::demux_session::demux_exit_latch(
+                plx_playback_contract::demux::DemuxFault::ReceiverSeamUnavailable,
+            )
+        {
+            let allow = optical_downgrade_target.is_some();
+            Some(("KADP_AUDIO_FeedRenderer seam unavailable", optical_downgrade_target, allow))
+        } else {
+            watch_trigger.or_else(|| {
+                pending_downgrade.map(|(reason, out)| (reason, Some(out), true))
+            })
+        }
+    } else {
+        watch_trigger.or_else(|| {
+            pending_downgrade.map(|(reason, out)| (reason, Some(out), true))
+        })
+    };
+    let Some((reason, new_output, allow_dts_core_fallback)) = trigger else {
+        return false;
+    };
+    if !ps.readout().raw().load.load_thread_finished {
+        if ps.readout().raw().flags.load_failed {
+            crate::route::abandon_receiver_withdrawal(ps, reason);
+            return false;
+        }
+        if pending_why.is_none() {
+            if allow_dts_core_fallback
+                && crate::route::can_defer_hbr_downgrade(ps, new_output.as_deref())
+            {
+                crate::route::defer_receiver_downgrade(ps, reason, new_output);
+            } else {
+                crate::route::defer_receiver_withdrawal(ps, reason);
+            }
+        }
+        let load = pa.tick_feed_load(now, crate::route::uses_hls_transport(ps), SPEED_AUDIO_DEADLINE_MS);
+        if let Some(timeout) = load.timeout {
+            note_load_timeout(timeout);
+            pa.publish_feed_attempt_view(ps);
+            crate::route::abandon_receiver_withdrawal(ps, reason);
+            return false;
+        }
+        hold_connecting_state(ps, true);
+        return true;
+    }
+    match crate::route::withdraw_receiver_with_fallback(
+        ps,
+        reason,
+        new_output,
+        allow_dts_core_fallback,
+    ) {
+        crate::route::receiver::ReceiverWithdrawal::NotActive
+        | crate::route::receiver::ReceiverWithdrawal::Quiet => false,
+        crate::route::receiver::ReceiverWithdrawal::ReloadDtsCore => {
+            let target = take_tap_target(ps, pa)
+                .unwrap_or_else(|| {
+                    let raw = ps.readout().raw();
+                    raw.seek_target_ns.unwrap_or(raw.playpos_ns)
+                })
+                .max(0);
+            super::log(&format!(
+                "receiver passthrough: reloading as DtsCore at {:.3}s ({reason})",
+                target as f64 / 1e9
+            ));
+            settle_reload(
+                super::engine::reload_at(ps, pa, target),
+                "receiver passthrough downgraded to DtsCore",
+                ps,
+            );
+            true
+        }
+        crate::route::receiver::ReceiverWithdrawal::ReloadStandard => {
+            let target = take_tap_target(ps, pa)
+                .unwrap_or_else(|| {
+                    let raw = ps.readout().raw();
+                    raw.seek_target_ns.unwrap_or(raw.playpos_ns)
+                })
+                .max(0);
+            super::log(&format!(
+                "receiver passthrough: reloading as Standard at {:.3}s ({reason})",
+                target as f64 / 1e9
+            ));
+            settle_reload(
+                super::engine::reload_at(ps, pa, target),
+                "receiver passthrough withdrawn",
+                ps,
+            );
+            true
+        }
+        crate::route::receiver::ReceiverWithdrawal::RebuildServer => {
+            let target = take_tap_target(ps, pa)
+                .unwrap_or_else(|| {
+                    let raw = ps.readout().raw();
+                    raw.seek_target_ns.unwrap_or(raw.playpos_ns)
+                })
+                .max(0);
+            super::log(&format!(
+                "receiver passthrough: tearing down and rebuilding audio via server at {:.3}s ({reason})",
+                target as f64 / 1e9
+            ));
+            super::route_start::teardown(
+                ps,
+                pa,
+                super::route_start::Teardown::Reload,
+                plx_playback_contract::StopReason::Replace,
+            );
+            match crate::route::dispatch_engineless_receiver_rebuild(ps, target / 1_000_000_000) {
+                crate::route::RecoveryDispatch::Flying { .. } => {
+                    set_state(ps, plx_playback_contract::readout::PlaybackState::Connecting);
+                }
+                crate::route::RecoveryDispatch::Refused => {
+                    super::log("receiver passthrough: server audio fallback could not be dispatched");
+                    set_state(ps, plx_playback_contract::readout::PlaybackState::Error);
+                }
+            }
+            true
+        }
+    }
 }
 
 /// The newest coalesced tap, taken and committed as the seek stuck-watchdog adopts it
@@ -1194,6 +1396,9 @@ fn pump_frame(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::P
         hold_connecting_state(ps, ps.readout().raw().load.loading());
         return;
     }
+    if maybe_withdraw_receiver(ps, pa, now) {
+        return;
+    }
     // `sf_load == 0` may leave no callable object, so this must precede the sf_ready wait below;
     // otherwise the pump returns Connecting forever and never consumes the explicit failure.
     if ps.readout().raw().flags.load_failed {
@@ -1345,19 +1550,34 @@ fn pump_frame(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::P
     // A worker may publish a more specific terminal code immediately before this generic Release
     // flag. Acquire is the matching hand-off; the failure derivation can then report the transaction cause
     // instead of racing it into the generic producer bucket.
+    // A remux whose side reader is up died with the reader. The burn rebuild is the answer
+    // for that failure; the ladder must not also fail the Engine while the rebuild is queued
+    // or in flight. Held across the `demux_failed` arm below, which a cold open (no frames yet)
+    // would otherwise take.
+    let mut burn_owns_transport = false;
     if ps.readout().raw().flags.demux_io_failed {
         if crate::route::preview_request(ps) {
             finish_preview_open_failure(ps, pa);
             return;
         }
-        let loading = ps.readout().raw().load.loading();
-        let run = recover_failed_open(ps, loading, source_refusal(ps), None, "");
-        if let OpenRecoveryRun::DecodeInApp { offset_ns } = run {
-            decode_in_app(ps, pa, offset_ns);
+        // A Range reopen of this server transcode failed. The reopen is a fresh GET of the
+        // same start URL, and PMS starts another transcoder for its `session` even when it
+        // answers the Range with 200. Stop that session before the failure is answered.
+        if ps.attempt_view().facts().transport_reopen_failed == Some(true) {
+            crate::route::stop_failed_reopen_session(ps);
         }
-        return;
+        if crate::route::adopt_remux_side_reader_transport_failure(ps) {
+            burn_owns_transport = true;
+        } else {
+            let loading = ps.readout().raw().load.loading();
+            let run = recover_failed_open(ps, loading, source_refusal(ps), None, "");
+            if let OpenRecoveryRun::DecodeInApp { offset_ns } = run {
+                decode_in_app(ps, pa, offset_ns);
+            }
+            return;
+        }
     }
-    if ps.readout().raw().flags.demux_failed && ps.readout().raw().frames == 0 {
+    if !burn_owns_transport && ps.readout().raw().flags.demux_failed && ps.readout().raw().frames == 0 {
         if crate::route::preview_request(ps) {
             finish_preview_open_failure(ps, pa);
             return;
@@ -2299,6 +2519,13 @@ mod flight_tests {
             Rig::on(ps, flight)
         }
 
+        /// [`Rig::direct`] with a pending Rust Load-return gate (`load_returned == false`).
+        fn direct_load_return_pending(delay_ms: u64) -> Rig {
+            let mut ps = crate::route::PlaybackSession::IDLE;
+            let flight = FlightRig::start_direct(&mut ps, Duration::from_millis(delay_ms));
+            Rig::on_with_load_return(ps, flight, false)
+        }
+
         /// [`Rig::direct`] a cold Auto Original: the watched source that never opened.
         fn direct_auto_original(delay_ms: u64) -> Rig {
             let mut ps = crate::route::PlaybackSession::IDLE;
@@ -2406,6 +2633,7 @@ mod flight_tests {
             crate::player::reset_session_for_test();
             FEED_TX.reset();
             plx_play_feed::native_audio::reset();
+            plx_play_feed::side_reader::set_active_for_test(false);
             plx_plex::plex::session::clear_learned_audio_refusals();
             crate::route::reset_player_control_for_test(crate::route::idle_session_for_test());
         }
@@ -5360,6 +5588,1311 @@ mod flight_tests {
         first_picture(&mut rig);
         assert_eq!(rig.ps.open_recovery().phase(), super::super::recovery::Phase::Playing);
         assert!(recorded_refusals().is_empty(), "nothing about the set's DTS decoder was proved: {:?}", recorded_refusals());
+    }
+
+    /// The playhead the rig's Engine is published at, and the offset a rebuild at that position
+    /// puts on the transcoder query (`60.000000` s).
+    const PLAYHEAD_OFFSET: &str = "offset=60.000000";
+
+    /// A remux drawing an embedded subtitle, with the side reader reported active.
+    fn remux_with_side_reader(delay_ms: u64) -> Rig {
+        let mut rig = Rig::new(delay_ms);
+        FlightRig::draw_embedded_subtitle(&mut rig.ps);
+        // The pick asks the feed to start a real reader. This test publishes the running bit
+        // itself; a reader thread would open the Part on the loopback server.
+        if rig.ps.readout().side_reader_want().is_some() {
+            rig.ps.step_readout(crate::player::readout::ReadoutEvent::SideReaderWantTaken);
+        }
+        plx_play_feed::side_reader::set_active_for_test(true);
+        rig.frame();
+        assert_eq!(
+            crate::route::subtitle_presenter(&rig.ps),
+            crate::route::SubtitlePresenter::ClientOverRemux,
+            "the embedded subtitle is drawn over the remux"
+        );
+        assert!(crate::player::route_fx::side_reader_active(&rig.ps), "the reader is up");
+        rig
+    }
+
+    /// The transport died the way a cut remux does: `demux_io_failed`, optionally after a range
+    /// reopen that did not recover.
+    fn cut_the_transport(reopen_failed: bool) {
+        FEED_SHARED.frames.store(10, Relaxed);
+        FEED_SHARED.seen_frame.store(true, Release);
+        FEED_SHARED.demux_io_failed.store(true, Release);
+        FEED_SHARED.dg_transport_reopen_failed.store(reopen_failed, Release);
+        if reopen_failed {
+            FEED_SHARED.dg_transport_rc.store(18, Release);
+        }
+    }
+
+    /// **A remux dies while the side reader is up: the server burns the subtitle at the same
+    /// position.** The reader is the only way an embedded subtitle is drawn over a remux. The
+    /// failure is not the ladder's read-out.
+    #[test]
+    fn a_remux_that_dies_with_the_side_reader_up_rebuilds_as_a_burn_at_the_same_position() {
+        let mut rig = remux_with_side_reader(40);
+        let epoch = engine_epoch(&mut rig);
+        let log = plx_base::eventlog::with_private_log(|| {
+            cut_the_transport(false);
+            rig.frame();
+            assert!(crate::route::flight_outstanding(), "the burn is a rebuild, not the failure read-out");
+            assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+            rig.frames_until("the burn's landing", |_| !crate::route::flight_outstanding());
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert!(log.contains("remux: the stream died while the side reader is reading the Part"), "{log}");
+        assert!(!log.contains("no rung left"), "{log}");
+        assert!(log.contains("reload_transcode: fresh Load at offset 60s"), "the burn reloads where the playhead was: {log}");
+        let decisions = rig.flight.decision_requests();
+        let burn = decisions.last().expect("the burn's decision");
+        assert!(burn.contains(PLAYHEAD_OFFSET), "{burn}");
+        assert!(burn.contains("subtitles=burn"), "{burn}");
+        assert!(burn.contains("subtitleStreamID=77"), "{burn}");
+        assert!(!crate::route::is_remux(&rig.ps), "the landed route re-encodes to burn");
+        assert!(
+            matches!(crate::route::subtitle_presenter(&rig.ps), crate::route::SubtitlePresenter::ServerBurn(_)),
+            "{:?}",
+            crate::route::subtitle_presenter(&rig.ps)
+        );
+        assert_ne!(engine_epoch(&mut rig), epoch, "the landing replaced the Engine");
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+    }
+
+    /// **The same drop with no side reader is the failure read-out.** Nothing is rebuilt and the
+    /// encoder is not stopped: no range reopen started a second transcoder.
+    #[test]
+    fn a_remux_that_dies_without_the_side_reader_is_the_failure_read_out() {
+        let mut rig = Rig::new(40);
+        let epoch = engine_epoch(&mut rig);
+        let log = plx_base::eventlog::with_private_log(|| {
+            cut_the_transport(false);
+            rig.frame();
+            rig.frame();
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert!(log.contains("open recovery: no rung left"), "{log}");
+        assert!(!log.contains("the server burns the subtitle"), "{log}");
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error, "{log}");
+        let now = engine_epoch(&mut rig);
+        assert!(now.is_none() || now == epoch, "a refusal reloads nothing, it releases the failed Engine: {now:?}");
+        assert!(
+            !rig.flight.stopped().iter().any(|s| s == "rig-1"),
+            "no reopen, so the encoder is not stopped: {:?}",
+            rig.flight.stopped()
+        );
+    }
+
+    /// **A second death after the burn is the failure read-out.** The refusal stuck, the route is
+    /// no longer a remux, and the ladder is what answers.
+    #[test]
+    fn a_second_failure_after_the_burn_is_the_failure_read_out() {
+        let mut rig = remux_with_side_reader(40);
+        cut_the_transport(false);
+        rig.frame();
+        rig.frames_until("the burn's landing", |_| !crate::route::flight_outstanding());
+        assert!(!crate::route::is_remux(&rig.ps));
+        // The landing's Load returns on its own thread. Cutting the new stream before that
+        // return is the "loadCompleted while Load in flight" deferral, not the ladder.
+        pipeline_takes_the_load(&mut rig);
+        rig.frame();
+        let decisions = rig.flight.decisions();
+        let epoch = engine_epoch(&mut rig);
+        let log = plx_base::eventlog::with_private_log(|| {
+            FEED_SHARED.frames.store(4, Relaxed);
+            FEED_SHARED.seen_frame.store(true, Release);
+            FEED_SHARED.demux_io_failed.store(true, Release);
+            rig.frame();
+            rig.frame();
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert!(log.contains("open recovery: no rung left"), "{log}");
+        assert_eq!(log.matches("the server burns the subtitle from here").count(), 0, "{log}");
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error, "{log}");
+        assert_eq!(rig.flight.decisions(), decisions, "the second failure asks for no further rebuild");
+        let now = engine_epoch(&mut rig);
+        assert!(now.is_none() || now == epoch, "nothing is reloaded: {now:?}");
+    }
+
+    /// **A failed range reopen stops the encoder it restarted.** `start.mkv` answers the Range
+    /// with 200 and PMS starts a second transcoder on the same session; the stop is that
+    /// session's, and the failure read-out is unchanged when no side reader is up.
+    #[test]
+    fn a_failed_range_reopen_stops_the_transcode_session() {
+        let mut rig = Rig::new(40);
+        cut_the_transport(true);
+        rig.frame();
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+        rig.flight.wait_for("the failed reopen's stop", |f| f.stopped().iter().any(|s| s == "rig-1"));
+        let stops = rig.flight.stopped().into_iter().filter(|s| s == "rig-1").count();
+        assert_eq!(stops, 1, "the session is stopped once: {:?}", rig.flight.stopped());
+    }
+
+    /// How many live `/decision` lines asked the server to burn a subtitle.
+    fn burn_decisions(rig: &Rig) -> usize {
+        rig.flight.decision_requests().iter().filter(|r| r.contains("subtitles=burn")).count()
+    }
+
+    /// An unproven Original remux, with the embedded subtitle the side reader draws over it.
+    /// The trial's Load has not been claimed, so the reducer is still `OriginalTrial`.
+    fn unproven_remux_trial_with_side_reader(delay_ms: u64) -> Rig {
+        let mut rig = Rig::new(delay_ms);
+        FlightRig::arm_original_trial(&mut rig.ps, 60);
+        assert!(crate::route::is_remux(&rig.ps), "the unproven Original is still a remux");
+        assert!(crate::route::original_recovery_pending());
+        assert!(
+            crate::route::control_phase_label().contains("OriginalTrial"),
+            "{}",
+            crate::route::control_phase_label()
+        );
+        // The subtitle is drawn in place over that remux. Arming first keeps the trial a remux:
+        // a pick the candidate cannot show would have been prepared as a burn.
+        FlightRig::draw_embedded_subtitle(&mut rig.ps);
+        if rig.ps.readout().side_reader_want().is_some() {
+            rig.ps.step_readout(crate::player::readout::ReadoutEvent::SideReaderWantTaken);
+        }
+        plx_play_feed::side_reader::set_active_for_test(true);
+        rig.frame();
+        assert_eq!(
+            crate::route::subtitle_presenter(&rig.ps),
+            crate::route::SubtitlePresenter::ClientOverRemux,
+            "the embedded subtitle is drawn over the unproven remux"
+        );
+        assert!(crate::route::is_remux(&rig.ps));
+        assert!(crate::player::route_fx::side_reader_active(&rig.ps), "the reader is up");
+        assert!(crate::route::original_recovery_pending(), "the trial is still unproven");
+        assert!(
+            crate::route::control_phase_label().contains("OriginalTrial"),
+            "a frame must not confirm or claim the trial: {}",
+            crate::route::control_phase_label()
+        );
+        assert!(!crate::route::pending_user_route_intent(crate::route::UserRouteIntent::Retranscode));
+        rig
+    }
+
+    /// The trial's open dies. The rollback is taken; the burn is not asked for, and the trial
+    /// does not stay in `OriginalTrial` waiting for a picture that will not come.
+    fn assert_trial_death_rolls_back(rig: &mut Rig, log: &str) {
+        assert!(!log.contains("the stream died while the side reader"), "{log}");
+        assert!(!log.contains("the side reader failed"), "{log}");
+        assert!(log.contains("abr: Original recovery failed to open"), "{log}");
+        assert!(!log.contains("subtitles=burn"), "{log}");
+        assert_eq!(burn_decisions(rig), 0, "no burn decision: {:?}", rig.flight.decision_requests());
+        assert!(!crate::route::original_recovery_pending(), "the way back was taken");
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error, "{log}");
+        assert!(
+            !crate::route::control_phase_label().contains("OriginalTrial"),
+            "the trial must not stay unproven: {}",
+            crate::route::control_phase_label()
+        );
+        assert!(!crate::route::flight_outstanding(), "the rollback landed");
+    }
+
+    /// **An Original trial dies while the side reader is still up: roll back, do not burn.**
+    /// The claim that would start the burn only runs in `Stable`. Queuing it here skips the
+    /// rollback and leaves the trial waiting for a picture.
+    #[test]
+    fn an_original_trial_that_dies_with_the_side_reader_up_rolls_back_instead_of_burning() {
+        let mut rig = unproven_remux_trial_with_side_reader(40);
+        let log = plx_base::eventlog::with_private_log(|| {
+            cut_the_transport(false);
+            rig.frame();
+            assert!(
+                crate::route::recovery_flight_outstanding(),
+                "the rollback's rebase is in flight, not a burn: {}",
+                crate::route::control_phase_label()
+            );
+            rig.frames_until("the rollback's landing", |_| !crate::route::flight_outstanding());
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert_trial_death_rolls_back(&mut rig, &log);
+    }
+
+    /// The same death before any picture: only `demux_io_failed`, `frames` still 0. Confirmation
+    /// needs a decoded frame, so this is the open that used to queue a burn and then wait forever.
+    #[test]
+    fn an_original_trial_that_dies_before_its_first_picture_rolls_back_instead_of_burning() {
+        let mut rig = unproven_remux_trial_with_side_reader(40);
+        let log = plx_base::eventlog::with_private_log(|| {
+            FEED_SHARED.frames.store(0, Relaxed);
+            FEED_SHARED.seen_frame.store(false, Release);
+            FEED_SHARED.demux_io_failed.store(true, Release);
+            rig.frame();
+            assert!(
+                crate::route::recovery_flight_outstanding(),
+                "the rollback's rebase is in flight, not a burn: {}",
+                crate::route::control_phase_label()
+            );
+            rig.frames_until("the rollback's landing", |_| !crate::route::flight_outstanding());
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert_trial_death_rolls_back(&mut rig, &log);
+    }
+
+    /// **Subtitles Off while the burn is in flight does not cancel it.** Off stops the side
+    /// reader, but `demux_io_failed` stays up on the stream that died. The next frame keeps
+    /// waiting for the rebuild that was already asked for. The server's answer is slow, so a
+    /// frame runs after the request is on the wire and before the landing.
+    #[test]
+    fn turning_subtitles_off_during_the_burn_keeps_waiting_for_the_rebuild() {
+        let mut rig = remux_with_side_reader(400);
+        let epoch = engine_epoch(&mut rig);
+        cut_the_transport(false);
+        rig.frame();
+        assert!(crate::route::flight_outstanding(), "the burn is in flight");
+        rig.flight.wait_for("the burn's request", |f| {
+            f.decision_requests().iter().filter(|r| r.contains("subtitles=burn")).count() == 1
+        });
+        crate::route::set_subtitle(&mut rig.ps, 0);
+        plx_play_feed::side_reader::set_active_for_test(false);
+        let log = plx_base::eventlog::with_private_log(|| {
+            rig.frame();
+            assert!(crate::route::flight_outstanding(), "Off must not end the burn that is already in flight");
+            assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+            rig.frames_until("the burn's landing", |_| !crate::route::flight_outstanding());
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert!(!log.contains("no rung left"), "{log}");
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error, "{log}");
+        assert_eq!(burn_decisions(&rig), 1, "Off does not ask for a second burn: {:?}", rig.flight.decision_requests());
+        assert_ne!(engine_epoch(&mut rig), epoch, "the landing replaced the Engine");
+    }
+
+    /// The burn was refused after Off. The failure read-out appears once, and the dead stream
+    /// does not ask for another burn once the reader has stopped. The refusal is armed after the
+    /// request is logged and while the server is still inside its answer delay, so it is that
+    /// burn — not a later one — that comes back refused.
+    #[test]
+    fn turning_subtitles_off_when_the_burn_is_refused_fails_once() {
+        let mut rig = remux_with_side_reader(800);
+        cut_the_transport(false);
+        rig.frame();
+        assert!(crate::route::flight_outstanding(), "the burn is in flight");
+        rig.flight.wait_for("the burn's request", |f| {
+            f.decision_requests().iter().filter(|r| r.contains("subtitles=burn")).count() == 1
+        });
+        crate::route::set_subtitle(&mut rig.ps, 0);
+        plx_play_feed::side_reader::set_active_for_test(false);
+        rig.flight.refuse_decisions(1);
+        let log = plx_base::eventlog::with_private_log(|| {
+            rig.frames_until("the refusal's read-out", |r| {
+                crate::player::state(&r.ps) == crate::player::PlaybackState::Error
+            });
+            std::fs::read_to_string(plx_base::eventlog::events_log()).unwrap_or_default()
+        });
+        assert_eq!(log.matches("open recovery: no rung left").count(), 1, "the read-out is asked for once: {log}");
+        assert_eq!(burn_decisions(&rig), 1, "no second burn: {:?}", rig.flight.decision_requests());
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+    }
+
+    #[test]
+    fn receiver_pack_refused_withdraws_to_standard_without_touching_open_recovery() {
+        use plx_os::devcaps::Caps;
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::demux::DemuxFault;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps.clone());
+        FlightRig::declare_audio(&mut rig.ps, "dca", 6);
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+        // Steady state: watch is Unchanged and no demux fault -> passthrough stays active.
+        rig.frame();
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_arc".into() }
+        );
+        assert_eq!(spy.counts().1, 0);
+        assert!(rig.pa.is_live());
+
+        // Demuxer publishes `DemuxFault::ReceiverPackRefused` + `IoFailed`.
+        rig.flight.hold_answers();
+        FEED_SHARED.fail_demux_latch(crate::player::demux_session::demux_exit_latch(
+            DemuxFault::ReceiverPackRefused,
+        ));
+        FEED_SHARED.demux_failed.store(true, Release);
+        rig.frame();
+
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert!(!crate::route::receiver_watch_active(&rig.ps));
+        assert_eq!(spy.counts().1, 1, "withdrawal stops the active sound-output watch");
+        assert!(
+            !rig.pa.is_live(),
+            "Feed engine must be torn down immediately on receiver withdrawal"
+        );
+        assert_eq!(
+            rig.ps.open_recovery().phase(),
+            crate::player::recovery::Phase::Opening,
+            "OpenRecovery must not be stepped for receiver passthrough withdrawal"
+        );
+        assert_eq!(
+            rig.ps.open_recovery().attempt(),
+            start_caps,
+            "withdrawal must not learn a refusal on OpenRecovery's attempt caps"
+        );
+        assert!(
+            crate::route::flight_outstanding(),
+            "engineless server audio-conversion rebuild must be in flight"
+        );
+        assert_eq!(
+            crate::player::state(&rig.ps),
+            crate::player::PlaybackState::Resolving,
+            "engineless server rebuild keeps spinner (Resolving), not Error"
+        );
+
+        rig.flight.release_answers();
+        rig.frames_until("receiver fallback landing", |_| !crate::route::flight_outstanding());
+        assert_eq!(rig.flight.decisions(), 1, "exactly one replacement /decision");
+        let replacement = rig.flight.decision_requests().first().cloned().unwrap_or_default();
+        assert!(
+            !replacement.contains("dca"),
+            "replacement /decision must not re-admit receiver DTS core: {replacement}"
+        );
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+    }
+
+    #[test]
+    fn off_receiver_watch_status_withdraws_immediately_without_touching_open_recovery() {
+        use plx_os::devcaps::Caps;
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps.clone());
+        FlightRig::declare_audio(&mut rig.ps, "dca", 6);
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+
+        // Switching to another valid receiver output updates the plan in place without tearing down.
+        spy.set_poll(PollMock::Active("external_optical"));
+        rig.frame();
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_optical".into() }
+        );
+        assert!(rig.pa.is_live());
+        assert_eq!(spy.counts().1, 0);
+
+        // Switching to TV speakers withdraws passthrough immediately and tears down Feed so no
+        // further IEC 61937 burst can reach TV speakers.
+        spy.set_poll(PollMock::Active("tv_speaker"));
+        rig.flight.hold_answers();
+        rig.frame();
+
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert!(!crate::route::receiver_watch_active(&rig.ps));
+        assert_eq!(spy.counts().1, 1);
+        assert!(!rig.pa.is_live(), "Feed engine torn down immediately off receiver output");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+        assert_eq!(rig.ps.open_recovery().attempt(), start_caps);
+        assert!(crate::route::flight_outstanding());
+
+        rig.flight.release_answers();
+        rig.frames_until("off-receiver fallback landing", |_| !crate::route::flight_outstanding());
+        assert_eq!(rig.flight.decisions(), 1);
+        let replacement = rig.flight.decision_requests().first().cloned().unwrap_or_default();
+        assert!(!replacement.contains("dca"), "no DTS admission on fallback: {replacement}");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+    }
+
+    #[test]
+    fn off_receiver_watch_while_load_pending_defers_teardown_until_load_returns() {
+        use plx_os::devcaps::Caps;
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps.clone());
+        FlightRig::declare_audio(&mut rig.ps, "dca", 6);
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+
+        // Attach a live, blocked `load_th` simulating a slow Starfish `Load` call in progress.
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        // Output switches away from receiver while Load is still blocked: frame MUST NOT block on
+        // `load_th`, stops the watch immediately, strips admission, and defers teardown.
+        spy.set_poll(PollMock::Active("tv_speaker"));
+        rig.flight.hold_answers();
+        rig.frame();
+
+        assert!(
+            rig.pa.is_live(),
+            "must not enter blocking Teardown::Reload while load_th is still running"
+        );
+        assert_eq!(spy.counts().1, 1, "sound watch stopped immediately");
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_some());
+        assert!(!crate::route::flight_outstanding(), "rebuild waits until Load thread exits");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+
+        // Release the blocked Load thread and wait for it to finish; the very next frame completes
+        // teardown and dispatches the server audio-conversion rebuild non-blockingly.
+        release_load.store(true, Ordering::Release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !rig.pa.engine().unwrap().load_th.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline, "blocked load_th did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        rig.frame();
+        assert!(!rig.pa.is_live(), "Feed torn down on the first frame after Load returned");
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_none());
+        assert!(crate::route::flight_outstanding(), "server audio rebuild dispatched");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+
+        rig.flight.release_answers();
+        rig.frames_until("deferred fallback landing", |_| !crate::route::flight_outstanding());
+        assert_eq!(rig.flight.decisions(), 1);
+        let replacement = rig.flight.decision_requests().first().cloned().unwrap_or_default();
+        assert!(!replacement.contains("dca"), "no DTS admission on fallback: {replacement}");
+    }
+
+    #[test]
+    fn off_receiver_watch_while_load_pending_timeout_leaves_connecting() {
+        use plx_os::devcaps::Caps;
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let mut rig = Rig::direct_load_return_pending(150);
+        let epoch = engine_epoch(&mut rig).expect("live engine");
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 6);
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        // Output switches away while Load is still stuck: enters PendingWithdraw without blocking.
+        spy.set_poll(PollMock::Active("tv_speaker"));
+        rig.frame();
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_some());
+        assert_eq!(
+            crate::player::state(&rig.ps),
+            crate::player::PlaybackState::Connecting
+        );
+
+        // Expire the 20 s native Load budget while `load_th` is still blocked: the frame must
+        // hand off to `load_failed` / timeout handling and leave `Connecting`, never looping forever.
+        assert!(FEED_SHARED.test_backdate_native_load_issued(epoch, Duration::from_secs(21)));
+        rig.frame();
+        assert!(
+            crate::route::receiver_withdrawal_pending(&rig.ps).is_none(),
+            "PendingWithdraw must be abandoned when the native Load budget expires"
+        );
+        assert!(
+            FEED_SHARED.load_timed_out.load(Acquire),
+            "20 s Load timeout must be surfaced"
+        );
+        assert_ne!(
+            crate::player::state(&rig.ps),
+            crate::player::PlaybackState::Connecting,
+            "playback must leave Connecting when Load times out during PendingWithdraw"
+        );
+    }
+
+    #[test]
+    fn decode_in_app_fallback_withdraws_receiver_dts_core_and_reloads_app_pcm() {
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        let mut rig = measured_dts_rig(Rig::direct(40));
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::DtsCore,
+                offer: ReceiverOffer::DtsCore,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_arc".into() }
+        );
+        assert!(!crate::route::stream_pcm_is_lossy(&rig.ps));
+
+        rig.flight.refuse_decisions(1);
+        rig.frame();
+        let epoch = engine_epoch(&mut rig);
+        let log = refused_601_until_settled(&mut rig);
+        assert_decoding_in_the_app(&mut rig, epoch, &log);
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::Standard,
+            "DecodeInApp must clear DtsCore so the reload runs the in-app decoder"
+        );
+        assert!(
+            crate::route::stream_pcm_is_lossy(&rig.ps),
+            "stream_pcm_is_lossy must be true once DecodeInApp withdraws receiver passthrough"
+        );
+        assert_eq!(spy.counts(), (1, 1), "DecodeInApp must stop the active sound-output watch");
+    }
+
+    #[test]
+    fn hbr_lease_refusal_rebuilds_truehd_without_open_recovery() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::demux::DemuxFault;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::Ordering::Release;
+
+        // HBR TrueHD receiving `ReceiverLeaseRefused` withdraws completely and dispatches
+        // an engineless server rebuild without touching `OpenRecovery`.
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "truehd", 8);
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrTrueHd { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+        rig.flight.hold_answers();
+        FEED_SHARED.fail_demux_latch(crate::player::demux_session::demux_exit_latch(
+            DemuxFault::ReceiverLeaseRefused,
+        ));
+        FEED_SHARED.demux_failed.store(true, Release);
+        rig.frame();
+
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert_eq!(rig.ps.attempt_caps().receiver, ReceiverAdmission::NONE);
+        assert_eq!(spy.counts().1, 1);
+        assert!(!rig.pa.is_live());
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+        assert!(crate::route::flight_outstanding());
+        rig.flight.release_answers();
+        rig.frames_until("truehd fallback landing", |_| !crate::route::flight_outstanding());
+    }
+
+    #[test]
+    fn hbr_seam_unavailable_on_arc_withdraws_without_dts_core_or_open_recovery() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::demux::DemuxFault;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::Ordering::Release;
+
+        // 48 kHz HBR DTS-HD MA receiving `ReceiverSeamUnavailable` while still on eARC withdraws
+        // cleanly to server rebuild on a stock set (never falling back to PCM-wrapped `DtsCore`
+        // over eARC, #1784), without touching `OpenRecovery`.
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 50,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+        rig.flight.hold_answers();
+        FEED_SHARED.fail_demux_latch(crate::player::demux_session::demux_exit_latch(
+            DemuxFault::ReceiverSeamUnavailable,
+        ));
+        FEED_SHARED.demux_failed.store(true, Release);
+        rig.frame();
+
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert_eq!(rig.ps.attempt_caps().receiver, ReceiverAdmission::NONE);
+        assert!(!crate::route::receiver_watch_active(&rig.ps));
+        assert_eq!(spy.counts(), (1, 1), "withdrawal stops watch");
+        assert!(crate::route::flight_outstanding(), "stock set rebuilds via server, not DtsCore on eARC");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+        rig.flight.release_answers();
+        rig.frames_until("hbr seam fallback landing", |_| !crate::route::flight_outstanding());
+    }
+
+    #[test]
+    fn hbr_arc_to_optical_switch_downgrades_dts_hd_to_dts_core_without_open_recovery() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        // 48 kHz HBR DTS-HD MA switching from ARC to optical downgrades to `DtsCore` on optical,
+        // keeping the sound-output watch active instead of rebuilding on the server.
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(
+            StartMock::Active("external_arc"),
+            PollMock::Active("external_optical"),
+        );
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 50,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+        rig.frame();
+
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_optical".into() }
+        );
+        assert_eq!(
+            rig.ps.attempt_caps().receiver,
+            ReceiverAdmission { dts_core: true, hbr: false }
+        );
+        assert!(crate::route::receiver_watch_active(&rig.ps));
+        assert_eq!(spy.counts(), (1, 0), "downgrade preserves live watch");
+        assert!(!crate::route::flight_outstanding(), "downgrade reloads locally, not via server");
+        assert_eq!(rig.ps.open_recovery().phase(), crate::player::recovery::Phase::Opening);
+    }
+
+    #[test]
+    fn deferred_arc_to_optical_switch_during_load_completes_dts_core_downgrade_not_server_rebuild() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(
+            StartMock::Active("external_arc"),
+            PollMock::Active("external_optical"),
+        );
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 51,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        // Sound output switches from ARC to optical while Starfish Load is still running: must
+        // enter PendingDowngrade (NOT PendingWithdraw) and keep the sound-output watch alive.
+        rig.frame();
+        spy.set_poll(PollMock::Unchanged);
+
+        assert!(rig.pa.is_live(), "must not block on load_th");
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_some());
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_none());
+        assert_eq!(spy.counts(), (1, 0), "watch stays active during PendingDowngrade");
+        assert_eq!(
+            rig.ps.attempt_caps().receiver,
+            ReceiverAdmission { dts_core: true, hbr: false }
+        );
+
+        // Once Load finishes, the very next frame downgrades cleanly to DtsCore on optical locally.
+        release_load.store(true, Ordering::Release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !rig.pa.engine().unwrap().load_th.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline, "blocked load_th did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        rig.frame();
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_optical".into() }
+        );
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_none());
+        assert_eq!(spy.counts(), (1, 0), "downgrade keeps sound-output watch alive");
+        assert!(!crate::route::flight_outstanding(), "downgrade reloads locally, not via server");
+    }
+
+    #[test]
+    fn deferred_hbr_pack_refusal_during_load_on_arc_withdraws_not_dts_core() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::demux::DemuxFault;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // Demuxer hits missing EXSS while Starfish Load is still running on eARC: must enter
+        // PendingWithdraw (never PendingDowngrade into DtsCore over eARC, #1784) and rebuild
+        // cleanly once Load finishes.
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(StartMock::Active("external_arc"), PollMock::Unchanged);
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 52,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        FEED_SHARED.fail_demux_latch(crate::player::demux_session::demux_exit_latch(
+            DemuxFault::ReceiverPackRefused,
+        ));
+        FEED_SHARED.demux_failed.store(true, Ordering::Release);
+        rig.frame();
+
+        assert!(rig.pa.is_live(), "must not block on load_th");
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_none());
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_some());
+        assert_eq!(spy.counts(), (1, 1), "PendingWithdraw stops watch immediately");
+        assert_eq!(rig.ps.attempt_caps().receiver, ReceiverAdmission::NONE);
+
+        rig.flight.hold_answers();
+        release_load.store(true, Ordering::Release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !rig.pa.engine().unwrap().load_th.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline, "blocked load_th did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        rig.frame();
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_none());
+        assert!(crate::route::flight_outstanding(), "must rebuild via server, never DtsCore on eARC");
+        rig.flight.release_answers();
+        rig.frames_until("deferred hbr pack refusal landing", |_| !crate::route::flight_outstanding());
+    }
+
+    #[test]
+    fn optical_to_arc_return_during_pending_downgrade_withdraws_not_dts_core() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // ARC -> optical during Load enters PendingDowngrade, then returning to external_arc
+        // before Load finishes must escalate to PendingWithdraw and rebuild on the server, never
+        // reloading DtsCore over eARC (#1784).
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(
+            StartMock::Active("external_arc"),
+            PollMock::Active("external_optical"),
+        );
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 53,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        // Frame 1: ARC -> optical enters PendingDowngrade.
+        rig.frame();
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_some());
+        assert_eq!(spy.counts(), (1, 0));
+
+        // Frame 2: optical -> external_arc while Load is still running escalates to PendingWithdraw.
+        spy.set_poll(PollMock::Active("external_arc"));
+        rig.frame();
+        spy.set_poll(PollMock::Unchanged);
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_none());
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_some());
+        assert_eq!(spy.counts(), (1, 1));
+        assert_eq!(rig.ps.attempt_caps().receiver, ReceiverAdmission::NONE);
+
+        // Once Load finishes, rebuilds on the server instead of reloading DtsCore over eARC.
+        rig.flight.hold_answers();
+        release_load.store(true, Ordering::Release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !rig.pa.engine().unwrap().load_th.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline, "blocked load_th did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        rig.frame();
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert!(crate::route::flight_outstanding(), "must rebuild on server, never DtsCore on eARC");
+        rig.flight.release_answers();
+        rig.frames_until("pending downgrade return-to-arc landing", |_| !crate::route::flight_outstanding());
+    }
+
+    #[test]
+    fn optical_to_arc_switch_after_hbr_downgrade_withdraws_not_dts_core() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+
+        // After landing in optical DtsCore under High-bitrate eARC, switching output back to
+        // external_arc must withdraw instead of rewriting DtsCore onto eARC (#1784).
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(
+            StartMock::Active("external_optical"),
+            PollMock::Active("external_arc"),
+        );
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_optical".into())
+        );
+        let start_caps = std::sync::Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 54,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::DtsCore { output: "external_optical".into() },
+                output: "external_optical".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: false,
+                watch_token: Some(tok),
+            },
+        );
+
+        rig.flight.hold_answers();
+        rig.frame();
+
+        assert_eq!(crate::route::receiver_plan(&rig.ps), ReceiverAudioPlan::Standard);
+        assert_eq!(rig.ps.attempt_caps().receiver, ReceiverAdmission::NONE);
+        assert!(!crate::route::receiver_watch_active(&rig.ps));
+        assert_eq!(spy.counts(), (1, 1));
+        assert!(crate::route::flight_outstanding(), "must withdraw instead of moving DtsCore onto eARC");
+        rig.flight.release_answers();
+        rig.frames_until("optical-to-arc withdrawal landing", |_| !crate::route::flight_outstanding());
+    }
+
+    #[test]
+    fn pending_optical_downgrade_survives_hbr_lease_refusal_during_load() {
+        use plx_os::devcaps::{Caps, ReceiverAdmission};
+        use plx_os::tv::sound::{PollMock, ReceiverOffer, StartMock, WatchSpyGuard};
+        use plx_playback_contract::demux::DemuxFault;
+        use plx_playback_contract::feed::ReceiverAudioPlan;
+        use plx_plex::plex::session::ReceiverAudio;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // ARC -> optical enters PendingDowngrade while Load is running; if the in-flight HBR Load
+        // then latches ReceiverLeaseRefused before finishing, the pending optical DtsCore target
+        // must be preserved instead of dropping to a server conversion.
+        let mut rig = Rig::direct(150);
+        let spy = WatchSpyGuard::install(
+            StartMock::Active("external_arc"),
+            PollMock::Active("external_optical"),
+        );
+        let tok = plx_os::tv::sound::next_watch_token();
+        assert_eq!(
+            plx_os::tv::sound::start_watch(tok),
+            plx_os::tv::sound::WatchStart::Active("external_arc".into())
+        );
+        let start_caps = Arc::new(Caps::assumed());
+        rig.flight.begin_attempt(&rig.ps);
+        FlightRig::plan_on(&mut rig.ps, start_caps);
+        FlightRig::declare_audio(&mut rig.ps, "dca", 8);
+        crate::route::set_carried_audio_for_test(
+            &mut rig.ps,
+            crate::route::CarriedAudio {
+                sid: 55,
+                ordinal: 0,
+                codec: "dca".into(),
+                channels: 8,
+                can_normalize_loudness: false,
+                immersive: false,
+                sample_rate: 48_000,
+                bit_depth: 0,
+                dts_extension: true,
+            },
+        );
+        crate::route::set_receiver_state_for_test(
+            &mut rig.ps,
+            crate::route::receiver::ReceiverState::Planned {
+                plan: ReceiverAudioPlan::HbrDts { output: "external_arc".into() },
+                output: "external_arc".into(),
+                pref: ReceiverAudio::Hbr,
+                offer: ReceiverOffer::DtsCoreAndHbr,
+                hbr_admitted: true,
+                watch_token: Some(tok),
+            },
+        );
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let release_load = Arc::new(AtomicBool::new(false));
+        let _release_guard = ReleaseOnDrop(Arc::clone(&release_load));
+        let release_worker = Arc::clone(&release_load);
+        {
+            let mut eng = rig.pa.engine().expect("live engine");
+            eng.stage = plx_play_feed::shared::Stage::Loading;
+            eng.load_th = Some(std::thread::spawn(move || {
+                while !release_worker.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+        }
+
+        // Frame 1: ARC -> optical enters PendingDowngrade.
+        rig.frame();
+        spy.set_poll(PollMock::Unchanged);
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_some());
+
+        // Frame 2: In-flight HBR Load fails to acquire the eARC lease (no longer needed on optical).
+        FEED_SHARED.fail_demux_latch(crate::player::demux_session::demux_exit_latch(
+            DemuxFault::ReceiverLeaseRefused,
+        ));
+        FEED_SHARED.demux_failed.store(true, Ordering::Release);
+        rig.frame();
+        assert!(crate::route::receiver_downgrade_pending(&rig.ps).is_some());
+        assert!(crate::route::receiver_withdrawal_pending(&rig.ps).is_none());
+        assert_eq!(spy.counts(), (1, 0), "watch stays active for optical DtsCore");
+
+        // Once Load finishes, downgrades locally to DtsCore on optical rather than server rebuild.
+        release_load.store(true, Ordering::Release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !rig.pa.engine().unwrap().load_th.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline, "blocked load_th did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        rig.frame();
+        assert_eq!(
+            crate::route::receiver_plan(&rig.ps),
+            ReceiverAudioPlan::DtsCore { output: "external_optical".into() }
+        );
+        assert_eq!(
+            rig.ps.attempt_caps().receiver,
+            ReceiverAdmission { dts_core: true, hbr: false }
+        );
+        assert_eq!(spy.counts(), (1, 0), "downgrade keeps sound-output watch alive");
+        assert!(!crate::route::flight_outstanding(), "downgrade reloads locally, not via server");
     }
 }
 

@@ -292,7 +292,7 @@ impl LiveTvIo for Script {
         self.calls.borrow_mut().push(format!("channels:{provider}"));
         if self.fail_lineup.get() && provider.ends_with('8') { return (Some(404), None); }
         if self.empty_lineup { return (Some(200), Some(Vec::new())); }
-        (Some(200), Some(vec![plx_plex::plex::EpgChannel { grid_key: "C2".into(), vcn: "2".into(), title: "2 Channel".into(), thumb: "/logo".into() }]))
+        (Some(200), Some(vec![plx_plex::plex::EpgChannel { grid_key: "C2".into(), vcn: "2".into(), title: "2 Channel".into(), thumb: "/logo".into(), group: Default::default(), source_label: Default::default() }]))
     }
     fn guide(&self, provider: &str, now: i64, until: i64) -> Option<Vec<plx_plex::plex::Metadata>> {
         self.calls.borrow_mut().push(format!("grid:{provider}:{now}"));

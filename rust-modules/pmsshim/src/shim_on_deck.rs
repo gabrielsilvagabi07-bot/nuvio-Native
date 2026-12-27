@@ -39,6 +39,27 @@ pub fn pick<'a>(candidates: &[Candidate<'a>], watch: &WatchState) -> Option<(u32
     }
     let all_keys: Vec<RatingKey> = candidates.iter().map(|c| c.rating_key).collect();
     let snapshot = watch.get_many(&all_keys);
+    pick_from_snapshot(candidates, &snapshot)
+}
+
+/// The same choice from an already-read snapshot of the candidates' watch rows. The
+/// profile-switch hold reads the incoming profile's durable rows without switching the active
+/// watch state first, and then delegates here so both paths pick the same episode.
+pub fn pick_from_snapshot<'a>(
+    candidates: &[Candidate<'a>],
+    snapshot: &std::collections::HashMap<RatingKey, Watch>,
+) -> Option<(u32, u32, &'a Video)> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut in_progress: Vec<&Candidate<'_>> = candidates
+        .iter()
+        .filter(|c| snapshot.get(&c.rating_key).is_some_and(|w| w.offset_ms > 0))
+        .collect();
+    in_progress.sort_by_key(|c| -snapshot.get(&c.rating_key).map_or(0, |w| w.last_viewed_at));
+    if let Some(c) = in_progress.first() {
+        return Some((c.season, c.episode, c.video));
+    }
     let watched = |rk: RatingKey| snapshot.get(&rk).is_some_and(|w: &Watch| w.view_count > 0);
     let last_watched = candidates.iter().rposition(|c| watched(c.rating_key))?;
     candidates
@@ -56,6 +77,38 @@ mod tests {
 
     fn video(id: &str) -> Video {
         Video { id: id.into(), ..Default::default() }
+    }
+
+    fn snapshot(entries: &[(u32, Watch)]) -> std::collections::HashMap<RatingKey, Watch> {
+        entries.iter().map(|(key, w)| (RatingKey(91_000_000 + *key as i64), w.clone())).collect()
+    }
+
+    fn watched() -> Watch {
+        Watch { view_count: 1, offset_ms: 0, duration_ms: 10_000, last_viewed_at: 100, last_stream: None }
+    }
+
+    fn picked(candidates: &[Candidate<'_>], entries: &[(u32, Watch)]) -> Option<(u32, u32)> {
+        pick_from_snapshot(candidates, &snapshot(entries)).map(|(s, e, _)| (s, e))
+    }
+
+    #[test]
+    fn next_unwatched_after_the_last_finished_episode() {
+        let (v1, v2, v3) = (video("tt-x:1:1"), video("tt-x:1:2"), video("tt-x:1:3"));
+        let cands = vec![
+            Candidate { season: 1, episode: 1, rating_key: RatingKey(91_000_001), video: &v1 },
+            Candidate { season: 1, episode: 2, rating_key: RatingKey(91_000_002), video: &v2 },
+            Candidate { season: 1, episode: 3, rating_key: RatingKey(91_000_003), video: &v3 },
+        ];
+        assert_eq!(picked(&cands, &[(1, watched())]), Some((1, 2)), "finished ep1 picks ep2");
+        assert_eq!(picked(&cands, &[(1, watched()), (2, watched())]), Some((1, 3)), "finished ep2 picks ep3");
+        assert_eq!(picked(&cands, &[(1, watched()), (2, watched()), (3, watched())]), None, "all watched has no next");
+        assert_eq!(picked(&cands, &[]), None, "an unstarted show has no on-deck answer");
+        let started = Watch { view_count: 0, offset_ms: 500, last_viewed_at: 50, ..Watch::default() };
+        assert_eq!(picked(&cands, &[(2, started.clone())]), Some((1, 2)), "a resume point wins");
+        let older = Watch { offset_ms: 500, last_viewed_at: 10, ..Watch::default() };
+        let newer = Watch { offset_ms: 500, last_viewed_at: 90, ..Watch::default() };
+        assert_eq!(picked(&cands, &[(2, older), (3, newer)]), Some((1, 3)), "the most recent in-progress row wins");
+        assert_eq!(picked(&cands, &[(1, watched()), (2, started)]), Some((1, 2)), "resume beats next-unwatched");
     }
 
     #[test]

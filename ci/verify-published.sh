@@ -29,9 +29,8 @@ head_() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 # A build-machine path in a shipped file. Anchored on a non-path character so ordinary URLs do not
 # trip it — the app talks to plex.tv's /api/v2/home/users, which is not a build path.
 HOSTPATH='(^|[^A-Za-z0-9/_.-])/(Users|home)/[a-z]'
-# The NDK's own location is unavoidable: --cross-prefix must be absolute (the wrapper gcc dies when
-# invoked through PATH), so it rides in FFmpeg's recorded configure string. It is identical on every
-# CI runner, which is precisely why releases must be built by CI.
+# Fork Nuvio: FFmpeg's recorded configure string is normalized to /plx-ndk, so new packages should
+# carry no NDK path; these prefixes remain allowed for packages built before that normalization.
 ALLOWED='webos-ndk|/home/runner/'
 
 # Extract each PATH individually rather than filtering whole lines. FFmpeg records its entire
@@ -85,7 +84,8 @@ PY
     && ok "the release note quotes this hash" || bad "the note's hash is not the published artifact's"
 
   # Who built it. A person's name here means the gates did not run.
-  UP=$(gh api "repos/plyn-tv/plyn/releases/tags/$TAG" --jq '[.assets[].uploader.login] | unique | join(",")' 2>/dev/null)
+  # Fork Nuvio: query this fork's release through GH_REPO rather than upstream's hard-coded repository.
+  UP=$(gh api "repos/{owner}/{repo}/releases/tags/$TAG" --jq '[.assets[].uploader.login] | unique | join(",")' 2>/dev/null)
   [ "$UP" = "github-actions[bot]" ] && ok "assets uploaded by CI" \
     || bad "assets uploaded by '$UP' — hand-published, so the build/verify gates were skipped"
 

@@ -388,6 +388,7 @@ pub(crate) mod tests {
     const HOOKS: NativeHooks = NativeHooks {
         prepare: PrepareHooks {
             sink, on_exported_window_create: || {}, load_refusal_latch: 0,
+            receiver_lease_refused_latch: 0, receiver_seam_unavailable_latch: 0,
             side_reader_job: &NoSideJob,
         },
         launch: LaunchHooks {
@@ -893,7 +894,7 @@ pub(crate) mod tests {
             &self, _: &plx_playback_contract::subtitle::ReadCfg, _: &std::sync::Arc<crate::side_reader::SideStop>,
             _: &plx_playback_contract::subtitle::Anchor, _: &mut Option<i64>, _: &dyn Fn(i64) -> i64,
             _: &dyn Fn() -> i64, _: &dyn Fn() -> (i64, i64),
-            _: &dyn Fn() -> plx_playback_contract::subtitle::CaptionRetention, _: &dyn Fn(i64),
+            _: &dyn Fn() -> plx_playback_contract::subtitle::CaptionRetention, _: &dyn Fn(i64), _: &dyn Fn(i64),
         ) -> crate::side_reader::RunEnd { crate::side_reader::RunEnd::Stopped }
         fn desired_sub_idx(&self) -> i32 { -1 }
         fn request_subtitle(&self, _: i32) {}

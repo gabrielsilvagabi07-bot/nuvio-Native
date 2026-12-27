@@ -143,7 +143,7 @@ pub fn request_sync(
             audio: None,
         });
     };
-    if player::subtitle_offset_ms() != 0 {
+    if !player::subtitle_timing().is_original() {
         update(&mut st, Status::ManualOffset);
         return;
     }
@@ -274,7 +274,8 @@ pub(in crate::player) fn sync_clock(
     ps: &crate::route::PlaybackSession,
     clock_ns: i64,
 ) -> Option<i64> {
-    if !matches!(
+    // An embedded-reference fit can finish after a dialogue analysis. Never apply both clocks.
+    if !player::subtitle_timing().is_original() || !matches!(
         ps.readout().subtitle_sync(),
         Status::Applied(_) | Status::Mapped(_)
     ) {

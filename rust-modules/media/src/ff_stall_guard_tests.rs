@@ -376,6 +376,8 @@ fn the_lookahead_wiring_aborts_through_the_shared_reducer_when_the_guard_is_arme
         sequence: 11,
         duration: std::time::Duration::from_secs(6),
         resource: cursor.media.clone(),
+        // Fork Nuvio: optional CMAF/fMP4 init map on HLS Segment.
+        init: None,
     };
 
     let mut observed_armed = None;
@@ -409,6 +411,7 @@ fn the_lookahead_wiring_aborts_through_the_shared_reducer_when_the_guard_is_arme
                     },
                     video_width: 1_920,
                     video_height: 1_080,
+                    audio_rate_hz: 0,
                     video_tail_ns: 6_000_000_000,
                     audio_tail_ns: None,
                     video_pts_dropped: 0,
@@ -694,6 +697,8 @@ fn segment_on(port: u16) -> (plx_play_feed::hls::Segment, plx_play_feed::hls::In
             origin,
             path: "/video/:/transcode/universal/session/t/base/00007.ts".to_string(),
         },
+        // Fork Nuvio: optional CMAF/fMP4 init map on HLS Segment.
+        init: None,
     };
     (segment, auth)
 }
@@ -813,6 +818,8 @@ fn demux_against_when(
         credential_gate: crate::curlio::CREDENTIAL_GATE,
         observer: super::test_support::demux_observer(),
         carry: None,
+        // Fork Nuvio: fMP4 init-map cache field on HlsNet.
+        maps: Default::default(),
     };
     let result = unsafe {
         hls_demux_segment(
@@ -1323,6 +1330,8 @@ fn a_zero_byte_abort_reaches_the_controller_as_an_abandoned_sample() {
         sequence: 11,
         duration: std::time::Duration::from_secs(6),
         resource: master.clone(),
+        // Fork Nuvio: optional CMAF/fMP4 init map on HLS Segment.
+        init: None,
     };
     let clock = || {
         plx_play_feed::hls::SegmentTimeline::default()
@@ -1430,6 +1439,8 @@ fn at_the_floor_the_open_asks_for_the_hold_once_and_keeps_its_connection() {
         credential_gate: crate::curlio::CREDENTIAL_GATE,
         observer: super::test_support::demux_observer(),
         carry: None,
+        // Fork Nuvio: fMP4 init-map cache field on HlsNet.
+        maps: Default::default(),
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let opened = hls_open_source(

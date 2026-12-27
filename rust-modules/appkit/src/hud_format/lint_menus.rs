@@ -377,7 +377,10 @@ pub(super) const INVALID: &[super::lint::testing::InvalidCase] = &[
         edits: &[(r#""inset": 13,"#, r#""inset": 143,"#)],
         langs: &[],
         skew: 0.0,
-        also: &[("HUD-E1303", "/layout/block/0/cells/1/segment/items/4")],
+        also: &[
+            ("HUD-E1201", "/layout/block/0/cells/1/segment/items/2"),
+            ("HUD-E1303", "/layout/block/0/cells/1/segment/items/4"),
+        ],
     },
     // the same lift with the row's gap opened to 440: Subtitles' anchor then runs from x 752 to CTRL_RIGHT, so
     // the Start side (628 px of room) and the End side (none) both fail to hold the 650-wide panel, and the
@@ -395,6 +398,7 @@ pub(super) const INVALID: &[super::lint::testing::InvalidCase] = &[
         langs: &[],
         skew: 0.0,
         also: &[
+            ("HUD-E1201", "/layout/block/0/cells/1/segment/items/2"),
             ("HUD-E1303", "/layout/block/0/cells/1/segment/items/3"),
             ("HUD-E1303", "/layout/block/0/cells/1/segment/items/4"),
             ("HUD-E0601", "/layout/block/0/cells/0/vstack/cells/0/text"),
@@ -437,7 +441,8 @@ pub(super) const INVALID: &[super::lint::testing::InvalidCase] = &[
         pointer: "/layout/block/1/cells/0/segment/items/0",
         base: Base::Minimal,
         edits: &[
-            (r#""inset": "MD","#, r#""inset": 237,"#),
+            (r#""inset": "MD","#, r#""inset": 247,"#),
+	    (r#""gap_before": "SM","#, r#""gap_before": 0,"#),
             (r#""segment": { "id": "right", "items": ["#, r#""segment": { "id": "right", "gap": 1000, "items": ["#),
             (
                 r#"{ "id": "more", "command": "open_more", "widget": "disc", "size": 52 }"#,
@@ -446,7 +451,7 @@ pub(super) const INVALID: &[super::lint::testing::InvalidCase] = &[
         ],
         langs: &[],
         skew: 0.0,
-        also: &[],
+        also: &[("HUD-E1201", "/layout/block/0/cells/0/playbar")],
     },
 ];
 
@@ -474,7 +479,7 @@ mod tests {
     const TABS: &str = include_str!("fixtures/tabs/hud.json");
     const PALETTE: &str = include_str!("fixtures/palette/hud.json");
 
-    /// Every case of [`INVALID`] yields exactly its code at its pointer, in all eleven languages.
+    /// Every case of [`INVALID`] yields exactly its code at its pointer, in all fifteen languages.
     #[test]
     fn invalid_cases_yield_exactly_their_code() {
         assert!(!INVALID.is_empty());
@@ -485,9 +490,9 @@ mod tests {
 
     /// The goldens: classic and the reference place both menus cleanly in every shipped language.
     #[test]
-    fn classic_and_the_reference_place_both_menus_cleanly_in_all_eleven_languages() {
+    fn classic_and_the_reference_place_both_menus_cleanly_in_all_fifteen_languages() {
         let langs = LintLang::shipped();
-        assert_eq!(langs.len(), 14);
+        assert_eq!(langs.len(), 15);
         for (name, text) in [("classic", CLASSIC_HUD), ("reference", REFERENCE)] {
             let found: Vec<_> = lint(text, &ShippedMeasure, &langs).into_iter().filter(|f| f.code.starts_with("HUD-E13")).collect();
             assert!(found.is_empty(), "{name}: {found:?}");
@@ -583,9 +588,9 @@ mod tests {
     fn a_folded_root_asks_for_the_room_its_rows_need() {
         assert_eq!(more_menu::need_h(0), more_menu::NEED_H, "no folded row: the tallest page decides, as before");
         assert_eq!(more_menu::need_h(3), more_menu::NEED_H, "three rows still fit the 600 the Quality page asks");
-        assert_eq!(more_menu::need_h(4), 608.0);
-        assert_eq!(more_menu::need_h(5), 668.0);
-        assert_eq!(more_menu::need_h(7), 788.0);
+        assert_eq!(more_menu::need_h(4), 600.0);
+        assert_eq!(more_menu::need_h(5), 646.0);
+        assert_eq!(more_menu::need_h(7), 766.0);
         let text = super::super::lint::testing::apply(Base::Minimal, INVALID[3].edits);
         with_cx(&text, |cx| {
             assert_eq!(cx.compiled.folds().len(), 5, "the package folds five commands");
