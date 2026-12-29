@@ -1671,6 +1671,7 @@ mod shim_home_rows;
 #[derive(Default)]
 struct AlternateAudioScan {
     background_done: bool,
+    last_report: Option<Instant>,
     follows_player: bool,
     queue: std::collections::VecDeque<String>,
     last_progress: Option<Instant>,
@@ -8718,7 +8719,17 @@ impl Shim {
                     }
                     let _permit = Permit;
                     loop {
+                        let started = Instant::now();
                         let result = worker.probes.probe_alternate_audio(&target);
+                        if let Some(Err(reason)) = &result {
+                            // Never log an addon URL, query, or raw transport message.
+                            let kind = if started.elapsed() >= Duration::from_secs(5) { "deadline" }
+                                else if reason.starts_with("open failed") { "open" }
+                                else if reason.starts_with("unsupported HLS") { "hls" }
+                                else if reason.starts_with("no audio") { "no-audio" }
+                                else { "metadata" };
+                            plx_base::eventlog::log(&format!("audio-probe: failed={kind} ms={}", started.elapsed().as_millis()));
+                        }
                         let mut scan = worker.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
                         if !Arc::ptr_eq(&scan.identity, &identity) { break; }
                         scan.inflight.remove(&target);
@@ -8745,7 +8756,8 @@ impl Shim {
             return Response::json(&json!({}));
         }
         let complete = expired || (ranked.done && !incomplete);
-        if complete || elapsed < Duration::from_millis(100) {
+        if complete || scan.last_report.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            scan.last_report = Some(now);
             plx_base::eventlog::log(&format!(
                 "alternate-audio: sources={} checked={} inflight={} tracks={} complete={} timeout={} ms={}",
                 visited.len(), scan.results.len(), scan.inflight.len(), tracks.len(), complete, expired, elapsed.as_millis()));
@@ -18552,7 +18564,8 @@ mod playback_regressions {
         let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
         shim.bind_self();
         shim.probes.set_prober(Arc::new(|_, _| panic!("donors must use bounded headers")));
-        shim.probes.set_head_prober(Arc::new(|url, limit| {
+        shim.probes.set_head_prober(Arc::new(|_, _| panic!("video-only probe must not decide audio availability")));
+        shim.probes.set_audio_prober(Arc::new(|url, limit| {
             assert!(limit <= Duration::from_secs(5));
             if url.ends_with("bad") { return Err("refused redirect".into()); }
             Ok(crate::shim_probe::ProbeInfo {

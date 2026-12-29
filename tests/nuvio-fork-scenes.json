@@ -60,6 +60,54 @@
       }
     },
     {
+      "name": "fork-audio-timeouts",
+      "behavior": true,
+      "screen": "home",
+      "route": "detail",
+      "settle_s": 10,
+      "run_s": 10,
+      "key_gap": 2,
+      "keys": [
+        "press:home.shelf.1.card.0",
+        "press:detail.hero.alt",
+        "press:alt.row.2",
+        "press:player.control.audio"
+      ],
+      "triggers": [
+        "clocksink"
+      ],
+      "mock_addon_args": [
+        "--movies",
+        "30",
+        "--shows",
+        "2",
+        "--home-hubs",
+        "1",
+        "--sources",
+        "104",
+        "--subs-per-lang",
+        "0",
+        "--languages",
+        "eng,alb,ind,spa",
+        "--media",
+        "@FIXTURE_MEDIA@",
+        "--featured",
+        "tt98765432",
+        "--distinct-media",
+        "--stall-audio"
+      ],
+      "expect_lines": [
+        "audio-prefetch: sources=103",
+        "audio-probe: failed=deadline",
+        "tracks=99 complete=true timeout=false"
+      ],
+      "a11y_checks": [],
+      "note": "Single-track MP4. Three stalls and one HTTP error among 103 alternatives must leave the other 99 selectable.",
+      "host_engine": true,
+      "local_tmdb": true,
+      "shot": "audio-timeouts"
+    },
+    {
       "name": "fork-episode-external-audio",
       "behavior": true,
       "screen": "home",

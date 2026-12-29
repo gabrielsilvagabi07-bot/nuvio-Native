@@ -474,6 +474,10 @@ pub(crate) fn boot() {
     // The trailer publish gate gets the bounded head probe (see `head_prober`): its verdicts
     // carry the run's elapsed for the slow-pair demotion, and never enter the movie cache.
     handle.shim.probes.set_head_prober(head_prober());
+    handle.shim.probes.set_audio_prober(Arc::new(|url, deadline| {
+        let media = plx_nuvio_probe::probe_audio(url, deadline)?;
+        probe_info(media)
+    }));
     // A torrent's probe is the 10 s on a 4K remux (container header + tail cues, fetched from the
     // swarm), re-paid on every relaunch because the payload is tmpfs. The verdict itself is a few
     // KB and cannot go stale (an infohash fixes the bytes), so it persists beside the swarm state —
@@ -732,7 +736,6 @@ fn run_probe(
     deadline: std::time::Duration,
     bounded: bool,
 ) -> Result<plx_pmsshim::shim_probe::ProbeInfo, String> {
-    use plx_pmsshim::shim_probe as p;
     {
         log("nuvio: probing selected stream");
         let m = if bounded {
@@ -745,6 +748,13 @@ fn run_probe(
         } else {
             plx_nuvio_probe::probe_url(url, deadline)?
         };
+        probe_info(m)
+    }
+}
+
+fn probe_info(m: plx_nuvio_probe::MediaProbe) -> Result<plx_pmsshim::shim_probe::ProbeInfo, String> {
+    use plx_pmsshim::shim_probe as p;
+    {
         if let Some(v) = &m.video {
             log(&format!("nuvio: probe {} {}x{} fps={:.3} dovi={} audio={} subs={}",
                 v.codec, v.width, v.height, v.fps, v.dovi.is_some(), m.audio.len(), m.subtitles.len()));

@@ -270,7 +270,9 @@ extern "C" fn probe_read(op: *mut c_void, dst: *mut u8, n: c_int) -> c_int {
     unsafe {
         let s = &mut *(op as *mut ProbeIo);
         if std::time::Instant::now() >= s.deadline || n <= 0 {
-            return if n < 0 { AVERROR_EOF } else { 0 };
+            // AVIO stream readers must return a negative result at EOF.
+            // Zero lets FFmpeg spin on a stalled source indefinitely.
+            return AVERROR_EOF;
         }
         let buf = std::slice::from_raw_parts_mut(dst, n as usize);
         let prefix_len = s.prefix.len() as i64;
@@ -282,7 +284,7 @@ extern "C" fn probe_read(op: *mut c_void, dst: *mut u8, n: c_int) -> c_int {
             return take as c_int;
         }
         let source_target = s.off - prefix_len;
-        if s.src_at != source_target && !s.src.seek(source_target) {
+        if s.src_at != source_target && !s.src.seek_until(source_target, Some(s.deadline)) {
             return AVERROR_EOF;
         }
         let r = s.src.read_until(
@@ -327,7 +329,7 @@ extern "C" fn probe_seek(op: *mut c_void, offset: i64, whence: c_int) -> i64 {
             return target;
         }
         let source_target = target - prefix_len;
-        if s.src.seek(source_target) {
+        if s.src.seek_until(source_target, Some(s.deadline)) {
             s.off = target;
             s.src_at = source_target;
             target
@@ -521,7 +523,7 @@ fn read_init_segment(url: &str, until: Instant) -> Result<Vec<u8>, String> {
 /// Open `url` and report what it holds. `Err` carries a short reason for the log (never the URL,
 /// whose query may be a signature).
 pub fn probe_url(url: &str, deadline: std::time::Duration) -> Result<MediaProbe, String> {
-    probe_url_inner(url, std::time::Instant::now() + deadline, None)
+    probe_url_inner(url, std::time::Instant::now() + deadline, None, false)
 }
 
 /// Bounded head probe: the same report, but `find_stream_info` stops at `probesize_bytes` /
@@ -545,11 +547,11 @@ pub fn probe_url_bounded(
     analyzeduration_us: i64,
 ) -> Result<MediaProbe, String> {
     let until = std::time::Instant::now() + deadline;
-    match probe_url_inner(url, until, Some((probesize_bytes, analyzeduration_us))) {
+    match probe_url_inner(url, until, Some((probesize_bytes, analyzeduration_us)), false) {
         Ok(p) if head_sufficient(&p) => Ok(p),
-        Ok(_) => probe_url_inner(url, until, None),
+        Ok(_) => probe_url_inner(url, until, None, false),
         Err(e) if e == "find_stream_info failed" || e == "bounded probe options refused" => {
-            probe_url_inner(url, until, None)
+            probe_url_inner(url, until, None, false)
         }
         Err(e) => Err(e),
     }
@@ -564,10 +566,34 @@ fn head_sufficient(p: &MediaProbe) -> bool {
         .is_some_and(|v| !v.codec.is_empty() && v.width > 0 && v.height > 0)
 }
 
+/// Audio discovery needs track ordinals, language and codec, even if video
+/// dimensions or frame rate are unknown. HLS donors cannot be opened by the player.
+pub fn probe_audio(url: &str, budget: Duration) -> Result<MediaProbe, String> {
+    if hls::is_hls(url) { return Err("unsupported HLS donor".into()); }
+    let report = probe_url_inner(url, Instant::now() + budget, Some((262144, 750000)), true)?;
+    if report.audio.is_empty() { return Err("no audio streams".into()); }
+    Ok(report)
+}
+
+unsafe fn audio_headers_ready(fmt: *mut AVFormatContext) -> bool {
+    let mut found = false;
+    for i in 0..(*fmt).nb_streams {
+        let cp = stream_codecpar(*(*fmt).streams.add(i as usize));
+        if (*cp).codec_type == AVMEDIA_TYPE_AUDIO {
+            if (*cp).codec_id == 0 || (*cp).sample_rate <= 0 || (*cp).ch_layout.nb_channels <= 0 {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 fn probe_url_inner(
     url: &str,
     until: std::time::Instant,
     limits: Option<(i64, i64)>,
+    audio_only: bool,
 ) -> Result<MediaProbe, String> {
     // One ABI table: this is the same `plx_media_codecs::ffi` the demuxer uses, so there is no
     // second `dynlib!` to drift out of sync and no way for media to report "bound" while the probe
@@ -674,7 +700,16 @@ fn probe_url_inner(
                 return Err("bounded probe options refused".into());
             }
         }
-        if avformat_find_stream_info(fmt, std::ptr::null_mut()) < 0 {
+        // Matroska and MP4 declare the complete track table before the first packet.
+        // Transport streams can add tracks as packets arrive, so always analyse them.
+        let headers_ready = audio_only && {
+            let name = (*fmt).iformat as *const *const c_char;
+            !name.is_null() && !(*name).is_null()
+                && matches!(std::ffi::CStr::from_ptr(*name).to_bytes().split(|b| *b == b',').next(),
+                    Some(b"matroska" | b"mov"))
+                && audio_headers_ready(fmt)
+        };
+        if !headers_ready && avformat_find_stream_info(fmt, std::ptr::null_mut()) < 0 {
             avformat_close_input(&mut fmt);
             free_avio(avio);
             return Err("find_stream_info failed".into());

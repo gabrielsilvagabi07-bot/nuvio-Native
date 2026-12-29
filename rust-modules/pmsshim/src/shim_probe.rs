@@ -536,6 +536,7 @@ pub struct ProbeCache {
     /// bounded window may not inventory every track, and the movie cache/disk must not learn
     /// from it. Absent in tests/host runs, where `probe_head` falls back to `prober`.
     head_prober: Mutex<Option<Prober>>,
+    audio_prober: Mutex<Option<Prober>>,
     /// Head verdicts: cache key -> (measured at, elapsed ms of the run that produced it,
     /// result). The elapsed is stored, not re-measured on a hit, so a slow pair demotes
     /// identically on every publish that shares the verdict instead of publishing on the
@@ -934,6 +935,10 @@ impl ProbeCache {
         })
     }
 
+    pub fn set_audio_prober(&self, prober: Prober) {
+        *self.audio_prober.lock().unwrap_or_else(|e| e.into_inner()) = Some(prober);
+    }
+
     pub fn probe_alternate_audio(&self, url: &str) -> Option<Result<ProbeInfo, String>> {
         self.probe_with_deadline(&format!("alternate-audio:{url}"), url, Duration::from_secs(5))
     }
@@ -943,7 +948,10 @@ impl ProbeCache {
             return Some(r);
         }
         let alternate = key.starts_with("alternate-audio:");
-        let head = if alternate { self.head_prober.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
+        let head = if alternate {
+            self.audio_prober.lock().unwrap_or_else(|e| e.into_inner()).clone()
+                .or_else(|| self.head_prober.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        } else { None };
         let prober = head.or_else(|| self.prober.lock().unwrap_or_else(|e| e.into_inner()).clone())?;
         let gate = self.inflight.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().clone();
         let _held = gate.lock().unwrap_or_else(|e| e.into_inner());

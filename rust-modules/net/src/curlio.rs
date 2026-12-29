@@ -1355,6 +1355,7 @@ impl<A: UrlAuthorizer> CurlSource<A> {
     }
 
     /// Attach a fresh easy handle at byte `at` and pump until its headers are complete.
+    #[cfg(test)]
     fn start(&mut self, at: i64) -> Result<(), OpenErr> {
         self.start_until(at, None)
     }
@@ -2255,7 +2256,7 @@ impl<A: UrlAuthorizer> CurlSource<A> {
                     }
                     // Fork Nuvio: a cleanly finished chunk resets the abandon budget.
                     self.chunk_abandons = 0;
-                    match self.start(self.off) {
+                    match self.start_until(self.off, deadline) {
                         Ok(()) => continue,
                         Err(OpenErr::RangeIgnored) => {
                             self.poisoned = true;
@@ -2289,7 +2290,7 @@ impl<A: UrlAuthorizer> CurlSource<A> {
                     "curlio: chunk abandon attempt={} pace={pace}bps at byte {at} — reopening chunk",
                     self.chunk_abandons
                 ));
-                match self.start(at) {
+                match self.start_until(at, deadline) {
                     Ok(()) => continue,
                     Err(OpenErr::RangeIgnored) => {
                         self.poisoned = true;
@@ -2398,6 +2399,13 @@ impl<A: UrlAuthorizer> CurlSource<A> {
     /// answered with a brand-new connection the main thread's join is already waiting behind — the
     /// same invariant `ff.rs`'s `seek_cb` carries for the socket source, and for the same reason.
     pub fn seek(&mut self, to: i64) -> bool {
+        self.seek_until(to, None)
+    }
+
+    // Fork Nuvio: metadata probes may seek to an MP4 index on another HTTP range.
+    // This connection must share the initial probe's deadline.
+    pub fn seek_until(&mut self, to: i64, deadline: Option<std::time::Instant>) -> bool {
+        if deadline.is_some_and(|t| std::time::Instant::now() >= t) { return false; }
         if self.abort.is_set() || self.poisoned {
             if self.poisoned && !self.abort.is_set() {
                 self.note_reopen_refused(to, "the source refuses ranges");
@@ -2413,7 +2421,7 @@ impl<A: UrlAuthorizer> CurlSource<A> {
         let after = self.failure.filter(|_| self.heal_pending).map(|f| f.rc);
         // Fork Nuvio: an explicit seek is a new chunk position with a fresh abandon budget.
         self.chunk_abandons = 0;
-        match self.start(to) {
+        match self.start_until(to, deadline) {
             Ok(()) => {
                 if let Some(rc) = after {
                     plx_base::eventlog::log(&format!(

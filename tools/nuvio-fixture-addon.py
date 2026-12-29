@@ -404,6 +404,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/(.+)$", path)
         if match and fx.args.media and match.group(1) == fx.args.media_name:
             media = fx.args.media
+            variant = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("variant", [""])[0]
+            stalled = getattr(fx.args, "stall_audio", False)
+            if stalled and variant == "1":
+                time.sleep(12)
+            if stalled and variant == "2":
+                return self.send_error(503)
             size = os.path.getsize(media)
             start, end, status = 0, size - 1, 200
             requested = self.headers.get("Range")
@@ -421,6 +427,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if status == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
+            if stalled and variant in ("3", "4"):
+                time.sleep(12)
             with open(media, "rb") as source:
                 source.seek(start)
                 self.wfile.write(source.read(length))
@@ -457,6 +465,7 @@ def parse_args(argv: list[str]):
     p.add_argument("--per-page", type=int, default=100)
     p.add_argument("--featured", default="tt33764258")
     p.add_argument("--media", help="local MP4 served with Range support")
+    p.add_argument("--stall-audio", action="store_true", help="stall three alternate streams and fail a fourth")
     p.add_argument("--distinct-media", action="store_true", help="give each audio candidate its own URL")
     p.add_argument("--rich-sources", action="store_true", help="grouped files from multiple simulated providers")
     p.add_argument("--sources", type=int, default=8, help="source rows in the detail picker")
