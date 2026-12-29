@@ -535,6 +535,7 @@ impl Backdrop {
         hero: Option<HeroRef<'_>>,
         outgoing: Option<HeroRef<'_>>,
         grid_item: Option<&PmsMovie>,
+        palette: Option<[[f32; 3]; 4]>,
         selected: Option<&(plx_plex::plex::ServerId, String)>,
         snap: f32,
         dt: f32,
@@ -563,6 +564,13 @@ impl Backdrop {
         {
             self.held = None;
             self.outgoing_tex = (0, 0.0, 0.0);
+        }
+        // Resident art follows every focus edge, including key repeats. Only
+        // synthetic metadata colours use the old dwell when art is unavailable.
+        if let Some(colors) = palette {
+            self.grid_target = AmbientWash::keyed(colors, [0.52, 0.48, 0.22, 0.26]);
+            self.wash.jump(wash_corners(hero.map(|h| h.item), self.grid_target, snap));
+            return;
         }
         let dwelled = self.dwelled(grid_item, ms);
         if let Some(item) = grid_item.filter(|m| m.has_blur).filter(|_| dwelled && !self.held(ms)) {
@@ -2280,10 +2288,19 @@ impl HomeScreen {
             .and_then(|(r, c)| self.item_at(view, r, c));
         let selected = self.selected_hero(view);
         let outgoing = self.outgoing_hero(view);
+        let palette = self.focused_grid(visible_focus).and_then(|(r, c)| {
+            let cards = self.cards_with::<H>(cx, view, r);
+            if cards.live() || !CardSource::<H>::loaded(&cards, c) { return None; }
+            let art = CardSource::<H>::art(&cards, c);
+            let fit = self.grid.shelves.get(r)?.style().fit;
+            let q = plx_ui::widgets::card_art_request_fitted(&art, fit)?;
+            plx_ui::tex::card_palette(&q)
+        });
         self.backdrop.update(
             selected,
             outgoing,
             grid_item,
+            palette,
             self.carousel.as_ref(),
             self.snap.pos,
             dt,

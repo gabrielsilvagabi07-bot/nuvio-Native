@@ -9274,3 +9274,16 @@ fn groups_positions_match_settled_top_by_for_mixed_row_kinds() {
         }
     }
 }
+
+#[test]
+fn resident_cover_changes_the_wash_on_the_first_tick_even_on_repeat() {
+    let _guard = plx_base::testlock::serial();
+    let mut b = Backdrop::new();
+    b.repeat_ms = Some(100);
+    for (ms, color) in [(100, [1., 0., 0.]), (116, [0., 0., 1.]), (132, [1., 0., 0.])] {
+        b.update(None, None, None, Some([color; 4]), None, 1., 0.016, ms);
+        let c = b.wash.drawn_corners()[0];
+        assert_eq!(c[0] > c[2], color[0] > color[2]);
+        assert!(b.wash.at_rest());
+    }
+}

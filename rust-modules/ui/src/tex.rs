@@ -761,7 +761,47 @@ pub struct Resident {
     pub ink: Option<Ink>,
 }
 
+// A stratified 12x12 sample at upload time, never a GPU readback. Give
+// chromatic midtones more weight than lettering and letterbox bars.
+type Palette = [[f32; 3]; 4];
+fn cover_palette(d: &Decoded) -> Option<Palette> {
+    let (w, h) = (usize::from(d.w), usize::from(d.h));
+    if w < 12 || h < 12 || d.rgba.len() / 4 < w * h { return None; }
+    let mut sums = [[0u32; 3]; 4];
+    let mut weights = [0u32; 4];
+    for y in 0..12 {
+        let row = (2*y+1)*h/24;
+        for x in 0..12 {
+            let i = 4 * (row*w + (2*x+1)*w/24);
+            let p = &d.rgba[i..i+4];
+            if p[3] < 192 { continue; }
+            let hi = p[0].max(p[1]).max(p[2]);
+            let lo = p[0].min(p[1]).min(p[2]);
+            let weight = 1 + u32::from(hi-lo)/12;
+            let k = match (x < 6, y < 6) {
+                (true,true) => 0, (false,true) => 1, (false,false) => 2, (true,false) => 3,
+            };
+            weights[k] += weight;
+            for c in 0..3 { sums[k][c] += u32::from(p[c])*weight; }
+        }
+    }
+    let total = weights.iter().sum::<u32>();
+    if total == 0 { return None; }
+    let mean: [f32; 3] = std::array::from_fn(|c|
+        sums.iter().map(|s| s[c]).sum::<u32>() as f32 / total as f32);
+    Some(std::array::from_fn(|k| std::array::from_fn(|c| {
+        let local = if weights[k] == 0 { mean[c] } else { sums[k][c] as f32 / weights[k] as f32 };
+        (0.55 * mean[c] + 0.45 * local) / 255.0
+    })))
+}
+
+pub fn card_palette(q: &crate::widgets::ArtRequest<'_>) -> Option<Palette> {
+    let key = with_source(|s| s.probe(q.srv, q.path, q.w, q.h, q.png, q.derive), None)?;
+    CACHE.with(|c| c.borrow().resident.get(&key)?.palette)
+}
+
 struct Entry {
+    palette: Option<Palette>,
     tex: Tex,
     /// The texture of the picture's blurred copy ([`Decoded::backdrop`]), uploaded and freed with
     /// `tex`.
@@ -944,6 +984,7 @@ impl<K: Copy + Eq + Hash> TexCache<K> {
             // back buffer, and a warm is an offscreen pass of its own.
             let backdrop = d.backdrop.as_deref().map(|b| up.upload(b));
             let ink = d.ink;
+            let palette = cover_palette(&d);
             self.clock += 1;
             self.bytes += bytes;
             match self.resident.get_mut(&key) {
@@ -956,11 +997,12 @@ impl<K: Copy + Eq + Hash> TexCache<K> {
                     old.tex = tex;
                     old.backdrop = backdrop;
                     old.ink = ink;
+                    old.palette = palette;
                     old.bytes = bytes;
                     old.last_used = self.clock;
                 }
                 None => {
-                    self.resident.insert(key, Entry { tex, backdrop, ink, last_used: self.clock, bytes, drawn_frame: 0 });
+                    self.resident.insert(key, Entry { tex, backdrop, ink, palette, last_used: self.clock, bytes, drawn_frame: 0 });
                 }
             }
             n += 1;
@@ -2117,4 +2159,17 @@ mod tests {
         assert!(c.resolve(1).is_none());
         assert!(c.resolve(2).is_some());
     }
+}
+
+#[test]
+fn cover_palette_handles_transparency_and_preserves_corner_order() {
+    let mut d = Decoded { w: 12, h: 12, rgba: vec![0; 576].into_boxed_slice(), backdrop: None, ink: None };
+    assert!(cover_palette(&d).is_none());
+    for (i, pixel) in d.rgba.chunks_exact_mut(4).enumerate() {
+        pixel.copy_from_slice(if i / 12 >= 6 && i % 12 < 6 { &[255,0,0,255] } else { &[0,0,255,255] });
+    }
+    let c = cover_palette(&d).unwrap();
+    assert!(c[3][0] > c[3][2] && c[2][2] > c[2][0]);
+    d.rgba = Box::default();
+    assert!(cover_palette(&d).is_none());
 }
