@@ -46,6 +46,8 @@ struct CatalogShared {
     write_lock: Mutex<()>,
     /// The newest write's sequence, bumped per accepted `set_home_catalogs`.
     write_seq: AtomicU64,
+    // Low bit is the visible choice. Higher bits invalidate superseded worker writes.
+    glass: AtomicU64,
 }
 
 fn catalog_view_of(
@@ -93,6 +95,7 @@ fn catalog_shared(
 ) -> Arc<CatalogShared> {
     let view = catalog_view_of(&backend.snapshot(), &shim.home_catalog_prefs());
     Arc::new(CatalogShared {
+        glass: AtomicU64::new(u64::from(shim.account.home_glass())),
         view: Mutex::new(view),
         shim,
         backend,
@@ -136,6 +139,10 @@ pub(crate) fn refresh(set: &plx_stremio::AddonSet) {
     // profile). `refresh` runs off-frame, like the set replacement it follows.
     let shared = CATALOG_SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(shared) = shared {
+        let previous = shared.glass.load(Ordering::SeqCst);
+        let enabled = shared.shim.account.home_glass();
+        let refreshed = (previous.wrapping_add(2) & !1) | u64::from(enabled);
+        let _ = shared.glass.compare_exchange(previous, refreshed, Ordering::SeqCst, Ordering::SeqCst);
         store_catalog_view(&shared, set);
     }
 }
@@ -163,6 +170,34 @@ struct Ctl {
 }
 
 impl plx_plex::plex::nuvio::AddonControl for Ctl {
+    fn home_glass(&self) -> bool {
+        self.catalogs.glass.load(Ordering::SeqCst) & 1 != 0
+    }
+
+    fn set_home_glass(&self, enabled: bool) -> bool {
+        let shared = Arc::clone(&self.catalogs);
+        if shared.shim.switching_profiles() { return false; }
+        let old = shared.glass.load(Ordering::SeqCst);
+        let ticket = (old.wrapping_add(2) & !1) | u64::from(enabled);
+        if shared.glass.compare_exchange(old, ticket, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return false;
+        }
+        let queued = plx_base::task::spawn("nuvio-home-glass", move || {
+            let _guard = shared.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.glass.load(Ordering::SeqCst) != ticket { return; }
+            if shared.shim.switching_profiles() || !shared.shim.account.set_home_glass(enabled) {
+                let saved = (ticket & !1) | u64::from(shared.shim.account.home_glass());
+                let _ = shared.glass.compare_exchange(ticket, saved, Ordering::SeqCst, Ordering::SeqCst);
+                log("nuvio: Home glass preference not saved");
+            }
+        });
+        if queued.is_none() {
+            let _ = self.catalogs.glass.compare_exchange(ticket, old, Ordering::SeqCst, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+
     fn installed(&self) -> Vec<Row> {
         // a short lock over a small cached vector. The old implementation read the
         // shim's global RwLock and cloned every manifest here, on the frame thread.
@@ -530,6 +565,20 @@ mod view_invariants_tests {
         refresh(&set);
         assert_eq!(plx_plex::plex::nuvio::installed_addons()[0].2, false, "refresh updates the addon view");
         assert!(ctl.home_catalogs().is_empty(), "refresh updates the catalogues view over the given set");
+    }
+
+    #[test]
+    fn home_glass_changes_immediately_and_persists_the_last_press() {
+        let _g = plx_base::testlock::serial();
+        let (ctl, _, shim) = make_ctl("glass-toggle");
+        assert!(ctl.home_glass());
+        for value in [false, true, false] {
+            assert!(ctl.set_home_glass(value));
+            assert_eq!(ctl.home_glass(), value);
+        }
+        wait("glass off", || !shim.account.home_glass());
+        assert!(ctl.set_home_glass(true));
+        wait("glass on", || shim.account.home_glass());
     }
 
     #[test]

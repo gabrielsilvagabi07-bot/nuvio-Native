@@ -8,14 +8,14 @@ const H: usize = 90;
 #[derive(Default)]
 pub struct Field {
     random: RandomState,
-    active: Option<(u64, Palette)>,
+    active: Option<(u64, Palette, bool)>,
     tex: u32,
     pixels: Vec<u8>,
 }
 
 impl Field {
-    pub fn key(&self) -> Option<u64> {
-        self.active.map(|(seed, _)| seed)
+    pub fn key(&self) -> Option<(u64, bool)> {
+        self.active.map(|(seed, _, glass)| (seed, glass))
     }
 
     pub fn texture(&self) -> u32 {
@@ -26,23 +26,23 @@ impl Field {
         }
     }
 
-    pub fn update(&mut self, title: impl Hash, colors: Option<Palette>) {
+    pub fn update(&mut self, title: impl Hash, colors: Option<Palette>, glass: bool) {
         let Some(colors) = colors else {
             self.active = None;
             return;
         };
         let seed = self.random.hash_one(title);
-        if self.active == Some((seed, colors)) {
+        if self.active == Some((seed, colors, glass)) {
             return;
         }
         self.pixels.resize(W * H * 4, 0);
-        paint(seed, colors, &mut self.pixels);
+        paint(seed, finish(seed, glass), colors, &mut self.pixels);
         #[cfg(not(any(test, feature = "test-support")))]
         {
             self.tex =
                 plx_gfx::gfx::upload_rgba(self.tex, W as i32, H as i32, self.pixels.as_ptr());
         }
-        self.active = Some((seed, colors));
+        self.active = Some((seed, colors, glass));
     }
 }
 
@@ -54,10 +54,17 @@ impl Drop for Field {
     }
 }
 
-fn paint(seed: u64, mut colors: Palette, pixels: &mut [u8]) {
+fn finish(seed: u64, glass: bool) -> u64 {
+    if glass {
+        3
+    } else {
+        seed % 3
+    }
+}
+
+fn paint(seed: u64, style: u64, mut colors: Palette, pixels: &mut [u8]) {
     // RandomState provides one stable composition per title for the lifetime of Home.
     let n = |shift: u32| ((seed >> shift) & 255) as f32 / 255.0;
-    let style = (seed % 5).min(3);
     colors.rotate_left(((seed >> 4) & 3) as usize);
     let centers = [(0.17, 0.20), (0.78, 0.16), (0.81, 0.76), (0.24, 0.83)];
     let mut points = [(0., 0.); 4];
@@ -138,7 +145,7 @@ mod tests {
     fn four_finishes_vary_and_keep_neutrals_neutral() {
         let render = |seed| {
             let mut p = vec![0; W * H * 4];
-            paint(seed, [[0.6; 3]; 4], &mut p);
+            paint(seed, seed % 4, [[0.6; 3]; 4], &mut p);
             assert!(p
                 .chunks_exact(4)
                 .all(|c| c[0] == c[1] && c[1] == c[2] && c[2] <= 171 && c[3] == 255));
@@ -148,23 +155,39 @@ mod tests {
         let frames: Vec<_> = (0..4).map(render).collect();
         for (i, f) in frames.iter().enumerate() {
             assert!(!frames[..i].contains(f));
-            assert_ne!(*f, render(i as u64 + 5 * 123456789));
+            assert_ne!(*f, render(i as u64 + 4 * 123456789));
         }
+    }
+
+    #[test]
+    fn home_glass_is_exclusive_and_invalidates_the_current_cover() {
+        for seed in 0..256 {
+            assert_eq!(finish(seed, true), 3);
+            assert_eq!(finish(seed, false), seed % 3);
+        }
+        let mut field = Field::default();
+        let colors = Some([[0.6; 3]; 4]);
+        field.update("same", colors, true);
+        let glass = field.pixels.clone();
+        field.update("same", colors, false);
+        assert_ne!(glass, field.pixels);
+        field.update("same", colors, true);
+        assert_eq!(glass, field.pixels);
     }
 
     #[test]
     fn revisiting_reproduces_the_same_field_and_new_art_recolors_it() {
         let mut field = Field::default();
         let red = Some([[1., 0., 0.]; 4]);
-        field.update("one", red);
+        field.update("one", red, true);
         let first = field.pixels.clone();
-        field.update("two", red);
+        field.update("two", red, true);
         assert_ne!(field.pixels, first);
-        field.update("one", red);
+        field.update("one", red, true);
         assert_eq!(field.pixels, first);
-        field.update("one", Some([[0., 0., 1.]; 4]));
+        field.update("one", Some([[0., 0., 1.]; 4]), true);
         assert!(field.pixels[2] > field.pixels[0]);
-        field.update("missing", None);
+        field.update("missing", None, true);
         assert_eq!(field.key(), None);
         assert_eq!(field.texture(), 0);
     }

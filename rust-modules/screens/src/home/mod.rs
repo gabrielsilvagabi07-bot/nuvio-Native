@@ -571,7 +571,8 @@ impl Backdrop {
         // Resident art follows every focus edge, including key repeats. Only
         // synthetic metadata colours use the old dwell when art is unavailable.
         // Fork Nuvio: key geometry by title so a return to the card does not flicker.
-        self.liquid.update(grid_item.map(|m| (m.sid, &m.rk)), palette);
+        self.liquid.update(grid_item.map(|m| (m.sid, &m.rk)), palette,
+            plx_plex::plex::nuvio::home_glass().unwrap_or(true));
         if let Some(colors) = palette {
             self.grid_target = AmbientWash::keyed(colors, [0.52, 0.48, 0.22, 0.26]);
             self.wash.jump(wash_corners(hero.map(|h| h.item), self.grid_target, snap));

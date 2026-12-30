@@ -199,6 +199,9 @@ pub struct HomeCatalogRow {
 }
 
 pub trait AddonControl: Send + Sync {
+    fn home_glass(&self) -> bool { true }
+    fn set_home_glass(&self, _enabled: bool) -> bool { false }
+
     fn installed(&self) -> Vec<(String, String, bool)>;
     fn set_enabled(&self, key: String, enabled: bool) -> bool;
     /// Settings ▸ Addons ▸ Sync Addons. Pull the account's addon rows and
@@ -400,4 +403,13 @@ mod wire_format_tests {
         assert!(!list.subtitles_complete);
         assert!(!list.markers_complete);
     }
+}
+
+
+pub fn home_glass() -> Option<bool> {
+    ADDON_CONTROL.get().map(|c| c.home_glass())
+}
+
+pub fn set_home_glass(enabled: bool) -> bool {
+    ADDON_CONTROL.get().is_some_and(|c| c.set_home_glass(enabled))
 }

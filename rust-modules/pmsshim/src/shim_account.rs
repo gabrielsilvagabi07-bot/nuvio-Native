@@ -532,6 +532,17 @@ impl Account {
         })
     }
 
+    pub fn home_glass(&self) -> bool {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+            .extra.get("homeLiquidGlass").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    pub fn set_home_glass(&self, enabled: bool) -> bool {
+        self.update_extra(|extra| {
+            extra.insert("homeLiquidGlass".into(), Value::Bool(enabled));
+        })
+    }
+
     pub fn source_appearance(&self) -> (bool, bool) {
         let prefs = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
         (prefs.extra.get("sourceColoredDescriptions").and_then(Value::as_bool).unwrap_or(true),
@@ -1857,6 +1868,19 @@ mod tests {
 
     /// Each test passes its own temp store into the account it builds: no process-wide
     /// install, so one test's session/PIN rows can never leak into another's account.
+    #[test]
+    fn home_glass_survives_restart_without_changing_source_glass() {
+        let store = test_store();
+        let open = || Account::new(Some(store.clone()), None, "test");
+        assert!(open().home_glass());
+        assert!(open().set_home_glass(false));
+        let restored = open();
+        assert!(!restored.home_glass());
+        assert!(restored.source_appearance().1);
+        assert!(restored.set_home_glass(true));
+        assert!(open().home_glass());
+    }
+
     fn test_store() -> Arc<plx_nuvio_store::Store> {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, Ordering::Relaxed);

@@ -1106,6 +1106,7 @@ enum RootId {
     DetailAutoplay,
     Resolution,
     UpdateCheck,
+    HomeGlass,
     /// One server's switch. Its key is [`PLAINTEXT_KEY_BASE`] plus its position in the section
     /// ([`root_form`] assigns it); its identity is the machine, so a rebuild keeps the row.
     Plaintext(ServerMachineId),
@@ -1152,6 +1153,7 @@ impl FormId for RootId {
             // Fork Nuvio: another forward key, past the Profiles row.
             RootId::HomeCatalogues => 22,
             RootId::Extension(_) => 14,
+            RootId::HomeGlass => 24,
             RootId::UpdateCheck => 15,
             // the base; `root_form` adds the position (`item_keyed`)
             RootId::Plaintext(_) => PLAINTEXT_KEY_BASE,
@@ -1168,6 +1170,7 @@ impl FormId for RootId {
             RootId::AutoSignIn => "auto_sign_in",
             RootId::DetailAutoplay => "detail_autoplay",
             RootId::Resolution => "resolution",
+            RootId::HomeGlass => "home_glass",
             RootId::UpdateCheck => "update_check",
             // one row per server, so no one name fits them all: the position names each (`row.<i>`)
             RootId::Plaintext(_) => return None,
@@ -1192,6 +1195,7 @@ enum Action {
     Door,
     AutoSignIn,
     UpdateCheck,
+    HomeGlass,
     /// A server's "connect without encryption" switch.
     Plaintext(ServerMachineId),
     /// Host-provided extension menu row.
@@ -1245,6 +1249,7 @@ struct RootState {
     plaintext: Vec<bool>,
     trace: plx_os::playback_trace::Status,
     update_check: bool,
+    home_glass: Option<bool>,
 }
 
 impl LogicalState for RootState {
@@ -1259,6 +1264,7 @@ impl LogicalState for RootState {
         if self.trace != plx_os::playback_trace::Status::Off { w.u8(0xd1).u8(self.trace as u8); }
         if self.detail_autoplay == plx_plex::plex::session::DetailAutoplay::ThemeMusic { w.u8(0xd2); }
         if !self.update_check { w.u8(0xd3); }
+        if let Some(on) = self.home_glass { w.u8(0xd4).bool(on); }
         if !self.plaintext.is_empty() {
             w.u32(self.plaintext.len() as u32);
             for &on in &self.plaintext {
@@ -1372,6 +1378,7 @@ fn sentence_for_row(id: Option<&RootId>, ext: Option<&crate::registry::Extension
         Some(RootId::AutoSignIn) => Cow::Borrowed(msg::settings_auto_sign_in_detail()),
         Some(RootId::DetailAutoplay) => Cow::Borrowed(msg::settings_detail_autoplay_detail()),
         Some(RootId::Resolution) => Cow::Borrowed(msg::settings_resolution_detail()),
+        Some(RootId::HomeGlass) => Cow::Borrowed(msg::settings_home_glass_detail()),
         Some(RootId::UpdateCheck) => Cow::Borrowed(msg::settings_update_check_detail()),
         Some(RootId::Privacy) => Cow::Borrowed(msg::settings_privacy_detail()),
         Some(RootId::Diagnostics) => Cow::Borrowed(msg::settings_diagnostics_detail()),
@@ -1422,6 +1429,8 @@ fn root_form_with_extension(inputs: &RootInputs, extension_row: Option<&crate::r
             Action::Door,
             Row::new(plx_os::i18n::msg::settings_profiles_title()).chevron(true),
         );
+    // Fork Nuvio: Home background selection is independent of source picker glass.
+    let home_glass = plx_plex::plex::nuvio::home_glass();
     let libraries = FormSection::new(plx_os::i18n::msg::settings_libraries_section())
         .visible(signed_in)
         .item(
@@ -1500,6 +1509,13 @@ fn root_form_with_extension(inputs: &RootInputs, extension_row: Option<&crate::r
             Row::new(plx_os::i18n::msg::settings_language_title())
                 .value(preference_name(inputs.language))
                 .chevron(true),
+        )
+        .item_if(
+            home_glass.is_some(),
+            RootId::HomeGlass,
+            RowKind::Toggle,
+            Action::HomeGlass,
+            Row::new(plx_os::i18n::msg::settings_home_glass_title()).toggle(home_glass.unwrap_or(true)),
         )
         .item_if(
             signed_in && inputs.multi_user,
@@ -1636,6 +1652,7 @@ impl RootPage {
                 plaintext: Vec::new(),
                 trace: plx_os::playback_trace::Status::Off,
                 update_check: inputs.update.enabled,
+                home_glass: None,
             },
         };
         s.rebuild(directory);
@@ -1672,6 +1689,7 @@ impl RootPage {
         self.state.under_posters = self.inputs.preference::<plx_plex::plex::session::UnderPostersPref>();
         self.update_check_offered = update_check_offered;
         self.state.update_check = update_check;
+        self.state.home_glass = plx_plex::plex::nuvio::home_glass();
         let plaintext = if signed_in { self.plaintext_inputs() } else { Vec::new() };
         // Fork Nuvio: the Home catalogues row's value, from the addon control's cached
         // view (a short clone, no IO): "Addon order" until a preference is in effect,
@@ -1788,6 +1806,12 @@ impl RootPage {
                 self.pending_auto = Some((on, receipt));
                 self.rebuild(directory);
             }
+            Action::HomeGlass => {
+                if let Some(on) = self.state.home_glass {
+                    plx_plex::plex::nuvio::set_home_glass(!on);
+                    self.rebuild(directory);
+                }
+            }
             Action::UpdateCheck => {
                 let on = !self.state.update_check;
                 fx.push(Fx::App(AppFx::Loop(super::registry::LoopReq::SetUpdateCheck(on))));
@@ -1899,6 +1923,7 @@ impl Machine<InnerHost> for RootPage {
                 }
                 let key = self.inputs.session_key();
                 let mut landed = self.session_watch != Some(key)
+                    || self.state.home_glass != plx_plex::plex::nuvio::home_glass()
                     || ext_changed
                     || (self.pending_update_check.is_none() && self.state.update_check != self.inputs.update.enabled)
                     || self.update_check_offered != self.inputs.update_check_offered
