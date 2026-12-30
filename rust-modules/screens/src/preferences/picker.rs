@@ -201,7 +201,12 @@ impl PickerPage {
     }
     fn commit(&mut self, value: Value, fx: &mut Effects<'_, InnerHost>) {
         match value {
-            Value::AutomaticForcedSubtitles(_) | Value::IntroSkip(_, _) | Value::CreditsSkip(_, _) | Value::InstantDpadSeeking(_) | Value::RemoteControl(_) | Value::UriEngine(_) | Value::ReceiverAudio(_) | Value::DolbyVision(_) | Value::AudioConversion(_) | Value::DetailAutoplay(_) | Value::Quality(_) | Value::DirectPlay(_) | Value::NextEpisode(_) | Value::DeckPress(_) | Value::SkipInterval(_) | Value::UiResolution(_) | Value::SubtitleSize(_) | Value::SubtitlePosition(_) | Value::SubtitleFont(_) | Value::SubtitleEdge(_) | Value::SubtitleBackground(_) | Value::SubtitleTone(_) | Value::HdrOverlay(_) => self.txn.save_local(&mut self.state.io, value, fx), // Fork Nuvio: AudioConversion saves locally like DolbyVision
+            Value::AudioConversion(output) => {
+                let saved = self.inputs.preference::<AudioConversionPref>();
+                let updated = saved.with_codec(conversion_codec(self.state.field), output);
+                self.txn.save_local(&mut self.state.io, Value::AudioConversion(updated), fx)
+            }
+            Value::AutomaticForcedSubtitles(_) | Value::IntroSkip(_, _) | Value::CreditsSkip(_, _) | Value::InstantDpadSeeking(_) | Value::RemoteControl(_) | Value::UriEngine(_) | Value::ReceiverAudio(_) | Value::DolbyVision(_) | Value::DetailAutoplay(_) | Value::Quality(_) | Value::DirectPlay(_) | Value::NextEpisode(_) | Value::DeckPress(_) | Value::SkipInterval(_) | Value::UiResolution(_) | Value::SubtitleSize(_) | Value::SubtitlePosition(_) | Value::SubtitleFont(_) | Value::SubtitleEdge(_) | Value::SubtitleBackground(_) | Value::SubtitleTone(_) | Value::HdrOverlay(_) => self.txn.save_local(&mut self.state.io, value, fx), // Fork Nuvio: AudioConversion saves locally like DolbyVision
             value => {
                 let mut update = PreferenceUpdate::default();
                 match (self.state.field, value) {

@@ -619,7 +619,7 @@ fn video_and_playback_lists_video_player_and_up_next() {
         // they are absent here; there is no rating-source picker any more.
         PickerKind::DolbyVision,
         // Fork Nuvio: Audio Conversion sits directly below Dolby Vision.
-        PickerKind::AudioConversion,
+        PickerKind::DtsConversion, PickerKind::TrueHdConversion, PickerKind::AudioConversion,
         PickerKind::SkipInterval, PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::IntroSkip, PickerKind::CreditsSkip,
         PickerKind::NextEpisode, PickerKind::DeckPress,
     ]);
@@ -650,7 +650,7 @@ fn fork_hides_only_quality_direct_play_and_uri_engine_rows() {
         assert!(!field_options(hidden, Quality::Original, DirectPlayMode::Auto, None).is_empty(), "{hidden:?} picker is retained");
         assert_eq!(hidden.parent(), SettingsPage::Playback);
     }
-    for visible in [PickerKind::DolbyVision, PickerKind::AudioConversion, PickerKind::SkipInterval, // Fork Nuvio: AudioConversion is listed (below Dolby Vision)
+    for visible in [PickerKind::DolbyVision, PickerKind::DtsConversion, PickerKind::TrueHdConversion, PickerKind::AudioConversion, PickerKind::SkipInterval, // Fork Nuvio: AudioConversion is listed (below Dolby Vision)
         PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::IntroSkip,
         PickerKind::CreditsSkip, PickerKind::NextEpisode, PickerKind::DeckPress] {
         assert!(fields.contains(&visible), "{visible:?} must still be listed");
@@ -697,7 +697,7 @@ fn intro_and_credits_skip_rows_follow_their_grants_in_the_player_group() {
         // Fork Nuvio: Quality / Direct Play / Uri Engine are hidden; there is no rating-source
         // picker any more. Audio Conversion sits directly below Dolby Vision.
         PickerKind::DolbyVision,
-        PickerKind::AudioConversion,
+        PickerKind::DtsConversion, PickerKind::TrueHdConversion, PickerKind::AudioConversion,
         PickerKind::SkipInterval, PickerKind::InstantDpadSeeking, PickerKind::HdrOverlay, PickerKind::NextEpisode, PickerKind::DeckPress]);
     let intro = FieldListInputs { marker_prefs: MarkerPrefsView { scope: 2, intro_granted: true, ..Default::default() }, ..inputs_of(Kind::Playback, None) };
     assert_eq!(fields_of(&intro).iter().filter(|f| matches!(f, PickerKind::IntroSkip | PickerKind::CreditsSkip)).collect::<Vec<_>>(), [&PickerKind::IntroSkip]);

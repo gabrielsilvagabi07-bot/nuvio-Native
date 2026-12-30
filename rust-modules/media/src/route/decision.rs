@@ -8749,7 +8749,7 @@ pub fn stream_pcm_is_lossy(ps: &PlaybackSession) -> bool {
 // path, or a codec put in force by a refusal). Everything else keeps the PCM lane exactly as
 // before: a stereo track has nothing to keep, and an unstated rate is not guessed at.
 fn ac3_encode_applies(ps: &PlaybackSession, codec: &str, channels: i64, sample_rate: i64) -> bool {
-    ps.audio_conversion.encodes_ac3_surround()
+    ps.audio_conversion.for_codec(codec) == plx_plex::plex::session::AudioConversion::Ac3Surround
         && channels > 2
         && sample_rate == 48_000
         // Fork Nuvio: receiver passthrough owns the lane when selected; never encode AC-3 over it.
@@ -9460,6 +9460,36 @@ mod pcm_format_tests {
         assert!(stream_pcm_is_lossy(&ps));
         set_carried_audio_for_test(&mut ps, vorbis(96_000));
         assert!(!stream_pcm_is_lossy(&ps), "above the rate bound the server converts it");
+    }
+
+    #[test]
+    fn codec_output_survives_profile_roundtrip_and_drives_the_selected_track() {
+        use plx_os::devcaps::{AppLossy, Caps};
+        use plx_plex::plex::session::AudioConversion;
+        let caps = Caps { app_lossy: AppLossy::All, ..Caps::assumed() }
+            .with_app_lossy_for("dts")
+            .with_app_lossy_for("truehd");
+        for other in AudioConversion::LADDER {
+            for dts in AudioConversion::LADDER {
+                for hd in AudioConversion::LADDER {
+                    let pick = other.with_codec("dts", dts).with_codec("truehd", hd);
+                    assert_eq!(AudioConversion::from_index(pick.index()), pick);
+                    assert_eq!(pick.for_codec("opus"), other);
+                    assert_eq!(pick.for_codec("DTSMA"), dts);
+                    for (codec, output) in [("dca", dts), ("truehd", hd)] {
+                        let mut ps = PlaybackSession::IDLE;
+                        ps.audio_conversion = pick;
+                        ps.begin_attempt(std::sync::Arc::new(caps.clone()));
+                        set_stream_codecs(&mut ps, "h264", codec);
+                        set_carried_audio_for_test(&mut ps, CarriedAudio {
+                            codec: codec.into(),
+                            ..flac(6, 48_000, 0)
+                        });
+                        assert_eq!(stream_ac3_encode(&ps), output == AudioConversion::Ac3Surround);
+                    }
+                }
+            }
+        }
     }
 
     /// Fork Nuvio: with the Audio Conversion pick on AC-3 5.1, a surround track the app would
@@ -14041,7 +14071,7 @@ fn rescue_retry_context(ps: &PlaybackSession, resume_ns: i64) -> RetryContext {
     // Settings trip; the viewer's pick itself is untouched for the next fresh play. Only an
     // attempt that actually took the encode lane drops it — an unrelated transient failure
     // keeps the viewer's surround pick for the retry.
-    if retry.audio_conversion.encodes_ac3_surround() && stream_ac3_encode(ps) {
+    if stream_ac3_encode(ps) {
         retry.audio_conversion = plx_plex::plex::session::AudioConversion::PcmStereo;
     }
     retry

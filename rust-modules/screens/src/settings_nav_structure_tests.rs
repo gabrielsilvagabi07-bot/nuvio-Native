@@ -127,7 +127,7 @@ fn every_playback_field_pushes_its_picker() {
         // surface is not offered on Nuvio content).
         [SettingsPage::Picker(PickerKind::DolbyVision),
          // Fork Nuvio: Audio Conversion sits directly below Dolby Vision.
-         SettingsPage::Picker(PickerKind::AudioConversion),
+         SettingsPage::Picker(PickerKind::DtsConversion), SettingsPage::Picker(PickerKind::TrueHdConversion), SettingsPage::Picker(PickerKind::AudioConversion),
          SettingsPage::Picker(PickerKind::SkipInterval), SettingsPage::Picker(PickerKind::InstantDpadSeeking), SettingsPage::Picker(PickerKind::HdrOverlay),
          SettingsPage::PlayerHud,
          SettingsPage::Picker(PickerKind::NextEpisode), SettingsPage::Picker(PickerKind::DeckPress)],
@@ -443,7 +443,7 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
         PickerKind::UriEngine => ladder_last(ses::UriEngine::LADDER.len()),
         PickerKind::ReceiverAudio => ladder_last(ses::ReceiverAudio::LADDER.len()),
         PickerKind::DolbyVision => ladder_last(ses::DolbyVisionMode::LADDER.len()),
-        PickerKind::AudioConversion => ladder_last(ses::AudioConversion::LADDER.len()), // Fork Nuvio: the fork's audio-conversion row
+        PickerKind::DtsConversion | PickerKind::TrueHdConversion | PickerKind::AudioConversion => ladder_last(ses::AudioConversion::LADDER.len()), // Fork Nuvio: the fork's audio-conversion row
         other => panic!("{other:?} is not a local picker"),
     };
     let playback = super::super::preferences::nav_items_for_test(super::super::preferences::Kind::Playback, None);

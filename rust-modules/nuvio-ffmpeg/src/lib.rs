@@ -1087,7 +1087,12 @@ pub fn load_libraries() -> bool {
     // The bundled FFmpeg lives beside the binary, which is on no library search path — so it is
     // opened by ABSOLUTE PATH. That is not a convenience: webOS 11.2.0 ships FFmpeg 6 itself, and
     // a bare SONAME there could open the television's copy instead of ours.
-    let dir = Some(plx_base::paths::app_dir());
+    load_libraries_from(plx_base::paths::app_dir())
+}
+
+/// The host integration tests stage the same libraries outside the app directory.
+pub fn load_libraries_from(path: &std::path::Path) -> bool {
+    let dir = Some(path);
 
     // DEPENDENCY ORDER, and it is load-bearing. libavformat NEEDs libavcodec NEEDs swresample
     // NEEDs libavutil by SONAME, and these libraries carry no rpath (FFmpeg's configure evals its

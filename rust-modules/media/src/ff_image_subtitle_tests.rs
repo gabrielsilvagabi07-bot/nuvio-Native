@@ -417,6 +417,11 @@ pub(crate) use plx_media_codecs::host_test_support::HostFfmpeg;
 /// Compatibility delegate for existing feed integration fixtures. The codec
 /// crate owns the one host loader and restores the ABI gate on guard drop.
 pub(crate) fn bind_host_ffmpeg() -> HostFfmpeg {
+    // The fixture demuxer uses the fork's bindings while PcmDecoder uses media-codecs.
+    let dir = std::env::var_os("PLX_FFMPEG_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| plx_base::paths::app_dir().to_owned());
+    assert!(plx_nuvio_ffmpeg::load_libraries_from(&dir));
     plx_media_codecs::host_test_support::bind_host_ffmpeg()
 }
 

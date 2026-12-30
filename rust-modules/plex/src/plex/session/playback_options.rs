@@ -123,6 +123,12 @@ pub enum AudioConversion {
     PcmStereo,
     #[serde(rename = "ac3_surround")]
     Ac3Surround,
+    DtsOnly,
+    TrueHdOnly,
+    OtherOnly,
+    DtsAndTrueHd,
+    DtsAndOther,
+    TrueHdAndOther,
 }
 
 impl AudioConversion {
@@ -130,24 +136,56 @@ impl AudioConversion {
     /// Every option, the order the picker lists them in.
     pub const LADDER: [AudioConversion; 2] = [AudioConversion::PcmStereo, AudioConversion::Ac3Surround];
 
-    pub fn from_index(i: u8) -> AudioConversion {
-        Self::LADDER.get(i as usize).copied().unwrap_or_default()
+    // One persisted snapshot for the whole attempt. Keep the two legacy wire indices.
+    const PRESETS: [Self; 8] = [
+        Self::PcmStereo, Self::Ac3Surround, Self::DtsOnly, Self::TrueHdOnly,
+        Self::OtherOnly, Self::DtsAndTrueHd, Self::DtsAndOther, Self::TrueHdAndOther,
+    ];
+
+    pub fn from_index(i: u8) -> Self {
+        Self::PRESETS.get(i as usize).copied().unwrap_or_default()
     }
 
     pub fn index(self) -> u8 {
-        Self::LADDER.iter().position(|&m| m == self).unwrap_or(0) as u8
+        Self::PRESETS.iter().position(|&m| m == self).unwrap() as u8
     }
 
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
-    /// Whether this pick encodes surround audio the set cannot decode natively to AC-3 5.1 on
-    /// the TV instead of downmixing it to stereo PCM. Only the route's app-decode decision
-    /// reads it, and only for a track wider than stereo with no native path.
-    pub fn encodes_ac3_surround(self) -> bool {
-        self == Self::Ac3Surround
+    // The bits select AC-3 for DTS, TrueHD and the remaining codecs respectively.
+    fn mask(self) -> u8 {
+        match self {
+            Self::PcmStereo => 0,
+            Self::DtsOnly => 1,
+            Self::TrueHdOnly => 2,
+            Self::DtsAndTrueHd => 3,
+            Self::OtherOnly => 4,
+            Self::DtsAndOther => 5,
+            Self::TrueHdAndOther => 6,
+            Self::Ac3Surround => 7,
+        }
     }
+
+    fn bit(codec: &str) -> u8 {
+        match plx_os::devcaps::audio_codec_id(codec).as_ref() {
+            "dts" => 1,
+            "truehd" => 2,
+            _ => 4,
+        }
+    }
+
+    pub fn for_codec(self, codec: &str) -> Self {
+        if self.mask() & Self::bit(codec) != 0 { Self::Ac3Surround } else { Self::PcmStereo }
+    }
+
+    pub fn with_codec(self, codec: &str, output: Self) -> Self {
+        let bit = Self::bit(codec);
+        let mask = (self.mask() & !bit) | (output.mask() & bit);
+        Self::PRESETS.into_iter().find(|v| v.mask() == mask).unwrap()
+    }
+
 }
 
 /// Whether Plex Companion remote-control listeners and remote playback commands are enabled

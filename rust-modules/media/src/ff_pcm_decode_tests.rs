@@ -191,24 +191,36 @@ unsafe fn decode_blocks_with(path: &Path, out: PcmOut, inspect: impl FnOnce(&Pcm
 #[test]
 #[ignore = "requires the bundled host FFmpeg and the ffmpeg tool; run make check-ffmpeg"]
 fn a_dts_51_encodes_to_ac3_51_through_the_bundled_encoder() {
+    check_surround_encode("dca");
+}
+
+#[test]
+#[ignore = "requires the bundled host FFmpeg and the ffmpeg tool; run make check-ffmpeg"]
+fn truehd_51_encodes_to_ac3_51_through_the_bundled_encoder() {
+    check_surround_encode("truehd");
+}
+
+fn check_surround_encode(codec: &str) {
     let _g = plx_base::testlock::serial();
     if skip() {
         return;
     }
     let _ffmpeg = bind_host_ffmpeg();
     unsafe {
-    let scratch = Scratch::new("dts-ac3-encode");
+    let scratch = Scratch::new(&format!("{codec}-ac3-encode"));
     // Per-channel tones: lossy coding keeps them, and a swapped channel cannot hide.
+    // LFE is band-limited. Give it a tone below the crossover.
+    let tones = [200, 300, 400, 60, 600, 700];
     let frames = 48_000usize;
     let mut samples: Vec<i32> = Vec::with_capacity(frames * 6);
     for i in 0..frames {
         for c in 0..6usize {
             let t = i as f64 / 48_000.0;
-            let hz = 200.0 + 100.0 * c as f64;
+            let hz = f64::from(tones[c]);
             samples.push((0.4 * (2.0 * std::f64::consts::PI * hz * t).sin() * 2_147_483_647.0) as i32);
         }
     }
-    let file = encode_layout(&scratch.0, "a.mkv", S32, 48_000, 6, Some("5.1(side)"), &samples, "dca", &["-strict", "-2"]);
+    let file = encode_layout(&scratch.0, "a.mkv", S32, 48_000, 6, Some("5.1(side)"), &samples, codec, &["-strict", "-2"]);
     let c_path = CString::new(file.to_str().unwrap()).unwrap();
     let mut fmt = avformat_alloc_context();
     assert!(avformat_open_input(&mut fmt, c_path.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) >= 0);
@@ -218,7 +230,7 @@ fn a_dts_51_encodes_to_ac3_51_through_the_bundled_encoder() {
         .find(|&i| (*stream_codecpar(*streams.add(i))).codec_type == 1)
         .expect("an audio stream");
     let mut dec = PcmDecoder::open_ac3(stream_codecpar(*streams.add(ai))).expect("open_ac3");
-    assert!(dec.core_only(), "DTS decodes its core only on the encode lane too");
+    assert_eq!(dec.core_only(), codec == "dca");
     let mut pkt = av_packet_alloc();
     let mut blocks: Vec<Block> = Vec::new();
     while av_read_frame(fmt, pkt) >= 0 {
@@ -274,17 +286,32 @@ fn a_dts_51_encodes_to_ac3_51_through_the_bundled_encoder() {
     let got: Vec<i16> = back.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     let got_frames = got.len() / 6;
     assert!((45_000..=51_000).contains(&got_frames), "about a second survives the round trip: {got_frames} frames");
-    for c in 0..6usize {
-        let (mut num, mut d_src, mut d_got) = (0.0f64, 0.0f64, 0.0f64);
-        for i in 0..got_frames.min(frames) {
-            let src = samples[i * 6 + c] as f64 / 2_147_483_648.0;
-            let g = got[i * 6 + c] as f64 / 32_768.0;
-            num += src * g;
-            d_src += src * src;
-            d_got += g * g;
+    // DTS coding already changes LFE gain. Compare against the decoded input
+    // of this exact fixture so the test isolates the application's conversion.
+    let reference = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(&file)
+        .args(["-f", "s16le", "-ac", "6", "-"])
+        .output().expect("decode source for channel reference");
+    assert!(reference.status.success());
+    // Encoder priming shifts phase. Measure the expected frequency and reject
+    // channel swaps or bleed over a whole number of cycles, away from padding.
+    for (c, &hz) in tones.iter().enumerate() {
+        let channel: Vec<_> = got.chunks_exact(6).map(|f| f[c] as f64 / 32768.0).collect();
+        let amplitude = |freq| tone_amplitude(&channel, freq, 48_000, (4800, 38400));
+        let level = amplitude(hz);
+        let input: Vec<_> = reference.stdout.chunks_exact(12)
+            .map(|frame| i16::from_le_bytes([frame[2*c], frame[2*c+1]]) as f64 / 32768.0)
+            .collect();
+        let expected = tone_amplitude(&input, hz, 48000, (4800, 38400));
+        assert!(expected > 0.1, "missing source tone in channel {c}");
+        assert!((0.9..1.1).contains(&(level / expected)),
+            "{codec} channel {c} amplitude {level}, expected {expected}");
+        for &other in &tones {
+            if other != hz {
+                assert!(amplitude(other) < level * 0.1, "{codec} channel {c} leaked {other} Hz");
+            }
         }
-        let corr = num / (d_src.sqrt() * d_got.sqrt()).max(1e-12);
-        assert!(corr > 0.9, "channel {c} tone survives AC-3 encode+decode (corr {corr:.3})");
     }
     }
 }
