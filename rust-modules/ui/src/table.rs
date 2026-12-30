@@ -4259,8 +4259,9 @@ fn paint_picker(
         text(&c.lang, x, 80., w + 1., 25, 1, white);
         x += w + 26.;
     }
-    let right = if c.best { r.w - 216. } else { r.w - 24. };
-    if c.best {
+    let recommended = c.best && c.selected == 0;
+    let right = if recommended { r.w - 216. } else { r.w - 24. };
+    if recommended {
         p.rrect(
             Rect::new(r.x + r.w - 198., r.y + 61., 174., 38.),
             19.,
@@ -4269,15 +4270,20 @@ fn paint_picker(
         );
         text("Melhor opção", r.w - 181., 80., 144., 21, 1, white);
     }
-    for fact in c.facts.split("   ").filter(|s| !s.is_empty()) {
+    let mut facts = c.facts.split("   ").filter(|s| !s.is_empty()).peekable();
+    while let Some(fact) = facts.next() {
         let w = match fact {
             "Dolby Vision" | "Atmos" => 116.,
             "Blu-ray" => 66.,
             _ if fact.starts_with("HDR") => m.width_str(fact, 22, true) + 22.,
             _ => m.width_str(fact, 22, true) + 32.,
         };
-        if x + w > right {
-            continue;
+        let reserve = if facts.peek().is_some() { 64. } else { 0. };
+        if x + w + reserve > right {
+            if right - x >= 38. {
+                text(&format!("+{}", 1 + facts.count()), x, 80., right - x, 22, 1, white);
+            }
+            break;
         }
         match fact {
             "Dolby Vision" | "Atmos" => {

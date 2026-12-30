@@ -170,6 +170,10 @@ def grade_behavior(scene: dict, lines: list[str], snapshot: dict | None) -> tupl
     text = "\n".join(lines)
     details: list[str] = []
     ok = True
+    for line in lines:
+        if "a11y: refused press " in line:
+            ok = False
+            details.append(line)
     for want in scene.get("expect_lines", []):
         hit = want in text
         ok = ok and hit

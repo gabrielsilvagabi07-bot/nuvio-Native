@@ -156,6 +156,12 @@ impl<Id, A, Dest> FormSection<Id, A, Dest> {
     pub fn item_keyed(self, id: Id, key: RowKey, kind: RowKind<Dest>, action: A, row: Row) -> Self {
         self.push_item(id, key, kind, action, row, None)
     }
+    /// A dynamic key with a semantic name when the row has a stable role in the form.
+    pub fn item_keyed_named(
+        self, id: Id, key: RowKey, kind: RowKind<Dest>, action: A, row: Row, name: Option<&'static str>,
+    ) -> Self {
+        self.push_item(id, key, kind, action, row, name)
+    }
     /// The one place a focusable row is declared: [`Self::item_keyed`] (no accessibility name) and
     /// [`Self::item`] (the id's own) both come here.
     fn push_item(

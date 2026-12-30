@@ -4345,21 +4345,13 @@ pub fn fetch_full(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::
     // scope (`plx_base::task::beside`), so the page waits for the slowest chain, not their sum:
     // Related needs only the key, so it goes beside the item; extras and a show's on-deck episode
     // need the item (its kind, its on-deck key) and go beside it once it lands. Fork Nuvio:
-    // the show's seasons and all-leaves reads need only the key too, so they also go beside the
-    // item. The scope joins every sibling on every exit, the item-refused one included.
+    // start parallel season and episode requests only once the item confirms a show.
     // Fork Nuvio: the phase timers restore the old fork's Stage 0 split so a cold open can be
     // attributed without guessing — `meta_ms` is the item GET alone, `seasons_ms` the show's
     // seasons/leaves work, `streams_ms` the stream backfill, and `related_ms` the wall time from
     // just after the item GET through the related/extras install. `ms=` stays the whole chain.
     let (mut d, primary_extra_key, related, extras, meta_ms, seasons_ms, streams_ms, t_item_done) = std::thread::scope(|s| {
         let related = plx_base::task::beside(s, "detail-related", move || fetch_related(client, sid, rk));
-        // Fork Nuvio: plans 3B/3C — both of these need only `rk`, so they go beside the item
-        // GET rather than after it. Both are gated on `is_nuvio`: a real PMS has no /allLeaves route
-        // AND its movie chain must keep the exact original GET sequence, so the non-Nuvio path
-        // still fetches seasons serially inside `load_show_seasons` once the item has landed.
-        let nuvio = client.is_nuvio();
-        let seasons = nuvio.then(|| plx_base::task::beside(s, "detail-seasons", move || fetch_seasons(client, rk)));
-        let leaves = nuvio.then(|| plx_base::task::beside(s, "detail-leaves", move || fetch_all_leaves(client, rk)));
         let t_meta = crate::instruments::start();
         let Some((mut d, primary_extra_key)) = fetch_detail(client, sid, rk) else {
             plx_base::eventlog::log(&format!("detail: rk={rk} sid={sid:?} — no metadata (the server refused or did not answer)"));
@@ -4388,6 +4380,9 @@ pub fn fetch_full(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::
         let mut streams_ms: u128 = 0;
         if d.is_show {
             let t_seasons = crate::instruments::start();
+            let nuvio = client.is_nuvio();
+            let seasons = nuvio.then(|| plx_base::task::beside(s, "detail-seasons", move || fetch_seasons(client, rk)));
+            let leaves = nuvio.then(|| plx_base::task::beside(s, "detail-leaves", move || fetch_all_leaves(client, rk)));
             let season_rows = seasons.map(|job| job.finish());
             let leaf_rows = leaves.and_then(|job| job.finish());
             load_show_seasons(client, rk, &mut d, prefer, season_rows, leaf_rows);
@@ -4415,11 +4410,6 @@ pub fn fetch_full(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::
             // A consumer that wants to know how the HERO's episode will play asks the episode
             // (`ui::detail::draw_play_mode`), which is also the only place that knows which
             // episode the button would start.
-        } else {
-            // Fork Nuvio: a movie never uses these answers; join them here so no sibling is
-            // left holding work on this item's behalf.
-            let _ = seasons.map(|job| job.finish());
-            let _ = leaves.and_then(|job| job.finish());
         }
         Some((d, primary_extra_key, related.finish(), extras.map(|e| e.finish()), meta_ms, seasons_ms, streams_ms, t_item_done))
     })?;

@@ -32,7 +32,7 @@ pub fn get() -> Option<&'static LocalServer> {
 pub const AUDIO_STREAM_ID_OFFSET: i64 = 1 << 50;
 pub const AUDIO_HANDLE_BASE: i32 = 1 << 28;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct AudioSource {
     pub part: String,
     pub url: String,
@@ -40,14 +40,23 @@ pub struct AudioSource {
 }
 
 struct RegisteredAudio {
-    handle: i32,
-    source: AudioSource,
+    source: std::sync::Arc<AudioSource>,
     offset_ms: i64,
     alignment: std::sync::Arc<AudioAlignmentState>,
 }
 
-static AUDIO_SOURCES: std::sync::Mutex<(i32, std::collections::VecDeque<RegisteredAudio>)> =
-    std::sync::Mutex::new((AUDIO_HANDLE_BASE, std::collections::VecDeque::new()));
+struct AudioRegistry {
+    next: i32,
+    by_source: std::collections::HashMap<std::sync::Arc<AudioSource>, i32>,
+    by_handle: std::collections::BTreeMap<i32, RegisteredAudio>,
+}
+
+static AUDIO_SOURCES: std::sync::LazyLock<std::sync::Mutex<AudioRegistry>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(AudioRegistry {
+        next: AUDIO_HANDLE_BASE,
+        by_source: Default::default(),
+        by_handle: Default::default(),
+    }));
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AudioAlignment {
@@ -75,45 +84,49 @@ impl AudioAlignmentState {
 }
 
 pub fn audio_alignment(handle: i32) -> Option<std::sync::Arc<AudioAlignmentState>> {
-    AUDIO_SOURCES.lock().ok()?.1.iter().find(|entry| entry.handle == handle)
+    AUDIO_SOURCES.lock().ok()?.by_handle.get(&handle)
         .map(|entry| entry.alignment.clone())
 }
 
 pub fn register_audio(source: AudioSource) -> Option<i32> {
     let mut state = AUDIO_SOURCES.lock().ok()?;
-    if let Some(entry) = state.1.iter().find(|entry| entry.source == source) {
-        return Some(entry.handle);
+    if let Some(handle) = state.by_source.get(&source) {
+        return Some(*handle);
     }
-    let handle = state.0;
-    state.0 = handle.checked_add(1)?;
-    if state.1.len() >= 512 {
-        if let Some(old) = state.1.iter().position(|entry| entry.source.part != source.part) {
-            state.1.remove(old);
-        }
+    // Keep issued handles stable for the open menu. Never recycle a live track.
+    if state.by_handle.len() >= 512 {
+        let old = state.by_handle.iter()
+            .find(|(_, entry)| entry.source.part != source.part).map(|(&id, _)| id)?;
+        let entry = state.by_handle.remove(&old)?;
+        state.by_source.remove(&entry.source);
     }
-    state.1.push_back(RegisteredAudio { handle, source, offset_ms: 0, alignment: Default::default() });
+    let handle = state.next;
+    state.next = handle.checked_add(1)?;
+    let source = std::sync::Arc::new(source);
+    state.by_source.insert(source.clone(), handle);
+    state.by_handle.insert(handle, RegisteredAudio { source, offset_ms: 0, alignment: Default::default() });
     Some(handle)
 }
 
 pub fn resolve_audio(handle: i32, origin: &str, path: &str) -> Option<AudioSource> {
     if get()?.origin != origin { return None; }
     let part = path.split('?').next()?;
-    AUDIO_SOURCES.lock().ok()?.1.iter()
-        .find(|entry| entry.handle == handle && entry.source.part == part)
-        .map(|entry| entry.source.clone())
+    AUDIO_SOURCES.lock().ok()?.by_handle.get(&handle)
+        .filter(|entry| entry.source.part == part)
+        .map(|entry| (*entry.source).clone())
 }
 
 pub const AUDIO_OFFSET_LIMIT_MS: i64 = 30_000;
 
 pub fn audio_offset_ms(handle: i32) -> i64 {
     AUDIO_SOURCES.lock().ok().and_then(|state| {
-        state.1.iter().find(|entry| entry.handle == handle).map(|entry| entry.offset_ms)
+        state.by_handle.get(&handle).map(|entry| entry.offset_ms)
     }).unwrap_or_default()
 }
 
 pub fn set_audio_offset_ms(handle: i32, offset_ms: i64) {
     if let Ok(mut state) = AUDIO_SOURCES.lock() {
-        if let Some(entry) = state.1.iter_mut().find(|entry| entry.handle == handle) {
+        if let Some(entry) = state.by_handle.get_mut(&handle) {
             entry.offset_ms = offset_ms.clamp(-AUDIO_OFFSET_LIMIT_MS, AUDIO_OFFSET_LIMIT_MS);
         }
     }

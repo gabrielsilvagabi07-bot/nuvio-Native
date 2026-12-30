@@ -1,25 +1,7 @@
 use plx_plex::plex::nuvio::StreamChoice as Source;
 use plx_ui::table::{ReleaseCard, Row};
 fn brazil(c: &Source) -> bool {
-    c.languages.iter().any(|l| {
-        matches!(
-            l.to_ascii_lowercase().as_str(),
-            "pt-br" | "pt_br" | "ptbr" | "pob"
-        )
-    }) || [
-        c.name.as_deref(),
-        c.filename.as_deref(),
-        c.description.as_deref(),
-        Some(&c.label),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|s| {
-        let t = s.to_ascii_lowercase();
-        (t.contains("pt-br") || t.contains("ptbr") || t.contains("dublado brasil"))
-            && !t.contains("legendado")
-            && !t.contains("subtitles")
-    })
+    plx_appkit::source_list::portuguese_audio(c, true)
 }
 pub(super) fn releases(mut list: Vec<&Source>, native: bool) -> Vec<Vec<&Source>> {
     if !native {
@@ -58,7 +40,7 @@ pub(super) fn releases(mut list: Vec<&Source>, native: bool) -> Vec<Vec<&Source>
 }
 fn clean(v: &str) -> String {
     v.chars()
-        .filter(|c| !c.is_control() && (*c as u32) < 0x1800)
+        .filter(|c| !c.is_control() && !matches!(*c as u32, 0x1f000..=0x1faff | 0x2600..=0x27bf | 0xfe0f | 0x200d | 0xe000..=0xf8ff))
         .take(256)
         .collect::<String>()
         .trim()

@@ -1716,28 +1716,9 @@ impl TrackCore {
         // ONE row — the track actually drawn — and puts its siblings behind Other languages. Pass
         // the live pick so that row follows a mid-play change instead of a fixed first track.
         let active_sub = (self.active_sub >= 0).then(|| self.active_sub as usize);
-        let mut model = sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub);
-        if plx_base::local_server::get().is_some() {
-            let mut tracks = std::collections::BTreeMap::new();
-            for section in &mut model.sections {
-                section.rows.retain(|row| match row {
-                    SubRow::Flat(track) | SubRow::InLanguage(track) => {
-                        tracks.insert(track.i, track.clone());
-                        false
-                    }
-                    SubRow::OtherLanguages { .. } => false,
-                    _ => true,
-                });
-            }
-            for track in model.other.drain(..).flat_map(|language| language.tracks) {
-                tracks.entry(track.i).or_insert(track);
-            }
-            if let Some(section) = model.sections.first_mut() {
-                section.rows.extend(tracks.into_values().map(SubRow::Flat));
-            }
-            model.sections.retain(|section| !section.rows.is_empty());
-        }
-        model
+        // Keep the language drill-down on the local shim as well. Flattening all
+        // provider tracks here discarded the menu and its focus restoration path.
+        sub_layout::sub_sections(subs, &offered, &names, &self.yours, show_timing, active_sub)
     }
 
     /// The [`TrackRow::Boost`]/[`TrackRow::Loudness`] pair's three inputs, read fresh

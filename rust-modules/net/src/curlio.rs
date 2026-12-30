@@ -4838,13 +4838,13 @@ mod tests {
 
     // -- (d) abort during connect and during read unblocks promptly ------------------------------
 
-    /// `192.0.2.1` is RFC 5737 TEST-NET-1: routed nowhere, so the connect hangs for the full
-    /// `CURLOPT_CONNECTTIMEOUT`. Numeric on purpose — this grades the CONNECT window, and going
-    /// through a name would put `getaddrinfo` in the way, which is the one place the pipe provably
-    /// cannot reach (module doc, clause 3).
+    /// A local listener queues the TCP connection but never answers the TLS handshake.
+    /// This keeps curl in its connect phase even on networks that reject TEST-NET immediately.
     #[test]
     fn abort_during_connect_unblocks_far_inside_the_connect_timeout() {
         let Some(_gate) = curl_gate() else { return };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/f.mkv", listener.local_addr().unwrap());
         let started = std::time::Instant::now();
         let opened = std::sync::Barrier::new(2);
         std::thread::scope(|sc| {
@@ -4854,7 +4854,7 @@ mod tests {
                 abort_active();
             });
             opened.wait();
-            let r = CurlSource::open("http://192.0.2.1:32400/f.mkv", 0);
+            let r = CurlSource::open(&url, 0);
             assert_eq!(
                 r.err(),
                 Some(OpenErr::Aborted),

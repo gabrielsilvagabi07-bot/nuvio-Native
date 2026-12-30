@@ -140,8 +140,13 @@ pub(crate) fn refresh(set: &plx_stremio::AddonSet) {
     let shared = CATALOG_SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(shared) = shared {
         let previous = shared.glass.load(Ordering::SeqCst);
+        // Bit 1 protects an optimistic write from a same-profile catalogue refresh.
+        if previous & 2 != 0 && !shared.shim.switching_profiles() {
+            store_catalog_view(&shared, set);
+            return;
+        }
         let enabled = shared.shim.account.home_glass();
-        let refreshed = (previous.wrapping_add(2) & !1) | u64::from(enabled);
+        let refreshed = (previous.wrapping_add(4) & !3) | u64::from(enabled);
         let _ = shared.glass.compare_exchange(previous, refreshed, Ordering::SeqCst, Ordering::SeqCst);
         store_catalog_view(&shared, set);
     }
@@ -178,7 +183,7 @@ impl plx_plex::plex::nuvio::AddonControl for Ctl {
         let shared = Arc::clone(&self.catalogs);
         if shared.shim.switching_profiles() { return false; }
         let old = shared.glass.load(Ordering::SeqCst);
-        let ticket = (old.wrapping_add(2) & !1) | u64::from(enabled);
+        let ticket = (old.wrapping_add(4) & !3) | 2 | u64::from(enabled);
         if shared.glass.compare_exchange(old, ticket, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return false;
         }
@@ -186,9 +191,11 @@ impl plx_plex::plex::nuvio::AddonControl for Ctl {
             let _guard = shared.write_lock.lock().unwrap_or_else(|e| e.into_inner());
             if shared.glass.load(Ordering::SeqCst) != ticket { return; }
             if shared.shim.switching_profiles() || !shared.shim.account.set_home_glass(enabled) {
-                let saved = (ticket & !1) | u64::from(shared.shim.account.home_glass());
+                let saved = (ticket & !3) | u64::from(shared.shim.account.home_glass());
                 let _ = shared.glass.compare_exchange(ticket, saved, Ordering::SeqCst, Ordering::SeqCst);
                 log("nuvio: Home glass preference not saved");
+            } else {
+                let _ = shared.glass.compare_exchange(ticket, ticket & !2, Ordering::SeqCst, Ordering::SeqCst);
             }
         });
         if queued.is_none() {

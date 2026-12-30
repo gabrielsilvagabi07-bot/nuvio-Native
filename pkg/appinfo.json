@@ -1,6 +1,6 @@
 {
   "id": "com.nuvionative.app",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "vendor": "nuvionative",
   "type": "native",
   "main": "plxnative",

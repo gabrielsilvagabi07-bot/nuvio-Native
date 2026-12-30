@@ -572,15 +572,17 @@ impl Backdrop {
         // synthetic metadata colours use the old dwell when art is unavailable.
         // Fork Nuvio: key geometry by title so a return to the card does not flicker.
         self.liquid.update(grid_item.map(|m| (m.sid, &m.rk)), palette,
-            plx_plex::plex::nuvio::home_glass().unwrap_or(true));
+            plx_plex::plex::nuvio::home_glass().unwrap_or(true), dt);
+        if self.liquid.moving() {
+            plx_machine::motion::report::decorative(plx_machine::motion::report::note_motion);
+        }
         if let Some(colors) = palette {
             self.grid_target = AmbientWash::keyed(colors, [0.52, 0.48, 0.22, 0.26]);
-            self.wash.jump(wash_corners(hero.map(|h| h.item), self.grid_target, snap));
-            return;
-        }
-        let dwelled = self.dwelled(grid_item, ms);
-        if let Some(item) = grid_item.filter(|m| m.has_blur).filter(|_| dwelled && !self.held(ms)) {
-            self.grid_target = AmbientWash::keyed(item.blur, PageGround::CARD_W);
+        } else {
+            let dwelled = self.dwelled(grid_item, ms);
+            if let Some(item) = grid_item.filter(|m| m.has_blur).filter(|_| dwelled && !self.held(ms)) {
+                self.grid_target = AmbientWash::keyed(item.blur, PageGround::CARD_W);
+            }
         }
         // decorative colour dissolve under the page — must not hold the page-freeze snapshot
         plx_machine::motion::report::decorative(|| {
@@ -673,6 +675,7 @@ impl Backdrop {
         let landed = |tex: (u32, f32, f32), art: &Spring| tex.0 == 0 || (art.pos == 1.0 && art.vel == 0.0);
         if flip.is_some()
             || !rests
+            || self.liquid.moving()
             || !self.wash.at_rest()
             || !landed(self.tex, &self.art)
             || !landed(self.outgoing_tex, &self.outgoing_art)

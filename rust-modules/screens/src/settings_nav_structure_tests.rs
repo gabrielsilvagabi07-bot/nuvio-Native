@@ -448,9 +448,9 @@ fn every_pushed_picker_opens_on_its_checked_line_and_pops_to_its_row() {
     };
     let playback = super::super::preferences::nav_items_for_test(super::super::preferences::Kind::Playback, None);
     // Fork Nuvio: upstream's RemoteControl row is hidden like Quality, Direct Play and Playback
-    // Engine, and there is no rating-source picker any more, so the count is 8: five pickers
-    // (incl. Audio Conversion below Dolby Vision), the HUD page and two Up-next pickers.
-    assert_eq!(playback.len(), 8, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
+    // Engine, and there is no rating-source picker any more, so the count is 10: seven pickers
+    // (incl. DTS, TrueHD and Audio Conversion below Dolby Vision), the HUD page and two Up-next pickers.
+    assert_eq!(playback.len(), 10, "every visible Playback picker and the Player HUD page are in the table: {playback:?}");
     assert_eq!(playback.iter().filter(|(_, d)| *d == SettingsPage::PlayerHud).count(), 1, "the Player HUD row is the one that is not a picker");
     for &(row, dest) in playback.iter().filter(|(_, d)| *d != SettingsPage::PlayerHud) {
         let SettingsPage::Picker(kind) = dest else { panic!("a Playback row pushes a picker: {dest:?}") };

@@ -9279,11 +9279,22 @@ fn groups_positions_match_settled_top_by_for_mixed_row_kinds() {
 fn resident_cover_changes_the_wash_on_the_first_tick_even_on_repeat() {
     let _guard = plx_base::testlock::serial();
     let mut b = Backdrop::new();
-    b.repeat_ms = Some(100);
-    for (ms, color) in [(100, [1., 0., 0.]), (116, [0., 0., 1.]), (132, [1., 0., 0.])] {
+    let mut ms = 100;
+    for color in [[1., 0., 0.], [0., 0., 1.], [1., 0., 0.]] {
+        let before = b.wash.drawn_corners()[0];
+        b.repeat_ms = Some(ms);
         b.update(None, None, None, Some([color; 4]), None, 1., 0.016, ms);
-        let c = b.wash.drawn_corners()[0];
-        assert_eq!(c[0] > c[2], color[0] > color[2]);
+        let first = b.wash.drawn_corners()[0];
+        assert_ne!(first, before, "a held key must not delay the first frame");
+        assert!(!b.wash.at_rest(), "the first frame must not jump to the destination");
+        for _ in 0..120 {
+            ms += 16;
+            b.update(None, None, None, Some([color; 4]), None, 1., 0.016, ms);
+        }
+        let end = b.wash.drawn_corners()[0];
         assert!(b.wash.at_rest());
+        assert_eq!(end[0] > end[2], color[0] > color[2]);
+        let distance = |rgb: [f32; 3]| (0..3).map(|i| (rgb[i] - end[i]).powi(2)).sum::<f32>();
+        assert!(distance(first) < distance(before), "{before:?} -> {first:?} -> {end:?}");
     }
 }

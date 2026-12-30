@@ -470,7 +470,7 @@ fn build_page(
                     .filter(|x| x.0 == c.index)
                     .and_then(|x| variants.iter().position(|v| v.index == x.1))
                     .unwrap_or(0);
-                section = section.item_keyed(
+                section = section.item_keyed_named(
                     AltId::stream(c.index),
                     RowKey(c.index as u32),
                     RowKind::Choice,
@@ -480,6 +480,7 @@ fn build_page(
                     } else {
                         plx_appkit::source_list::playback_card(c, active.is_none(), colored_descriptions)
                     },
+                    (pos == 0).then_some("first_stream"),
                 );
             }
             if stream_error {
@@ -496,6 +497,7 @@ fn build_page(
         let section = if stream_error {
             stream_error_rows(section)
         } else if stream_pending {
+            // placeholder-exempt: inline busy note in a source picker, like the More menu.
             section.note(plx_os::i18n::msg::browse_streams_loading())
         } else {
             section.note(plx_os::i18n::msg::browse_streams_empty())

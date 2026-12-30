@@ -11,6 +11,9 @@ pub struct Field {
     active: Option<(u64, Palette, bool)>,
     tex: u32,
     pixels: Vec<u8>,
+    origin: Vec<u8>,
+    progress: f32,
+    recent: std::collections::VecDeque<((u64, Palette, bool), Vec<u8>)>,
 }
 
 impl Field {
@@ -26,23 +29,52 @@ impl Field {
         }
     }
 
-    pub fn update(&mut self, title: impl Hash, colors: Option<Palette>, glass: bool) {
-        let Some(colors) = colors else {
-            self.active = None;
-            return;
-        };
-        let seed = self.random.hash_one(title);
-        if self.active == Some((seed, colors, glass)) {
-            return;
+    pub fn moving(&self) -> bool {
+        self.active.is_some() && self.progress < 1.0
+    }
+
+    pub fn update(&mut self, title: impl Hash, colors: Option<Palette>, glass: bool, dt: f32) {
+        // A missing cover holds the visible field. Never synthesize an intermediate black frame.
+        if let Some(colors) = colors {
+            let seed = self.random.hash_one(title);
+            let key = (seed, colors, glass);
+            if self.active != Some(key) {
+                let target = if let Some(i) = self.recent.iter().position(|(k, _)| *k == key) {
+                    self.recent.remove(i).unwrap().1
+                } else {
+                    let mut buf = if self.recent.len() == 4 {
+                        self.recent.pop_back().unwrap().1
+                    } else {
+                        vec![0; W * H * 4]
+                    };
+                    paint(seed, finish(seed, glass), colors, &mut buf);
+                    buf
+                };
+                self.recent.push_front((key, target));
+                self.origin.clone_from(&self.pixels);
+                self.progress = 0.0;
+                self.active = Some(key);
+            }
         }
-        self.pixels.resize(W * H * 4, 0);
-        paint(seed, finish(seed, glass), colors, &mut self.pixels);
+        if !self.moving() { return; }
+        let target = &self.recent[0].1;
+        self.progress = if self.origin.is_empty() { 1.0 } else {
+            (self.progress + dt.max(0.0) / 0.20).min(1.0)
+        };
+        if self.progress >= 1.0 {
+            self.pixels.clone_from(target);
+        } else {
+            let weight = ((1.0 - self.progress).powi(2) * 256.0).round() as u32;
+            for ((out, &a), &b) in self.pixels.iter_mut().zip(&self.origin).zip(target) {
+                *out = ((u32::from(a) * weight + u32::from(b) * (256 - weight) + 128) >> 8) as u8;
+            }
+        }
         #[cfg(not(any(test, feature = "test-support")))]
         {
             self.tex =
                 plx_gfx::gfx::upload_rgba(self.tex, W as i32, H as i32, self.pixels.as_ptr());
         }
-        self.active = Some((seed, colors, glass));
+
     }
 }
 
@@ -167,11 +199,11 @@ mod tests {
         }
         let mut field = Field::default();
         let colors = Some([[0.6; 3]; 4]);
-        field.update("same", colors, true);
+        field.update("same", colors, true, 0.25);
         let glass = field.pixels.clone();
-        field.update("same", colors, false);
+        field.update("same", colors, false, 0.25);
         assert_ne!(glass, field.pixels);
-        field.update("same", colors, true);
+        field.update("same", colors, true, 0.25);
         assert_eq!(glass, field.pixels);
     }
 
@@ -179,16 +211,26 @@ mod tests {
     fn revisiting_reproduces_the_same_field_and_new_art_recolors_it() {
         let mut field = Field::default();
         let red = Some([[1., 0., 0.]; 4]);
-        field.update("one", red, true);
+        field.update("one", red, true, 0.25);
         let first = field.pixels.clone();
-        field.update("two", red, true);
+        field.update("two", red, true, 0.25);
         assert_ne!(field.pixels, first);
-        field.update("one", red, true);
+        field.update("one", red, true, 0.25);
         assert_eq!(field.pixels, first);
-        field.update("one", Some([[0., 0., 1.]; 4]), true);
+        field.update("one", Some([[0., 0., 1.]; 4]), true, 0.25);
         assert!(field.pixels[2] > field.pixels[0]);
-        field.update("missing", None, true);
-        assert_eq!(field.key(), None);
-        assert_eq!(field.texture(), 0);
+        field.update("missing", None, true, 0.25);
+        assert!(field.key().is_some());
+        let blue = field.pixels.clone();
+        field.update("one", red, true, 0.05);
+        assert!(field.moving());
+        assert_ne!(field.pixels, blue);
+        assert_ne!(field.pixels, first);
+        let mid = field.pixels.clone();
+        field.update("two", red, true, 0.0);
+        assert_eq!(field.pixels, mid);
+        field.update("one", red, true, 0.21);
+        assert_eq!(field.pixels, first);
+        assert!(!field.moving());
     }
 }

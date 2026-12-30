@@ -1,6 +1,6 @@
 # Diagnóstico do Nuvio Native 0.4
 
-A lista acompanha a linha 0.4 desde a revisão do código 0.4.4. Os itens marcados já têm implementação na branch de áudio. A validação na TV e a distribuição são etapas próprias.
+A lista acompanha a linha 0.4 desde a revisão do código 0.4.4. Os itens marcados já têm implementação no código da 0.4.5. A validação na TV e a distribuição são etapas próprias.
 
 ## Áudio e reprodução
 
@@ -12,8 +12,9 @@ A lista acompanha a linha 0.4 desde a revisão do código 0.4.4. Os itens marcad
 - [x] Descartar faixas incompatíveis, comentários identificados e versões com duração desconhecida ou diferença superior a dois segundos. Recusar diferença conhecida acima de 0,05 quadro por segundo.
 - [x] Entre as candidatas, priorizar duração próxima, suporte nativo da TV, canais, formato e faixa padrão. Respeitar a troca manual e descartar resultados de outro episódio.
 - [ ] Na TV, comparar filmes e episódios com áudio interno, apenas legendas, áudio externo, mudança de idioma, avanço e troca de episódio. Confirmar o sincronismo após a troca. Cortes diferentes podem ter durações semelhantes.
-- [ ] Medir o custo do registro de áudio em listas grandes, indexar por mídia e faixa e limitar o crescimento do histórico.
-- [ ] Investigar o menu de idiomas das legendas, a disponibilidade do controle de legendas e os trailers do YouTube.
+- [x] Indexar faixas por mídia, URL e faixa, com até 512 registros. No computador de compilação, a mediana de 20 rodadas de 102.400 registros repetidos de 512 faixas caiu de 40,5 para 12,8 ms. O teste mede apenas o registro em memória, sem rede, decodificação ou TV.
+- [x] Restaurar o submenu de outros idiomas. A adaptação local descartava o agrupamento e colocava todas as faixas na raiz.
+- [ ] Conferir a disponibilidade do controle de legendas no HUD e validar trailers com acesso ao YouTube.
 
 ### Como testar a seleção na LG
 
@@ -23,20 +24,31 @@ Na verificação local, 12 testes passaram, incluindo seleção com amostras sim
 
 ## Interface, navegação e catálogo
 
-- [ ] Suavizar a transição entre capas, inclusive com tecla segurada, reversão rápida e capa atrasada.
-- [ ] Reutilizar as texturas de capas próximas e medir o tempo de quadro e as pausas no controle.
-- [ ] Proteger a preferência exclusiva do Liquid Glass durante a sincronização dos add-ons.
-- [ ] Harmonizar limites de imagem, pedir tamanhos menores e repetir falhas temporárias.
-- [ ] Medir tempo até os detalhes, evitar consultas de episódios em filmes e deduplicar resultados da filmografia.
-- [ ] Separar legendas de dublagem na classificação do seletor, revisar selos da variante, texto internacional e espaço dos ícones.
+- [x] Misturar as cores por 200 ms a partir do quadro visível, inclusive com inversão de foco. Manter a última paleta durante o carregamento.
+- [x] Guardar os quatro últimos fundos calculados.
+- [ ] Medir quadros, pausas, tempo até os detalhes e carregamento de imagens na TV.
+- [x] Proteger a preferência exclusiva do Liquid Glass contra atualização do catálogo durante a gravação.
+- [x] Harmonizar o limite de 8 MiB e preservar falhas temporárias ao tentar outras imagens.
+- [ ] Avaliar tamanhos menores por provedor sem quebrar URLs assinadas.
+- [x] Evitar consultas de episódios em filmes e deduplicar candidatos da filmografia antes do limite de busca.
+- [x] Diferenciar legendas e áudio em português, preservar texto internacional e indicar a quantidade de selos excedentes.
 
 ## Código e distribuição
 
-- [ ] Corrigir o teste de TMDB com o campo de idioma ausente, atualizar os roteiros do seletor e revisar os seis alertas de automação.
-- [ ] Repetir o teste de cancelamento com uma conexão controlada.
+- [x] Corrigir inicialização do teste TMDB, identificar a primeira fonte pela ação e reprovar comandos de acessibilidade recusados.
+- [x] Atualizar inventários de requisições e limites de listas e documentar o estado de carregamento do seletor.
+- [ ] Revisar três alertas restantes sobre dependências entre módulos, User-Agent dos provedores e máquina de autenticação.
+- [x] Testar cancelamento com uma conexão TLS local controlada, sem depender de rotas externas.
 - [ ] Validar na LG e separar os canais de teste e atualização estável antes da distribuição.
 
 ---
+
+## Validação da versão de teste 0.4.5
+
+- O pacote ARM passou nas verificações de estrutura, SHA-256 e sete executáveis ou bibliotecas ELF. A promoção automática continua desativada.
+- Na execução ampla de bibliotecas no computador, 17.764 testes passaram, cinco falharam e 139 foram ignorados. Quatro dos cinco passaram após corrigir as expectativas de navegação e transição, isolar o teste de dados e retirar o proxy do teste local. O teste de memória de faixas entre episódios passou uma vez isolado, mas voltou a falhar. O servidor simulado recebeu nove das onze requisições previstas. Verificar a mudança de episódio com áudio e legenda escolhidos manualmente na LG.
+- Dez de onze cenários do seletor passaram no simulador, incluindo áudio externo em série, retomada, idiomas das legendas e elenco. No cenário do logotipo, a captura do controle de legendas foi inconsistente. Em ensaio separado, o trailer não iniciou após falhas de conexão ao YouTube.
+- Dos seis verificadores internos revistos, três passaram e três permanecem em aberto. Não há medição em TV física nesta rodada.
 
 # Evidências históricas da auditoria 0.4.4
 

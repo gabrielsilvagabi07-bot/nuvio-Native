@@ -70,7 +70,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.hero.alt",
-        "press:alt.row.2",
+        "press:alt.first_stream",
         "press:player.control.audio"
       ],
       "triggers": [
@@ -117,7 +117,7 @@
       "key_gap": 2,
       "keys": [
         "press:home.shelf.1.card.0", "press:detail.episodes.still.0",
-        "press:alt.row.2", "press:player.control.audio", "down", "ok"
+        "press:alt.first_stream", "press:player.control.audio", "down", "ok"
       ],
       "triggers": ["clocksink"],
       "mock_addon_args": [
@@ -142,7 +142,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0"
+        "press:alt.first_stream"
       ],
       "triggers": [
         "clocksink"
@@ -192,7 +192,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "press:player.control.subtitles",
         "press:menu.other",
         "press:menu.lang.0",
@@ -773,7 +773,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0"
+        "press:alt.first_stream"
       ],
       "triggers": [
         "clocksink"
@@ -1034,7 +1034,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "stop",
         "back",
         "back",
@@ -1139,8 +1139,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.hero.alt",
-        "press:alt.row.0",
-        "press:alt.row.0"
+        "press:alt.first_stream"
       ],
       "triggers": [
         "clocksink"
@@ -1281,7 +1280,7 @@
         "press:home.shelf.1.card.0",
         "press:detail.season.1",
         "press:detail.episodes.still.1",
-        "press:alt.row.0"
+        "press:alt.first_stream"
       ],
       "triggers": [
         "clocksink"
@@ -1339,7 +1338,7 @@
         "press:home.shelf.1.card.0",
         "press:detail.season.1",
         "press:detail.episodes.still.1",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "stop"
       ],
       "triggers": [
@@ -1399,11 +1398,11 @@
         "press:home.shelf.1.card.0",
         "press:detail.season.1",
         "press:detail.episodes.still.1",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "stop",
         "press:detail.season.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "stop",
         "back",
         "back",
@@ -1636,7 +1635,7 @@
       "keys": [
         "press:home.shelf.1.card.0",
         "press:detail.episodes.still.0",
-        "press:alt.row.0",
+        "press:alt.first_stream",
         "press:player.tab.cast"
       ],
       "triggers": [

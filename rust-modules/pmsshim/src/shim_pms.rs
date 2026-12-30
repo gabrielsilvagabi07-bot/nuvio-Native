@@ -11288,13 +11288,11 @@ impl Shim {
             .search(name)
             .into_iter()
             .flat_map(|(_, hits)| hits)
+            .filter(|hit| seen.insert((hit.type_.clone(), hit.id.clone())))
             .take(16)
         {
             if started.elapsed().as_secs() >= 6 {
                 break;
-            }
-            if !seen.insert((hit.type_.clone(), hit.id.clone())) {
-                continue;
             }
             let Some(meta) = self.meta(&hit.type_, &hit.id) else {
                 continue;
@@ -15902,12 +15900,13 @@ impl Shim {
             .filter(|candidate| drawable_logo(candidate))
             .collect();
         let mut status = 502;
+        let mut transient = false;
         let started = Instant::now();
         let last = urls.len().saturating_sub(1);
         for (i, url) in urls.into_iter().enumerate() {
             // A stalled size variant must leave time for the original and the fallback.
             let remaining = Duration::from_secs(12).saturating_sub(started.elapsed());
-            if remaining < Duration::from_millis(100) { break; }
+            if remaining < Duration::from_millis(100) { transient = true; break; }
             let limit = if i == last { remaining } else { remaining.min(Duration::from_secs(4)) };
             if let Some(r) = plx_net::net::request(
                 &url,
@@ -15916,7 +15915,7 @@ impl Shim {
                 None,
                 plx_net::net::Timeouts { connect_s: 3, total_s: 0, total_ms: limit.as_millis() as _, ..plx_net::net::API },
                 true,
-                Some(12 << 20),
+                Some(8 << 20),
                 None,
             ) {
                 // Some image providers reply 200 with HTML or JSON on a miss. Passing
@@ -15924,15 +15923,18 @@ impl Shim {
                 // the original URL or the alternate poster.
                 if r.ok() && !r.body.is_empty() {
                     let Some(content_type) = artwork_type(&r.body) else {
-                        status = 502;
+                        transient = true;
                         continue;
                     };
                     return Response::bytes(200, content_type, r.body);
                 }
                 status = r.status.max(400);
+                transient |= !matches!(status, 404 | 410);
+            } else {
+                transient = true;
             }
         }
-        Response::bytes(status, "text/plain", Vec::new())
+        Response::bytes(if transient { 502 } else { status }, "text/plain", Vec::new())
     }
 }
 

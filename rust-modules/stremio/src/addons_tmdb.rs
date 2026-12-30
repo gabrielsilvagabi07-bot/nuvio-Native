@@ -1002,6 +1002,7 @@ mod tests {
     fn a_client_url_carries_the_key_but_its_cache_key_does_not() {
         let client = TmdbClient {
             api_key: "SECRETKEY".into(),
+            language: None,
             api_base: "http://127.0.0.1:9/3".into(),
             cache: shared_cache(),
             flights: shared_flights(),

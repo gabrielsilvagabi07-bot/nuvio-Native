@@ -770,6 +770,38 @@ impl StreamFilter {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamFilters(u8);
 
+// Fork Nuvio: share the filter and native card's interpretation of language hints.
+pub fn portuguese_audio(stream: &plx_plex::plex::nuvio::StreamChoice, brazil_only: bool) -> bool {
+    if stream.languages.iter().any(|lang| {
+        let code = lang.trim().to_lowercase().replace('_', "-");
+        matches!(code.as_str(), "pt-br" | "ptbr" | "pob" | "pb")
+            || (!brazil_only && matches!(code.split('-').next(), Some("pt" | "por" | "portuguese" | "português")))
+    }) { return true; }
+    [stream.name.as_deref(), stream.filename.as_deref(), stream.description.as_deref(), Some(&stream.label)]
+        .into_iter().flatten().flat_map(str::lines).any(|line| {
+            let text = line.to_lowercase().replace('_', "-");
+            let audio = text.split(['•', '|']).any(|part| {
+                let subtitle = ["legend", "subtit", "subs", "sub-", "sub "].iter().any(|word| part.contains(word));
+                !subtitle && (part.contains("pt-br") || part.contains("ptbr") || part.contains("dublado brasil"))
+                    && (stream.languages.is_empty() || part.contains("dubl") || part.contains("áudio") || part.contains("audio"))
+            });
+            audio
+        })
+}
+
+#[test]
+fn portuguese_audio_distinguishes_legendas() {
+    let mut c = plx_plex::plex::nuvio::StreamChoice {
+        languages: vec!["en".into()], description: Some("Legendas PT-BR".into()), ..Default::default()
+    };
+    assert!(!portuguese_audio(&c, false));
+    c.languages = vec!["pob".into()];
+    assert!(portuguese_audio(&c, true));
+    c.languages = vec!["pt-PT".into()];
+    assert!(portuguese_audio(&c, false));
+    assert!(!portuguese_audio(&c, true));
+}
+
 impl StreamFilters {
     pub fn active(self, filter: StreamFilter) -> bool {
         self.0 & filter.bit() != 0
@@ -792,11 +824,7 @@ impl StreamFilters {
         if self.active(Cached) && !stream.cached {
             return false;
         }
-        if self.active(Portuguese) && !stream.languages.iter().any(|language| {
-            let language = language.trim().to_lowercase();
-            let primary = language.split(['-', '_']).next().unwrap_or_default();
-            matches!(primary, "pt" | "por" | "portuguese" | "português")
-        }) {
+        if self.active(Portuguese) && !portuguese_audio(stream, false) {
             return false;
         }
         if !self.active(Uhd) && !self.active(FullHd) {
