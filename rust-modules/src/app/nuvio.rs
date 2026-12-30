@@ -75,6 +75,7 @@ pub(crate) fn home_rows_settings(
         Some(HomeRowsEdit::SourceFormatter { mode, template }) => shim.account.set_source_formatter(mode, template),
         Some(HomeRowsEdit::SourceFilter { mode, pattern }) => shim.account.set_source_filter(mode, pattern),
         Some(HomeRowsEdit::SourceAppearance { colored, glass }) => shim.account.set_source_appearance(colored, glass),
+        Some(HomeRowsEdit::SmartAudio(enabled)) => shim.account.set_smart_audio(enabled),
         Some(HomeRowsEdit::ExternalAudioLanguage(language)) => shim.account.set_external_audio_language(language),
         Some(HomeRowsEdit::Limit(limit)) => shim.set_home_row_limit(limit),
         Some(HomeRowsEdit::Visibility { key, visible }) => shim.set_home_row_visible(key, visible),
@@ -91,6 +92,7 @@ pub(crate) fn home_rows_settings(
     Some(HomeRowsView {
         imdb_poster, watched_poster, source_formatter, source_template, source_filter_mode,
         source_filter_pattern, source_colored, source_glass, limit, rows,
+        smart_audio: shim.account.smart_audio(),
         external_audio_language: shim.account.external_audio_language(),
     })
 }

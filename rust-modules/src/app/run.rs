@@ -922,10 +922,17 @@ fn publish_product_frame(app: &mut App, was_player: bool) {
         let ps = &app.player.session;
         match player::state(ps) {
             player::PlaybackState::Playing if !route::is_live(ps) && !route::is_preview(ps) => {
-                handle.shim.follow_audio_part(route::cur_part_id(ps).max(0));
+                let part = route::cur_part_id(ps).max(0);
+                handle.shim.follow_audio_part(part, route::cur_audio_sid(ps));
+                if let Some(value) = handle.shim.take_smart_audio(part, route::cur_audio_sid(ps)) {
+                    if let Ok(track) = serde_json::from_value::<plx_plex::plex::Stream>(value) {
+                        super::playback::apply_smart_audio(&mut app.player.session,
+                            &mut app.adapters.player, app.runtime.metadata_mut(), track);
+                    }
+                }
             }
             player::PlaybackState::Idle | player::PlaybackState::Error | player::PlaybackState::Playing => {
-                handle.shim.follow_audio_part(0);
+                handle.shim.follow_audio_part(0, 0);
             }
             _ => {}
         }

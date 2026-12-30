@@ -1668,6 +1668,43 @@ impl TorrentWarmState {
 }
 
 mod shim_home_rows;
+// A pending pick belongs to one playback, even if the same part is reopened.
+#[derive(Default)]
+struct SmartAudio {
+    generation: std::sync::atomic::AtomicU64,
+    ready: std::sync::atomic::AtomicBool,
+    pending: Mutex<Option<(u64, i64, Value)>>,
+}
+
+pub fn audio_language_key(language: &str) -> String {
+    let code = shim_media::lang_key(language);
+    match code.as_str() {
+        "pb" => "pt".into(),
+        "und" | "unknown" => String::new(),
+        _ => code,
+    }
+}
+
+fn smart_audio_rank(audio: &crate::shim_probe::Audio, language: &str,
+    duration_delta: u64, fps_delta: Option<f64>) -> Option<(bool, bool, i32, u8, bool, std::cmp::Reverse<u64>)> {
+    let title = audio.title.to_lowercase();
+    if !audio.decodable || language.is_empty() || audio_language_key(&audio.language) != language
+        || duration_delta > 2_000 || fps_delta.is_some_and(|delta| delta > 0.05)
+        || ["commentary", "comentário", "comentario", "audio description", "audiodescri"]
+            .iter().any(|term| title.contains(term)) {
+        return None;
+    }
+    let quality = match plx_os::devcaps::audio_codec_id(&audio.codec).as_ref() {
+        "truehd" | "flac" | "alac" => 4,
+        "dts" | "eac3" => 3,
+        "ac3" => 2,
+        "aac" | "opus" => 1,
+        _ => 0,
+    };
+    Some((duration_delta <= 500, audio.native, audio.channels.min(8), quality,
+        audio.default, std::cmp::Reverse(duration_delta)))
+}
+
 #[derive(Default)]
 struct AlternateAudioScan {
     background_done: bool,
@@ -1704,6 +1741,7 @@ enum EpisodeCastLeg {
 
 pub struct Shim {
     home_rows: Mutex<shim_home_rows::HomeRows>,
+    smart_audio: SmartAudio,
     audio_part: std::sync::atomic::AtomicI64,
     alternate_audio_scan: Mutex<AlternateAudioScan>,
     backend: Arc<dyn Backend>,
@@ -5460,6 +5498,7 @@ impl Shim {
         let facts = crate::shim_facts::FactsFill::disabled();
         let shim = Shim {
             home_rows: Mutex::new(store.as_deref().map(shim_home_rows::HomeRows::read).unwrap_or_default()),
+            smart_audio: Default::default(),
             audio_part: Default::default(),
             alternate_audio_scan: Mutex::default(),
             backend,
@@ -8523,10 +8562,25 @@ impl Shim {
         self.watch_fields(row, rk);
     }
 
-    /// Return tracks as probes finish, with two background probes across all parts.
-    /// One atomic read per frame. No ranking, network or scan lock on the player thread.
-    pub fn follow_audio_part(self: &Arc<Self>, part: i64) {
+    pub fn cancel_smart_audio(&self) {
+        self.smart_audio.generation.fetch_add(1, Ordering::AcqRel);
+        self.smart_audio.ready.store(false, Ordering::Release);
+    }
+
+    pub fn take_smart_audio(&self, part: i64, audio_sid: i64) -> Option<Value> {
+        if !self.smart_audio.ready.load(Ordering::Acquire) { return None; }
+        let mut pending = self.smart_audio.pending.try_lock().ok()?;
+        self.smart_audio.ready.store(false, Ordering::Release);
+        let (generation, initial_sid, track) = pending.take()?;
+        (generation == self.smart_audio.generation.load(Ordering::Acquire)
+            && part == self.audio_part.load(Ordering::Acquire)
+            && initial_sid == audio_sid).then_some(track)
+    }
+
+    pub fn follow_audio_part(self: &Arc<Self>, part: i64, audio_sid: i64) {
         if self.audio_part.load(Ordering::Acquire) == part { return; }
+        self.cancel_smart_audio();
+        let generation = self.smart_audio.generation.load(Ordering::Acquire);
         self.audio_part.store(part, Ordering::Release);
         if part == 0 { return; }
         let shim = Arc::clone(self);
@@ -8538,10 +8592,28 @@ impl Shim {
                 query: HashMap::from([("part".into(), part.to_string())]),
                 headers: HashMap::new(), body: vec![],
             };
+            let preferred = if shim.account.smart_audio() {
+                match shim.account.audio_language() {
+                    crate::shim_probe::AudioLanguage::Named(lang) => audio_language_key(&lang),
+                    crate::shim_probe::AudioLanguage::Original => audio_language_key(&shim.account.external_audio_language()),
+                }
+            } else { String::new() };
+            let started = Instant::now();
             // Revisit only for late addons or permits held by the previous episode.
             for _ in 0..20 {
                 if shim.audio_part.load(Ordering::Acquire) != part { break; }
-                shim.scan_audio(&req, true);
+                let smart = !preferred.is_empty() && generation == shim.smart_audio.generation.load(Ordering::Acquire);
+                let deadline = started.elapsed() >= Duration::from_secs(5);
+                let mut choice = None;
+                shim.scan_audio(&req, true, smart.then_some((&preferred, deadline, &mut choice)));
+                if let Some(track) = choice {
+                    let mut pending = shim.smart_audio.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if generation == shim.smart_audio.generation.load(Ordering::Acquire) {
+                        *pending = Some((generation, audio_sid, track));
+                        shim.smart_audio.ready.store(true, Ordering::Release);
+                    }
+                    break;
+                }
                 {
                     let scan = shim.alternate_audio_scan.lock().unwrap_or_else(|e| e.into_inner());
                     if scan.part != part || scan.background_done || scan.last_poll.is_some() { break; }
@@ -8552,10 +8624,11 @@ impl Shim {
     }
 
     fn alternate_audio(&self, req: &Request) -> Response {
-        self.scan_audio(req, false)
+        self.scan_audio(req, false, None)
     }
 
-    fn scan_audio(&self, req: &Request, background: bool) -> Response {
+    fn scan_audio(&self, req: &Request, background: bool,
+        smart: Option<(&str, bool, &mut Option<Value>)>) -> Response {
         static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Some(part) = req.q("part").and_then(|value| value.parse::<i64>().ok()).filter(|id| *id > 0) else {
             return Response::not_found();
@@ -8599,7 +8672,11 @@ impl Shim {
                 .and_then(Result::ok);
         }
         let reference = scan.reference.clone();
-        let language = shim_media::lang_key(&self.account.external_audio_language());
+        let smart = smart.filter(|(wanted, _, _)| reference.as_ref().is_none_or(|probe|
+            !probe.audio.iter().any(|a| audio_language_key(&a.language) == *wanted)));
+        let language = smart.as_ref().map(|(lang, _, _)| lang.to_string())
+            .unwrap_or_else(|| audio_language_key(&self.account.external_audio_language()));
+        let mut best = None;
         let expected_codec = reference.as_ref().and_then(|probe| {
             probe.audio.iter().find(|track| track.default && track.decodable)
                 .or_else(|| probe.audio.iter().find(|track| track.decodable))
@@ -8658,8 +8735,7 @@ impl Shim {
                     None => continue,
                 }
             }
-            // Background work only fills the cache. Build player handles and rows on demand.
-            if background { continue; }
+            if background && smart.is_none() { continue; }
             let Some(probe) = scan.results.get(&url).and_then(Option::as_ref) else { continue };
             let duration_delta = reference.as_ref().filter(|p| p.duration_ms > 0 && probe.duration_ms > 0)
                 .map_or(u64::MAX, |p| p.duration_ms.abs_diff(probe.duration_ms));
@@ -8667,9 +8743,18 @@ impl Shim {
                 .filter(|(a, b)| a.fps > 0.0 && b.fps > 0.0)
                 .map(|(a, b)| (a.fps - b.fps).abs())
                 .filter(|d| d.is_finite());
+            if background {
+                for (ordinal, audio) in probe.audio.iter().enumerate() {
+                    let Some(rank) = smart_audio_rank(audio, &language, duration_delta, fps_delta) else { continue };
+                    if best.as_ref().is_none_or(|(prior, _, _, _)| rank > *prior) {
+                        best = Some((rank, url.clone(), ordinal, audio.clone()));
+                    }
+                }
+                continue;
+            }
             let info = shim_media::classify(source, None);
             for (ordinal, audio) in probe.audio.iter().enumerate() {
-                if !audio.decodable || (!language.is_empty() && shim_media::lang_key(&audio.language) != language) {
+                if !audio.decodable || (!language.is_empty() && audio_language_key(&audio.language) != language) {
                     continue;
                 }
                 let Some(handle) = plx_base::local_server::register_audio(plx_base::local_server::AudioSource {
@@ -8750,6 +8835,23 @@ impl Shim {
         }
         if background {
             scan.background_done = ranked.done && (scan.queue.is_empty() || !scan.inflight.is_empty());
+            if let Some((_, deadline, choice)) = smart {
+                scan.background_done = deadline || (ranked.done && !incomplete);
+                if scan.background_done {
+                    if let Some((_, url, ordinal, audio)) = best {
+                        if let Some(handle) = plx_base::local_server::register_audio(
+                            plx_base::local_server::AudioSource { part: part_path, url, track: ordinal as i32 }
+                        ) {
+                            *choice = Some(json!({
+                                "id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle),
+                                "index": handle, "streamType": 2, "codec": audio.codec,
+                                "samplingRate": audio.sample_rate, "channels": audio.channels,
+                                "language": audio.language, "languageCode": audio.language, "title": audio.title,
+                            }));
+                        }
+                    }
+                }
+            }
             if elapsed < Duration::from_millis(100) {
                 plx_base::eventlog::log(&format!("audio-prefetch: sources={} inflight={}", visited.len(), scan.inflight.len()));
             }
@@ -18521,6 +18623,73 @@ mod playback_regressions {
     static LIVE_AUDIO_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn smart_audio_prioritizes_compatible_dialogue() {
+        use crate::shim_probe::Audio;
+        let dts = Audio { language: "por".into(), codec: "dca".into(), channels: 6,
+            native: true, decodable: true, ..Default::default() };
+        let rank = |a: &Audio| smart_audio_rank(a, "pt", 30, Some(0.0));
+        assert_eq!(rank(&dts), rank(&Audio { language: "pt-BR".into(), ..dts.clone() }));
+        assert!(rank(&dts) > rank(&Audio { channels: 2, codec: "aac".into(), ..dts.clone() }));
+        assert!(rank(&dts) > rank(&Audio { native: false, codec: "truehd".into(), ..dts.clone() }));
+        assert!(rank(&Audio { language: "eng".into(), ..dts.clone() }).is_none());
+        assert!(rank(&Audio { title: "Director commentary".into(), ..dts.clone() }).is_none());
+        assert!(rank(&Audio { decodable: false, ..dts.clone() }).is_none());
+        assert!(smart_audio_rank(&dts, "pt", 3000, None).is_none());
+        assert!(smart_audio_rank(&dts, "pt", 0, Some(1.0)).is_none());
+    }
+
+    #[test]
+    fn smart_audio_selects_once_only_if_the_main_file_lacks_the_language() {
+        let _serial = LIVE_AUDIO_TEST.lock().unwrap();
+        let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config { store: Some(temp_test_store()), ..Config::default() }));
+        shim.bind_self();
+        let rk = shim.keys.key_of(&Ident::Title { type_: "movie".into(), id: "tt10101".into() });
+        let part = rk.0 * PART_STRIDE;
+        let urls = ["primary", "stereo", "surround"].map(|name| format!("https://audio.invalid/{name}.mkv"));
+        shim.probes.set_prober(Arc::new(|url, _| {
+            let surround = url.ends_with("surround.mkv");
+            Ok(crate::shim_probe::ProbeInfo {
+                duration_ms: 90_000, container: "mkv".into(),
+                audio: vec![crate::shim_probe::Audio {
+                    language: if url.ends_with("primary.mkv") { "eng" } else { "por" }.into(),
+                    codec: if surround { "dca" } else { "aac" }.into(),
+                    channels: if surround { 6 } else { 2 },
+                    native: true, decodable: true, ..Default::default()
+                }], ..Default::default()
+            })
+        }));
+        for url in &urls { shim.probes.probe(url).unwrap().unwrap(); }
+        shim.stream_state.streams.lock().unwrap().insert(rk, Arc::new(StreamSlot {
+            started: Instant::now(), state: Mutex::new(SlotState {
+                streams: urls.into_iter().map(|url| Stream { url: Some(url), ..Default::default() }).collect(),
+                done: true, ..Default::default()
+            }), cv: Condvar::new()
+        }));
+        let req = Request { method: "GET".into(), path: "/nuvio/alternate-audio".into(),
+            query: HashMap::from([("part".into(), part.to_string())]), headers: HashMap::new(), body: vec![] };
+        shim.audio_part.store(part, Ordering::Release);
+        let mut pick = None;
+        shim.scan_audio(&req, true, Some(("en", true, &mut pick)));
+        assert!(pick.is_none());
+        assert!(shim.account.set_external_audio_language("pt-BR".into()));
+        assert!(shim.account.set_smart_audio(true));
+        shim.audio_part.store(0, Ordering::Release);
+        shim.follow_audio_part(part, 7);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !shim.smart_audio.ready.load(Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let selected = shim.take_smart_audio(part, 7).expect("automatic selection");
+        assert_eq!(selected["codec"], "dca");
+        assert!(shim.take_smart_audio(part, 7).is_none());
+        shim.follow_audio_part(0, 0);
+        shim.follow_audio_part(part, 7);
+        shim.cancel_smart_audio();
+        assert!(shim.take_smart_audio(part, 7).is_none());
+        shim.follow_audio_part(0, 0);
+    }
+
+    #[test]
     fn alternate_audio_drains_parallel_queue_without_polling_or_waiting_for_slowest() {
         let _serial = LIVE_AUDIO_TEST.lock().unwrap();
         let shim = Arc::new(Shim::new(Arc::new(SlowStreamBackend), Config::default()));
@@ -18548,14 +18717,14 @@ mod playback_regressions {
             }), cv: Condvar::new()
         }));
         // Repeated frame notifications must start one scan with no menu requests.
-        for _ in 0..30 { shim.follow_audio_part(rk.0 * PART_STRIDE); }
+        for _ in 0..30 { shim.follow_audio_part(rk.0 * PART_STRIDE, 0); }
         let deadline = Instant::now() + Duration::from_secs(1);
         while completed.load(Ordering::Acquire) < 12 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(completed.load(Ordering::Acquire), 12);
         assert!(shim.alternate_audio_scan.lock().unwrap().last_poll.is_none());
-        shim.follow_audio_part(0);
+        shim.follow_audio_part(0, 0);
     }
 
     #[test]

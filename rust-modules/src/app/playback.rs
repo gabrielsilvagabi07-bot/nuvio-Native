@@ -1016,6 +1016,9 @@ pub(crate) fn commit_track(
     plx_media::route::refresh_track_subs(ps, meta.view());
     match commit {
         TrackCommit::Audio { carried, memo } => {
+            if let Some(handle) = super::nuvio::handle() {
+                handle.shim.cancel_smart_audio();
+            }
             if ps.attempt_view().backend() == Some(plx_media::player::attempt_view::Backend::Uri) {
                 if pa.uri_maps_track(ps, plx_playback_contract::TrackKind::Audio,
                     carried.sid) == Some(false)
@@ -4211,4 +4214,35 @@ mod extension_door_tests {
         let _ = plx_media::route::wait_resolve_workers_for_test(std::time::Duration::from_secs(5));
         plx_media::route::reset_player_control_for_test(&ps);
     }
+}
+
+pub(crate) fn apply_smart_audio(
+    ps: &mut plx_media::route::PlaybackSession,
+    pa: &mut plx_media::player::adapter::PlayerAdapter,
+    meta: &mut plx_data::stores::metadata::MetadataStore,
+    track: plx_plex::plex::Stream,
+) {
+    use plx_media::route;
+    if ps.attempt_view().backend() == Some(plx_media::player::attempt_view::Backend::Uri) {
+        return;
+    }
+    let sid = route::cur_sid(ps);
+    let rk = route::cur_rk(ps);
+    let Some(item) = meta.view().playing() else { return };
+    if !plx_plex::plex::same_item((item.sid, &item.rk), (sid, &rk)) { return; }
+    use plx_pmsshim::shim_pms::audio_language_key;
+    let wanted = audio_language_key(&track.language_code);
+    if wanted.is_empty() || item.audio.iter().any(|stream| {
+        stream.index < i64::from(plx_base::local_server::AUDIO_HANDLE_BASE)
+            && [&stream.lang_code, &stream.language_tag, &stream.lang].iter()
+                .any(|language| audio_language_key(language) == wanted)
+    }) { return; }
+    let id = track.id;
+    let ordinal = track.index as i32;
+    meta.run(plx_data::stores::metadata::MetadataCmd::AppendPlayingAudio { sid, rk, tracks: vec![track] });
+    let Some(item) = meta.view().playing() else { return };
+    let Some(stream) = item.audio.iter().find(|s| s.id == id) else { return };
+    let carried = route::CarriedAudio::from_stream(stream, ordinal);
+    let accepted = commit_track(ps, pa, meta, plx_appkit::track_menu::TrackCommit::Audio { carried, memo: None });
+    plx_base::eventlog::log(&format!("smart-audio: accepted={accepted}"));
 }

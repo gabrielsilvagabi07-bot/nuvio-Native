@@ -31,6 +31,7 @@ enum AddonId {
     /// the pull-cloud action sits above the per-addon switches.
     Sync,
     Row(usize),
+    SmartAudio,
     ExternalAudioLanguage,
     SourceFormat(usize),
     SourceTemplate,
@@ -53,6 +54,7 @@ impl FormId for AddonId {
         RowKey(match self {
             AddonId::Sync => 0,
             AddonId::Row(i) => *i as u32 + 1,
+            AddonId::SmartAudio => HOME_KEY_BASE - 38,
             AddonId::ExternalAudioLanguage => HOME_KEY_BASE - 1,
             AddonId::SourceFormat(index) => HOME_KEY_BASE - 10 - *index as u32,
             AddonId::SourceTemplate => HOME_KEY_BASE - 20,
@@ -88,6 +90,7 @@ enum AddonAction {
     ImdbPoster,
     WatchedPoster,
     HomeToggle(usize),
+    SmartAudio,
     ExternalAudioLanguage,
 }
 
@@ -182,7 +185,10 @@ fn addons_form(
         Row::new(plx_os::i18n::msg::settings_external_audio_language())
             .value(language)
             .detail(plx_os::i18n::msg::settings_external_audio_hint()),
-    ).disabled(pending);
+    ).disabled(pending)
+    .item(AddonId::SmartAudio, RowKind::Toggle, AddonAction::SmartAudio,
+        Row::new(msg::settings_external_audio_smart()).toggle(home.smart_audio)
+            .detail(msg::settings_external_audio_smart_hint())).disabled(pending);
     use plx_os::i18n::msg;
     let appearance = FormSection::new("")
         .item(AddonId::SourceColored, RowKind::Toggle, AddonAction::SourceColored,
@@ -274,6 +280,7 @@ impl LogicalState for AddonsState {
             w.str(&home.source_filter_pattern);
             w.bool(home.source_colored);
             w.bool(home.source_glass);
+            w.bool(home.smart_audio);
             w.str(&home.external_audio_language);
             w.u32(home.limit.map_or(u32::MAX, |limit| limit as u32));
             w.u32(home.rows.len() as u32);
@@ -480,6 +487,11 @@ impl AddonsPage {
                     }), fx);
                 }
             }
+            Some(AddonAction::SmartAudio) => {
+                if let Some(home) = &self.state.home {
+                    self.request_home_rows(Some(HomeRowsEdit::SmartAudio(!home.smart_audio)), fx);
+                }
+            }
             Some(AddonAction::ExternalAudioLanguage) => {
                 if let Some(home) = &self.state.home {
                     const LANGUAGES: &[&str] = &["", "pt", "en", "es", "fr", "it", "de", "ja", "ko", "zh", "hi", "ru", "ar"];
@@ -649,6 +661,7 @@ mod tests {
                 source_filter_pattern: String::new(),
                 source_colored: true,
                 source_glass: true,
+                smart_audio: false,
                 external_audio_language: String::new(),
                 limit: None,
                 rows: vec![("catalog".into(), "A catalog title".into(), true)],

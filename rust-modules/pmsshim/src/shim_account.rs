@@ -556,6 +556,17 @@ impl Account {
         })
     }
 
+    pub fn smart_audio(&self) -> bool {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+            .extra.get("smartAudio").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    pub fn set_smart_audio(&self, enabled: bool) -> bool {
+        self.update_extra(|extra| {
+            extra.insert("smartAudio".into(), Value::Bool(enabled));
+        })
+    }
+
     pub fn external_audio_language(&self) -> String {
         self.prefs.lock().unwrap_or_else(|e| e.into_inner())
             .extra.get("externalAudioLanguage").and_then(Value::as_str).unwrap_or("").to_owned()
@@ -1879,6 +1890,17 @@ mod tests {
         assert!(restored.source_appearance().1);
         assert!(restored.set_home_glass(true));
         assert!(open().home_glass());
+    }
+
+    #[test]
+    fn smart_audio_is_opt_in_and_survives_restart() {
+        let store = test_store();
+        let open = || Account::new(Some(store.clone()), None, "test");
+        assert!(!open().smart_audio());
+        assert!(open().set_smart_audio(true));
+        assert!(open().smart_audio());
+        assert!(open().set_smart_audio(false));
+        assert!(!open().smart_audio());
     }
 
     fn test_store() -> Arc<plx_nuvio_store::Store> {
