@@ -1090,11 +1090,23 @@ pub enum SubtitleFont {
     LgDisplay,
     #[serde(rename = "arimo")]
     Arimo,
+    #[serde(rename = "netflix_sans_medium")]
+    NetflixSansMedium,
 }
 
 impl SubtitleFont {
     /// Every face, in the order the subtitle style page's Font row steps through them.
-    pub const LADDER: [SubtitleFont; 3] = [SubtitleFont::Inter, SubtitleFont::LgDisplay, SubtitleFont::Arimo];
+    pub const LADDER: [SubtitleFont; Self::COUNT] = {
+        let mut fonts = [Self::Inter; Self::COUNT];
+        fonts[1] = Self::LgDisplay;
+        fonts[2] = Self::Arimo;
+        if Self::COUNT == 4 { fonts[Self::COUNT - 1] = Self::NetflixSansMedium; }
+        fonts
+    };
+    const COUNT: usize = match option_env!("NUVIO_NETFLIX_FONT") {
+        Some(path) if !path.is_empty() => 4,
+        _ => 3,
+    };
 
     /// An in-memory index back to a face (the live cell packs it): out of range is `Inter`, never a
     /// neighbouring face, for the reason [`SubtitleTone::from_index`] gives.

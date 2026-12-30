@@ -271,3 +271,4 @@ rust-modules/target*-store/
 
 # Local artifacts from earlier webOS builds.
 /build/
+/pkg/subfont-netflix-medium.otf

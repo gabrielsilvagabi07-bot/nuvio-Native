@@ -167,6 +167,7 @@ struct Readouts {
 fn font_readout(font: SubtitleFont) -> &'static str {
     match font {
         SubtitleFont::LgDisplay => plx_os::i18n::msg::settings_subtitle_style_font_lg_display_short(),
+        SubtitleFont::NetflixSansMedium => "Netflix Sans",
         font => plx_appkit::track_menu::subtitle_font_label(font),
     }
 }

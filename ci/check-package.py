@@ -1789,6 +1789,8 @@ for f in ("pkg/appfont.ttf", "pkg/appfont-bold.ttf", "pkg/appfont-cjk.ttf", "pkg
 # The subtitle Font choice's shipped face (SIL OFL 1.1, notices 2.3): the same gate, so a stand-in
 # under a subfont-*.ttf name cannot ship either.
 SUBTITLE_FONTS = {"pkg/subfont-arimo-bold.ttf": "Arimo"}
+if (ROOT / "pkg/subfont-netflix-medium.otf").is_file():
+    SUBTITLE_FONTS["pkg/subfont-netflix-medium.otf"] = "Netflix Sans Med"
 for f, want in SUBTITLE_FONTS.items():
     fam = font_family(ROOT / f)
     check(fam == want, f"{f} family={fam!r} is the shipped {want!r}")
@@ -1930,7 +1932,7 @@ expected = {
     "public-roots.pem",
     # The subtitle Font choice's shipped face with its licence, and the Subtitle style page's sample
     # scenes: without them Arimo silently draws as Inter and the page shows its plain ground.
-    "subfont-arimo-bold.ttf", "OFL-subtitle-fonts.txt", "subscene-day.jpg", "subscene-night.jpg", "subscene-dusk.jpg",
+    *(Path(f).name for f in SUBTITLE_FONTS), "OFL-subtitle-fonts.txt", "subscene-day.jpg", "subscene-night.jpg", "subscene-dusk.jpg",
     "THIRD-PARTY-NOTICES.md", "LICENSE", "LICENSING.md", "TRADEMARKS.md", *NEEDED_LICENCES,
 }
 if IS_STORE:

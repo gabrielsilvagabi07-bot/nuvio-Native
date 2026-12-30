@@ -877,7 +877,8 @@ TELEMETRY_CFG  = $(shell printf '%s|%s|%s|%s%s' '$(PLX_SENTRY_DSN)' '$(PLX_POSTH
 # byte-for-byte what it always was. `+rc:<n>` is the same argument for a release candidate: the
 # number is what `ci/check-package.py` grades the binary's `X.Y.Z-rc.<n>` against, and an rc.1 and
 # an rc.2 of one tree must not share a link.
-RUST_CFG       = features:$(RUST_FEATFLAGS)$(if $(filter-out release,$(ARM_PROFILE)),+profile:$(ARM_PROFILE),)$(if $(SYMBOLS),+symbols,)$(if $(filter 1,$(STORE)),,$(if $(filter nightly,$(FLAVOR)),+nightly:$(PLX_NIGHTLY_DATE),))$(if $(PLX_RC),+rc:$(PLX_RC),)$(if $(filter 1,$(STORE)),+store,)+tel:$(TELEMETRY_CFG)
+export NUVIO_NETFLIX_FONT := $(wildcard pkg/subfont-netflix-medium.otf)
+RUST_CFG       = $(if $(NUVIO_NETFLIX_FONT),netflix+)features:$(RUST_FEATFLAGS)$(if $(filter-out release,$(ARM_PROFILE)),+profile:$(ARM_PROFILE),)$(if $(SYMBOLS),+symbols,)$(if $(filter 1,$(STORE)),,$(if $(filter nightly,$(FLAVOR)),+nightly:$(PLX_NIGHTLY_DATE),))$(if $(PLX_RC),+rc:$(PLX_RC),)$(if $(filter 1,$(STORE)),+store,)+tel:$(TELEMETRY_CFG)
 # Handled by $(shell) during PARSING, and by DELETING the output rather than by timestamps.
 # Both choices are load-bearing, and both were arrived at by measuring the failures:
 #   * A rule cannot do it. macOS ships GNU make 3.81, which decides whether a target is up to date
@@ -1406,7 +1407,7 @@ LAB_FILES = $(if $(LAB),pkg/lab.json,)
 # NuvioNative's roots-mode fallback trust store for the public Stremio addon CDNs and the Nuvio
 # account backend, whose issuers a 2020 webOS television firmware predates. Upstream dropped the
 # file, and without it those HTTPS fetches fail on the TV, so it stays in the package payload.
-SUBTITLE_FONTS = pkg/subfont-arimo-bold.ttf pkg/OFL-subtitle-fonts.txt
+SUBTITLE_FONTS = $(NUVIO_NETFLIX_FONT) pkg/subfont-arimo-bold.ttf pkg/OFL-subtitle-fonts.txt
 SUBTITLE_SCENES = pkg/subscene-day.jpg pkg/subscene-night.jpg pkg/subscene-dusk.jpg
 APP_FILES = pkg/plxnative $(SENTRY_HANDLER) $(APPINFO) $(ICONS) pkg/splash.png \
             pkg/appfont.ttf pkg/appfont-bold.ttf pkg/appfont-cjk.ttf pkg/appfont-emoji.ttf pkg/OFL.txt \

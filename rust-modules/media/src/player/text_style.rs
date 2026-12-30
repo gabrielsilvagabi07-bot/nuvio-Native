@@ -348,6 +348,15 @@ impl FontFace {
                 cap_em: 711.0 / 1000.0,
                 drawn: None,
             },
+            SubtitleFont::NetflixSansMedium => FontFace {
+                family: "Netflix Sans Med",
+                bold: false,
+                files: FaceFiles::Bundled(&["subfont-netflix-medium.otf"]),
+                win_em: 1.277,
+                win_descent_em: 0.262,
+                cap_em: 0.696,
+                drawn: Some(Drawn::named(&[], false)),
+            },
             SubtitleFont::Arimo => FontFace {
                 family: "Arimo",
                 bold: true,
@@ -1267,7 +1276,14 @@ mod tests {
             };
             for code in manifest["buckets"]["inter"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()) {
                 let name = plx_plex::plex::languages::label(code);
-                assert!(name.chars().all(|c| c.is_whitespace() || coverage.contains(c as u32)), "{font:?} lacks a letter of {code}'s name {name:?}");
+                // The optional Medium face relies on Inter for missing glyphs such as
+                // the modifier apostrophe in Guarani. Portuguese must work unaided.
+                let optional = font == SubtitleFont::NetflixSansMedium;
+                if optional && code == "pt" {
+                    assert!("Português ÁÉÍÓÚ àâãêôõ çÇ".chars().all(|c| coverage.contains(c as u32)));
+                }
+                assert!(name.chars().all(|c| c.is_whitespace() || coverage.contains(c as u32)
+                    || (optional && code != "pt" && plx_base::fontcov::shipped("appfont-bold.ttf").as_ref().unwrap().contains(c as u32))), "{font:?} lacks a letter of {code}'s name {name:?}");
             }
             assert_eq!(face.letters(None), Some(Drawn::of_coverage(coverage)), "{font:?}");
         }

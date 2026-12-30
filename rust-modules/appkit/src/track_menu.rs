@@ -2700,6 +2700,7 @@ pub fn subtitle_font_label(font: SubtitleFont) -> &'static str {
         SubtitleFont::Inter => msg::settings_subtitle_style_font_inter(),
         SubtitleFont::LgDisplay => msg::settings_subtitle_style_font_lg_display(),
         SubtitleFont::Arimo => msg::settings_subtitle_style_font_arimo(),
+        SubtitleFont::NetflixSansMedium => "Netflix Sans Medium",
     }
 }
 
@@ -6449,8 +6450,10 @@ mod style_page_tests {
         focus_id(&mut menu, TrackRow::OpenField(StyleField::Font));
         menu.on_ok(store.view());
         let note = plx_os::i18n::msg::widgets_tracks_style_font_fallback("Arabic");
-        let details: Vec<String> = (0..3).map(|i| row_of(&menu, TrackRow::Choice(StyleField::Font, i)).detail.clone()).collect();
-        assert_eq!(details, [note.clone(), String::new(), note], "Inter, LG Display, Arimo");
+        let details: Vec<String> = (0..SubtitleFont::LADDER.len()).map(|i| row_of(&menu, TrackRow::Choice(StyleField::Font, i)).detail.clone()).collect();
+        let mut expected = vec![note.clone(), String::new(), note.clone()];
+        if SubtitleFont::LADDER.contains(&SubtitleFont::NetflixSansMedium) { expected.push(note); }
+        assert_eq!(details, expected);
         teardown(&ps);
     }
 
