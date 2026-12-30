@@ -363,6 +363,8 @@ fn probe_detail_backdrop(item: &PmsMovie) {
 }
 
 struct Backdrop {
+    // Fork Nuvio: reuse one cover field across focus changes.
+    liquid: plx_ui::tex::liquid::Field,
     wash: AmbientWash,
     grid_target: [[f32; 4]; 4],
     art: Spring,
@@ -408,6 +410,7 @@ impl Backdrop {
     fn new() -> Self {
         Self {
             wash: AmbientWash::flat(theme::SURFACE_APP),
+            liquid: Default::default(),
             grid_target: [theme::SURFACE_APP; 4],
             art: Spring::at(0.0),
             outgoing_art: Spring::at(0.0),
@@ -567,6 +570,8 @@ impl Backdrop {
         }
         // Resident art follows every focus edge, including key repeats. Only
         // synthetic metadata colours use the old dwell when art is unavailable.
+        // Fork Nuvio: key geometry by title so a return to the card does not flicker.
+        self.liquid.update(grid_item.map(|m| (m.sid, &m.rk)), palette);
         if let Some(colors) = palette {
             self.grid_target = AmbientWash::keyed(colors, [0.52, 0.48, 0.22, 0.26]);
             self.wash.jump(wash_corners(hero.map(|h| h.item), self.grid_target, snap));
@@ -619,7 +624,7 @@ impl Backdrop {
         }
         p.cached_ground(
             self.ground_key(env, flip, scrim, rests),
-            &[self.tex.0, self.outgoing_tex.0],
+            &[self.tex.0, self.outgoing_tex.0, self.liquid.texture()],
             Rect::FULL,
             |q| self.paint(q, env, flip, scrim),
         );
@@ -675,6 +680,7 @@ impl Backdrop {
         }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.wash.paint_bits().hash(&mut h);
+        self.liquid.key().hash(&mut h);
         for (id, w, h_px) in [self.tex, self.outgoing_tex] {
             (id, w.to_bits(), h_px.to_bits()).hash(&mut h);
         }
@@ -700,11 +706,14 @@ impl Backdrop {
         let art_a = if held { incoming_a.max(outgoing_a) } else { incoming_a };
         let wash = !wash_hidden(env.sp, art_a, flipping.then_some(outgoing_a))
             && !self.wash.is_flat(theme::SURFACE_APP, AmbientWash::FLAT_EPS);
-        let art_in_ground = wash && !flipping && !held && env.sp < HERO_ART_CULL;
+        let art_in_ground = (self.liquid.texture() == 0 || env.sp <= 0.45) && wash && !flipping && !held && env.sp < HERO_ART_CULL;
         // Fork Nuvio: keep the old fork's four-corner gradient under the Home shelves —
         // flatten only when all corners really are one colour, not merely past the grid cull.
         let flat = env.sp >= HERO_ART_CULL && self.wash.is_uniform(AmbientWash::FLAT_EPS);
-        let ink_in_ground = wash
+        // Fork Nuvio: crossfade only during the hero dive, then replace the wash in one draw.
+        let field = self.liquid.texture();
+        let strength = ((env.sp - 0.45) / 0.54).clamp(0.0, 1.0);
+        let ink_in_ground = (field == 0 || strength < 1.0) && wash
             && if flat {
                 self.wash.draw_flat_ground(p, Rect::FULL);
                 false
@@ -720,6 +729,9 @@ impl Backdrop {
                 )
             };
 
+        if field != 0 && strength > 0.0 {
+            p.tex(field, Rect::FULL, 0.0, [1.0, 1.0, 1.0, strength]);
+        }
         if !art_in_ground && env.sp < HERO_ART_CULL {
             if flipping {
                 backdrop_art(p, self.outgoing_tex, env.sp, 0.0, outgoing_a);

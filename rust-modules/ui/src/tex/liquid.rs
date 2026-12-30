@@ -1,0 +1,171 @@
+//! Small, bilinearly sampled Home field. Only rebuild on a new title or decoded palette.
+use super::Palette;
+use std::hash::{BuildHasher, Hash, RandomState};
+
+const W: usize = 160;
+const H: usize = 90;
+
+#[derive(Default)]
+pub struct Field {
+    random: RandomState,
+    active: Option<(u64, Palette)>,
+    tex: u32,
+    pixels: Vec<u8>,
+}
+
+impl Field {
+    pub fn key(&self) -> Option<u64> {
+        self.active.map(|(seed, _)| seed)
+    }
+
+    pub fn texture(&self) -> u32 {
+        if self.active.is_some() {
+            self.tex
+        } else {
+            0
+        }
+    }
+
+    pub fn update(&mut self, title: impl Hash, colors: Option<Palette>) {
+        let Some(colors) = colors else {
+            self.active = None;
+            return;
+        };
+        let seed = self.random.hash_one(title);
+        if self.active == Some((seed, colors)) {
+            return;
+        }
+        self.pixels.resize(W * H * 4, 0);
+        paint(seed, colors, &mut self.pixels);
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            self.tex =
+                plx_gfx::gfx::upload_rgba(self.tex, W as i32, H as i32, self.pixels.as_ptr());
+        }
+        self.active = Some((seed, colors));
+    }
+}
+
+impl Drop for Field {
+    fn drop(&mut self) {
+        if self.tex != 0 {
+            plx_gfx::gfx::delete_tex(self.tex);
+        }
+    }
+}
+
+fn paint(seed: u64, mut colors: Palette, pixels: &mut [u8]) {
+    // RandomState provides one stable composition per title for the lifetime of Home.
+    let n = |shift: u32| ((seed >> shift) & 255) as f32 / 255.0;
+    let style = (seed % 5).min(3);
+    colors.rotate_left(((seed >> 4) & 3) as usize);
+    let centers = [(0.17, 0.20), (0.78, 0.16), (0.81, 0.76), (0.24, 0.83)];
+    let mut points = [(0., 0.); 4];
+    for (i, (x, y)) in centers.into_iter().enumerate() {
+        points[i] = (
+            x + 0.35 * (n(6 + i as u32 * 7) - 0.5),
+            y + 0.4 * (n(29 + i as u32 * 7) - 0.5),
+        );
+    }
+    // Lift dark artwork gently while keeping monochrome covers neutral.
+    for c in &mut colors {
+        let avg = (c[0] + c[1] + c[2]) / 3.;
+        for v in c {
+            *v = (0.065 + 0.53 * avg + 0.94 * (*v - avg)).clamp(0.035, 0.68);
+        }
+    }
+    let bend = 0.38 + 0.55 * n(40);
+    let offset = 0.43 + 0.34 * n(55);
+    for x in 0..W {
+        let u = x as f32 / (W - 1) as f32;
+        let curve = offset + bend * (0.6 - u) + 0.11 * (5.5 * u + 4.0 * n(18)).sin();
+        for y in 0..H {
+            let v = y as f32 / (H - 1) as f32;
+            let t = if seed & 128 == 0 { v } else { 1. - v };
+            let d = t - curve;
+            let wave = d + (u - 0.55) * (u - 0.55) * 1.35 - 0.16;
+            let glass = style == 3;
+            let shift = if glass {
+                0.16 * d / (0.025 + d.abs())
+            } else {
+                0.
+            };
+            let mut rgb = [0.; 3];
+            let mut sum = 0.;
+            for (i, (a, b)) in points.iter().copied().enumerate() {
+                let dx = u - a + shift;
+                let dy = t - b
+                    + shift
+                    + if style == 1 {
+                        0.53 * (curve - offset)
+                    } else {
+                        0.
+                    };
+                let r = dx * dx + dy * dy + if style == 0 { 0.48 } else { 0.14 };
+                let weight = 1. / (r * r);
+                sum += weight;
+                for (channel, val) in rgb.iter_mut().zip(colors[i]) {
+                    *channel += val * weight;
+                }
+            }
+            let edge = |dist: f32, width: f32| width * width / (width * width + dist * dist);
+            let rim = if glass {
+                edge(d, 0.021) + 0.66 * edge(wave, 0.017)
+            } else {
+                0.
+            };
+            let shade = match style {
+                0 => 0.56 + 0.26 * u + 0.18 * t,
+                1 => 0.66 + 0.41 * edge(d, 0.33),
+                2 => 0.32 + 1.25 * ((u - 0.3 - 0.3 * n(40)).powi(2) + (t - offset).powi(2)),
+                _ => 0.41 + 0.62 * edge(d - 0.07, 0.08) + 0.88 * rim,
+            } * (0.64 + 0.36 * u + (n(16) - 0.5) * (u - 0.5) * 0.34)
+                * (1. - 0.39 * v * v);
+            let idx = (y * W + x) * 4;
+            for (out, c) in pixels[idx..idx + 3].iter_mut().zip(rgb) {
+                *out = ((c / sum * shade + rim * rim * 0.16 * u).min(0.67) * 255.).round() as u8;
+            }
+            pixels[idx + 3] = 255;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_finishes_vary_and_keep_neutrals_neutral() {
+        let render = |seed| {
+            let mut p = vec![0; W * H * 4];
+            paint(seed, [[0.6; 3]; 4], &mut p);
+            assert!(p
+                .chunks_exact(4)
+                .all(|c| c[0] == c[1] && c[1] == c[2] && c[2] <= 171 && c[3] == 255));
+            assert!(p.chunks_exact(4).any(|c| c[0] != p[0]));
+            p
+        };
+        let frames: Vec<_> = (0..4).map(render).collect();
+        for (i, f) in frames.iter().enumerate() {
+            assert!(!frames[..i].contains(f));
+            assert_ne!(*f, render(i as u64 + 5 * 123456789));
+        }
+    }
+
+    #[test]
+    fn revisiting_reproduces_the_same_field_and_new_art_recolors_it() {
+        let mut field = Field::default();
+        let red = Some([[1., 0., 0.]; 4]);
+        field.update("one", red);
+        let first = field.pixels.clone();
+        field.update("two", red);
+        assert_ne!(field.pixels, first);
+        field.update("one", red);
+        assert_eq!(field.pixels, first);
+        field.update("one", Some([[0., 0., 1.]; 4]));
+        assert!(field.pixels[2] > field.pixels[0]);
+        field.update("missing", None);
+        assert_eq!(field.key(), None);
+        assert_eq!(field.texture(), 0);
+    }
+}

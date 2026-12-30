@@ -763,6 +763,8 @@ pub struct Resident {
 
 // A stratified 12x12 sample at upload time, never a GPU readback. Give
 // chromatic midtones more weight than lettering and letterbox bars.
+// Fork Nuvio: retain local hues for the procedural Home field.
+pub mod liquid;
 type Palette = [[f32; 3]; 4];
 fn cover_palette(d: &Decoded) -> Option<Palette> {
     let (w, h) = (usize::from(d.w), usize::from(d.h));
@@ -791,7 +793,7 @@ fn cover_palette(d: &Decoded) -> Option<Palette> {
         sums.iter().map(|s| s[c]).sum::<u32>() as f32 / total as f32);
     Some(std::array::from_fn(|k| std::array::from_fn(|c| {
         let local = if weights[k] == 0 { mean[c] } else { sums[k][c] as f32 / weights[k] as f32 };
-        (0.55 * mean[c] + 0.45 * local) / 255.0
+        (0.10 * mean[c] + 0.90 * local) / 255.0
     })))
 }
 
