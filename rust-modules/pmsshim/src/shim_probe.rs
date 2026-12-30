@@ -1009,7 +1009,16 @@ fn trim(g: &mut HashMap<String, (Instant, Result<ProbeInfo, String>)>, now: Inst
 
 /// Why this probed stream cannot direct-play, or `None` when it can.
 pub fn refusal(p: &ProbeInfo) -> Option<String> {
+    refusal_for(p, plx_os::devcaps::dv::capability())
+}
+
+fn refusal_for(p: &ProbeInfo, capability: plx_os::devcaps::dv::DvCapability) -> Option<String> {
     let Some(v) = &p.video else { return Some("This stream has no video track.".into()) };
+    if matches!(capability, plx_os::devcaps::dv::DvCapability::Unsupported)
+        && v.dovi.as_ref().is_some_and(|dv| dv.profile == 5 && dv.bl_compat == 0)
+    {
+        return Some("Dolby Vision P5 incompatível com esta TV. Escolha outra fonte HDR10 ou SDR.".into());
+    }
     if !p.video_decodable {
         return Some(format!("This TV cannot play {} video.", v.codec.to_uppercase()));
     }
@@ -1789,6 +1798,19 @@ mod tests {
             subtitles: vec![Sub { codec: "subrip".into(), language: "eng".into(), ..Default::default() }],
             chapters: Vec::new(),
         }
+    }
+
+    #[test]
+    fn dolby_vision_unsupported_p5_only() {
+        use plx_os::devcaps::dv::DvCapability::*;
+        let mut p = p7(0);
+        p.video.as_mut().unwrap().dovi.as_mut().unwrap().profile = 5;
+        assert!(refusal_for(&p, Unsupported).unwrap().contains("P5"));
+        assert!(refusal_for(&p, Supported).is_none());
+        assert!(refusal_for(&p, Unknown).is_none());
+        let mut hdr = p7(1);
+        hdr.video.as_mut().unwrap().dovi.as_mut().unwrap().profile = 8;
+        assert!(refusal_for(&hdr, Unsupported).is_none());
     }
 
     #[test]

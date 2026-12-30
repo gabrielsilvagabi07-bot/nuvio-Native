@@ -2653,6 +2653,15 @@ pub(super) fn build_stream(off: &plx_base::task::OffFrame, rk: &str, part: &str,
                 ));
             }
             if let Some(why) = dv.refusal() {
+                if let Some(mc) = nuvio_decision.as_ref().filter(|_| no_video_copy && !env.preview) {
+                    // The local shim has no video transcoder. Never demux its XML acknowledgement.
+                    plan.sess.clear();
+                    plan.verdict = Some(PlayVerdict::Server(
+                        format!("Dolby Vision P{} incompatível com esta TV. Escolha outra fonte HDR10 ou SDR.", dovi.profile),
+                        DecisionCodes::of(mc),
+                    ));
+                    return plan;
+                }
                 // Worth a line of its own: from the outside this looks like a 4K HEVC file with a normal
                 // audio track being sent to the transcoder for no reason, and the DOVI fields that
                 // explain it are not in any other log line. `ff.rs` logs the demuxer's own reading of the

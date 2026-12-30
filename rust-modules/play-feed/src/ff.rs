@@ -8304,17 +8304,20 @@ pub fn demux(
                             let index = nth_audio_stream(input.fmt, source.track)?;
                             Some((input, index))
                         });
-                    if opened.is_none() {
+                    if opened.is_none() && audio_stream_matching(fmt, &acodec).is_none() {
                         session.media().publish(DemuxEffect::FailFault(DemuxFault::OpenInputFailed));
                         avformat_close_input(&mut fmt);
                         free_avio(avio);
                         break;
                     }
+                    if opened.is_none() {
+                        media.record("ff: external audio unavailable, retaining codec-compatible internal audio");
+                    }
                     opened
                 } else { None };
                 let ai = if let Some((_, index)) = &donor {
                     *index
-                } else if want_aidx >= 0 {
+                } else if (0..plx_base::local_server::AUDIO_HANDLE_BASE).contains(&want_aidx) {
                     nth_audio_stream(fmt, want_aidx).unwrap_or_else(|| {
                         av_find_best_stream(
                             fmt,
@@ -9019,7 +9022,9 @@ pub fn demux(
                             );
                             let position = seek_ns.max(0);
                             // A stored manual offset takes precedence over automatic alignment.
-                            let can_sample = reference_index >= 0 && donor_clock == donor_origin;
+                            // On resume the donor is still at zero. Sampling it against a
+                            // mid-film reference would scan unrelated packets before the first frame.
+                            let can_sample = position == 0 && reference_index >= 0 && donor_clock == donor_origin;
                             let answer = if can_sample {
                                 session.media().record("ff: measuring external audio before playback");
                                 ff_donor_sync::measure(
@@ -9295,9 +9300,13 @@ pub fn demux(
                         // Backward video seeks land on a keyframe, sometimes many seconds
                         // before the requested position. Anchor the donor to that actual frame.
                         if seek_donor_on_video && pts >= 0 {
+                            // Matroska cues normally index video, not each alternate audio track.
+                            let video = av_find_best_stream(audio_fmt, AVMEDIA_TYPE_VIDEO, -1, -1, std::ptr::null_mut(), 0);
+                            let anchor = if video >= 0 { video } else { ai };
+                            let stream = *(*audio_fmt).streams.add(anchor as usize);
                             let target = av_rescale_q(pts.saturating_add(donor_clock).max(donor_origin),
-                                NS_TB, stream_time_base(ast));
-                            if av_seek_frame(audio_fmt, ai, target, AVSEEK_FLAG_BACKWARD) < 0 {
+                                NS_TB, stream_time_base(stream));
+                            if av_seek_frame(audio_fmt, anchor, target, AVSEEK_FLAG_BACKWARD) < 0 {
                                 session.media().publish(DemuxEffect::IoFailed);
                                 break;
                             }

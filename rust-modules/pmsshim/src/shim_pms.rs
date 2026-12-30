@@ -8600,7 +8600,7 @@ impl Shim {
             } else { String::new() };
             let started = Instant::now();
             // Revisit only for late addons or permits held by the previous episode.
-            for _ in 0..20 {
+            for _ in 0..80 {
                 if shim.audio_part.load(Ordering::Acquire) != part { break; }
                 let smart = !preferred.is_empty() && generation == shim.smart_audio.generation.load(Ordering::Acquire);
                 let deadline = started.elapsed() >= Duration::from_secs(5);
@@ -8780,6 +8780,9 @@ impl Shim {
         if let Some(shim) = self.me.get().and_then(std::sync::Weak::upgrade) {
             // Interleave providers so a long list of slow redirects cannot take all
             // worker slots indefinitely. Keep the video playback network budget intact.
+            if smart.as_ref().is_some_and(|(_, deadline, _)| *deadline && best.is_some()) {
+                pending.clear();
+            }
             pending.sort_by_key(|(priority, count, _)| (*count, *priority));
             // Polls collect batches and refresh priorities. Workers drain the shared
             // queue independently, without a UI round trip per source.
@@ -8836,12 +8839,19 @@ impl Shim {
         if background {
             scan.background_done = ranked.done && (scan.queue.is_empty() || !scan.inflight.is_empty());
             if let Some((_, deadline, choice)) = smart {
-                scan.background_done = deadline || (ranked.done && !incomplete);
+                // Five seconds is the ranking window, not a timeout for late providers.
+                scan.background_done = (deadline && best.is_some()) || (ranked.done && !incomplete) || expired;
+                if scan.background_done && best.is_none() {
+                    plx_base::eventlog::log(&format!("smart-audio: no compatible track checked={} reference={} expired={expired}", scan.results.len(), reference.is_some()));
+                }
                 if scan.background_done {
                     if let Some((_, url, ordinal, audio)) = best {
                         if let Some(handle) = plx_base::local_server::register_audio(
                             plx_base::local_server::AudioSource { part: part_path, url, track: ordinal as i32 }
                         ) {
+                            // Let current probes finish but free the connection budget for playback.
+                            // Opening the manual menu rebuilds the queue from cached results.
+                            scan.queue.clear();
                             *choice = Some(json!({
                                 "id": plx_base::local_server::AUDIO_STREAM_ID_OFFSET + i64::from(handle),
                                 "index": handle, "streamType": 2, "codec": audio.codec,
@@ -12480,7 +12490,7 @@ impl Shim {
                 // A viewer pressing Play on a channel is asking for the channel, not for that one
                 // rendition; when the leading stream cannot be opened at all, play the best one
                 // that can (see `playable_fallback`).
-                let Some((position, fallback)) = self.playable_fallback(rk, index) else {
+                let Some((position, fallback)) = self.playable_fallback(rk, index, None) else {
                     return refuse(format!(
                         "This stream could not be opened ({e}). Pick another stream."
                     ));
@@ -12498,7 +12508,10 @@ impl Shim {
                     // what the fallback exists for (it only fired on probe errors, so a
                     // decodable-probe-but-unplayable leader refused the whole title).
                     // `playable_fallback` still honours a viewer's explicit pick.
-                    let Some((position, fallback)) = self.playable_fallback(rk, index) else {
+                    let movie_ms = p.video.as_ref().and_then(|v| v.dovi.as_ref())
+                        .filter(|dv| dv.profile == 5 && p.duration_ms > 0)
+                        .map(|_| p.duration_ms);
+                    let Some((position, fallback)) = self.playable_fallback(rk, index, movie_ms) else {
                         return refuse(why);
                     };
                     plx_base::eventlog::log(&format!(
@@ -12572,7 +12585,7 @@ impl Shim {
     /// merely opens can be a clip. A channel is played as the channel: an open-ended playlist
     /// (the probe's HLS `duration_ms` is `0`) is preferred, and a finite candidate is only used
     /// when no live one opens.
-    fn playable_fallback(&self, rk: RatingKey, failed: usize) -> Option<(usize, Value)> {
+    fn playable_fallback(&self, rk: RatingKey, failed: usize, movie_ms: Option<i64>) -> Option<(usize, Value)> {
         if self.selected_stream(rk) == Some(failed) {
             return None;
         }
@@ -12596,6 +12609,10 @@ impl Shim {
             if crate::shim_probe::refusal(&probe).is_some() {
                 continue;
             }
+            // For known-length DV films, skip clips, live streams and different cuts.
+            if movie_ms.is_some_and(|ms| probe.duration_ms <= 0 || ms.abs_diff(probe.duration_ms) > 2_000) {
+                continue;
+            }
             // The HLS demuxer's contract, called rather than copied: the local h264+aac
             // spelling silently rejected every HEVC/AC-3/E-AC-3 live candidate the demuxer
             // accepts, so the walk skipped the channel for a finite clip or a refusal.
@@ -12609,6 +12626,9 @@ impl Shim {
                 if probe.duration_ms <= 0 {
                     return Some((here, row));
                 }
+            }
+            if movie_ms.is_some() {
+                return Some((here, row));
             }
             if finite.is_none() {
                 finite = Some((here, row));
@@ -14514,6 +14534,7 @@ impl Shim {
             (_, ["playQueues", id]) => self.play_queue_window(req, id),
             (_, ["video", ":", "transcode", "universal", "decision"]) => self.decision(req),
             (_, ["video", ":", "transcode", "universal", "start", ..])
+            | (_, ["video", ":", "transcode", "universal", "start.mkv"])
             | (_, ["video", ":", "transcode", "universal", "start.m3u8"]) => Response::bytes(
                 404,
                 "text/plain",
