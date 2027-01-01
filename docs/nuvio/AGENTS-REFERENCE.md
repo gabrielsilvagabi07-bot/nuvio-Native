@@ -106,8 +106,7 @@ danger and target-dir traps. Fork-specific residue:
 - `tests/nuvio-fork-scenes.json` — reproducible host-loop scenes for fork behavior with pass
   evidence, regression signature and the honest-scope list of unpinned behavior. Start here when
   confirming a regression.
-- `HANDOFF.md` — delivery history and known limitations; opens with current status, below is the
-  2026-10-10 snapshot.
+- `HANDOFF.md` — active repository, module map, test package and source branches, followed by historical snapshots.
 - `MERGE-AUDIT.md` — CURRENT merge only: conflicts, regressions, non-commentable fork edits and
   cherry-picked upstream commits. Rotate it to `MERGE-AUDIT-HISTORY.md` at the next merge, under
   `## <previous upstream merge point>..<new upstream head> — <date>..<date>` plus the landing

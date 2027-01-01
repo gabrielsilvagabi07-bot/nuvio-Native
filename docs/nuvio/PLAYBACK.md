@@ -348,6 +348,11 @@ See `VALIDATION.md` for the stable install's final checks.
 
 ## Current tree
 
+For this fork see the [0.4.6 playback changes](release-notes/v0.4.6.md) and
+[device test plan](../diagnostico-native-0.4.md). Test automatic and manual selection separately.
+
+## Historical playback verification of the upstream fork
+
 The contracts above still describe the shipped path. The current upstream merge point and its gate
 results are recorded in `MERGE-AUDIT.md`; earlier gate counts are dated snapshots in
 `VALIDATION.md` and `HANDOFF.md`. The current stable release is v0.1.7. The locally built stable

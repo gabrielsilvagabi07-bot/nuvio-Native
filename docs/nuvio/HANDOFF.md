@@ -1,6 +1,74 @@
-# Nuvio Native handoff
+# Nuvio Native · guia de continuidade
 
 ## Current status
+
+A versão de teste **0.4.6** é um aplicativo ARM para LG webOS, com o identificador
+`com.nuvionative.app`. O repositório de trabalho é
+[gabrielsilvagabi07-bot/nuvio-Native](https://github.com/gabrielsilvagabi07-bot/nuvio-Native).
+Rofocale11 é uma referência externa. Confira o remoto antes de publicar.
+
+| Para quê | Onde consultar |
+| --- | --- |
+| Continuar o desenvolvimento | [nuvio-native](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/nuvio-native), branch padrão |
+| Reproduzir a base do pacote | [source/0.4.6](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/source/0.4.6) · [ZIP](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/archive/refs/heads/source/0.4.6.zip) |
+| Instalar manualmente | [IPK da 0.4.6](https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/e2953d8e0872f5191854380b9ba702275acf0ccc/com.nuvionative.app_0.4.6_arm.ipk) · [SHA256SUMS](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/blob/test/nuvio-native-0.4.6-ipk/SHA256SUMS) |
+| Conferir o canal estável | [webos-updates](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/webos-updates) · conferir `manifest.json` e `apps.json` antes de afirmar qual versão a TV oferece |
+| Entender a versão | [Mudanças](release-notes/v0.4.6.md) · [Auditoria](release-audits/v0.4.6.md) · [Diagnóstico e pendências](../diagnostico-native-0.4.md) |
+
+O ZIP da versão congela o código usado no build. Para a documentação atualizada, abra
+[este guia na branch padrão](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/blob/nuvio-native/docs/nuvio/HANDOFF.md).
+O ZIP não incorpora o conteúdo do submódulo externo `store/` nem a fonte opcional.
+O pacote ARM de teste foi gerado sem precisar inicializar esse submódulo.
+
+### Primeiros passos
+
+1. Leia [as regras deste fork](AGENTS.md) e o `AGENTS.md` do módulo. Confira
+   `git status -sb`, `git remote get-url origin` e `git ls-remote --symref origin HEAD`.
+   Use a branch de código. As branches de instalação e catálogo contêm artefatos.
+2. Confira a versão em `pkg/appinfo.json`, `ipkroot/ctl/control`, `rust-modules/Cargo.toml`
+   e na entrada `plxnative-modules` de `rust-modules/Cargo.lock`. O histórico inclui
+   documentos de outros projetos com numeração própria.
+3. Veja [arquitetura](ARCHITECTURE.md), [funcionalidades](FEATURE.md) e
+   [reprodução](PLAYBACK.md). Para Android TV, comece pelo [guia de portabilidade](../android-tv/LEIA-ME-Android.md).
+   As capturas de 0.3.9 são referências visuais. Este pacote é para webOS.
+
+### Onde mexer
+
+Caminhos relativos a `rust-modules/`. Pesquise pelos símbolos para acompanhar mudanças de linha.
+
+| Área | Entrada no código | Comportamento a preservar |
+| --- | --- | --- |
+| Início e capas | `src/app/adapters/poster/`, `ui/src/tex/liquid.rs` | Respeitar capas horizontais indicadas pelo catálogo. Preservar a paleta visível ao mudar o foco. [Liquid Glass](liquid-home/README.md) ligado é exclusivo. Desligado, há três estilos. |
+| Fontes | `screens/src/alt_sources.rs`, `screens/src/alt_sources/native.rs` | Seletor Native compacto para controle remoto, ícones brancos, add-ons no topo e fontes em lista. Manter o visual próprio. |
+| Perfil e filmografia | `screens/src/person.rs`, `data/src/person.rs`, `stremio/src/addons_tmdb.rs` | Conferir foto, filmes e séries separadamente. Uma foto carregada não comprova créditos completos. |
+| Abertura do vídeo | `pmsshim/src/shim_probe.rs`, `pmsshim/src/shim_pms.rs`, `media/src/route/plan.rs` | Para DV P5 sem base compatível em TV sem suporte, testar alternativa automática e mensagem na escolha manual. Conferir P8 com base HDR10. |
+| Áudio externo | `follow_audio_part`, `scan_audio`, `smart_audio_rank` em `pmsshim/src/shim_pms.rs` | Iniciar a busca ao abrir o player. Áudio inteligente é opcional. Respeitar faixa interna no idioma preferido e escolha manual. A janela de cinco segundos serve para comparar candidatas. |
+| Retomada e sincronização | `play-feed/src/ff.rs`, `play-feed/src/ff_donor_sync.rs` | Testar busca no arquivo auxiliar após avanço. Se ele não abrir, a recuperação depende de faixa interna com codec compatível. |
+| Legendas | `media/src/player/text_style.rs`, `screens/src/preferences/subtitle_style.rs`, `appkit/src/track_menu.rs` | Inter é o padrão. A compilação pessoal usou Netflix Sans Medium. O arquivo da fonte fica fora do Git. Ver [fonte opcional](../fonte-opcional.md). |
+| Atualização | `data/src/update_check.rs`, `platform-webos/src/webos/updater.rs` | A verificação usa o catálogo próprio. Publicar um IPK para teste não promove o canal estável. |
+
+TV ao vivo e EPG estão pausados. Preservar o seletor Native e manter passthrough fora do escopo atual.
+
+### Validação e entrega
+
+- Use [SIM-LOOP](SIM-LOOP.md) para cenários no computador e [TV-LOOP](TV-LOOP.md) para testes autorizados no aparelho.
+  Nunca registre um teste de host como validação física. Remova tokens e URLs privadas dos logs.
+- Na raiz, execute `python3 ci/test_nuvio_release_docs.py` e `make check`. Para repetir
+  os testes focados, com as dependências de host disponíveis, execute em `rust-modules/`
+  `cargo test --locked -p plx_media -p plx_play_feed -p plx_pmsshim --lib --no-fail-fast`.
+  Se a fonte opcional existir, configure a variável indicada no guia antes de usar Cargo.
+- Com SDK ARM, dependências e configuração de produção prontas, o comando na raiz é
+  `make RELEASE=1 FLAVOR=stable PLAYBACK_BACKENDS=both ipk`. O identificador estável
+  pode substituir a instalação existente. Confira a versão, o conteúdo e o SHA-256.
+- Ao concluir, atualize o código e esta documentação no GitHub do proprietário.
+  Registre testes, falhas e validações pendentes. Confirme o commit remoto e, para um novo
+  pacote, vincule o código usado e verifique os bytes baixados. Não publique dados pessoais,
+  credenciais ou arquivos de fonte opcionais no código-fonte.
+
+## Histórico do projeto de origem · 0.1.7
+
+Os registros abaixo são históricos. Repositórios, versões, autorizações de dispositivo e
+resultados de TV desse período não representam a entrega 0.4.6.
 
 Everything from "Build and TV" below is the original 2026-10-10 snapshot, kept as history. The
 product branch is `nuvio-native` in https://github.com/Rofocale11/nuvio-native; the authoritative

@@ -2,9 +2,13 @@
 
 # Nuvio Native
 
-Your addons. Your TV. One native app.
+Cliente nativo para LG webOS · **0.4.6 em teste** · GPL-3.0-or-later
 
-[Latest release](https://github.com/Rofocale11/nuvio-native/releases) · [LG webOS TV](docs/nuvio/COMPATIBILITY.md) · `GPL-3.0-or-later`
+[Baixar IPK ARM](https://raw.githubusercontent.com/gabrielsilvagabi07-bot/nuvio-Native/e2953d8e0872f5191854380b9ba702275acf0ccc/com.nuvionative.app_0.4.6_arm.ipk) · [Código da 0.4.6](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/source/0.4.6) · [Guia dos agentes](docs/nuvio/HANDOFF.md) · [Pendências](docs/diagnostico-native-0.4.md)
+
+A branch `nuvio-native` reúne o desenvolvimento deste fork. Consulte as
+[notas da versão](docs/nuvio/release-notes/v0.4.6.md) e a [validação](docs/nuvio/VALIDATION.md) antes de instalar.
+A 0.4.6 é de instalação manual. O catálogo de atualização automática é separado.
 
 Nuvio Native is an unofficial, free, open-source Nuvio client for LG webOS televisions. It
 brings your Nuvio and Stremio-compatible addons together in one native interface — browsing,
@@ -15,11 +19,8 @@ and no computer that has to stay switched on.
 
 There are just three steps, and you don't need a rooted TV.
 
-1. **Install the app.** Turn on **Developer Mode** on the TV, then either add this repository in
-   Homebrew Channel — **Settings → Add repository**, then enter
-   `https://rofocale11.github.io/nuvio-native/repo.json` — or install the `.ipk` from
-   [Releases](https://github.com/Rofocale11/nuvio-native/releases) with
-   [Dev Manager](https://github.com/webosbrew/dev-manager-desktop).
+1. **Install the app.** Enable Developer Mode on the TV, download the ARM package above and
+   install it with [Dev Manager](https://github.com/webosbrew/dev-manager-desktop).
 2. **Sign in once.** Open Nuvio Native and sign in with your Nuvio account. Your addons and
    profiles come across on their own — there's nothing else to set up on a computer.
 3. **Find something to watch.** Browse Home, search, or open your Watchlist. Pressing a title
@@ -68,23 +69,16 @@ Your watch progress lives in your account, so you'll pick up where you left off.
 </tr>
 </table>
 
-Screenshots from the stable app on an LG webOS TV with real addon data. Posters and clips belong
+Historical screenshots from the upstream app on an LG webOS TV with real addon data. Posters and clips belong
 to their owners; metadata comes from TMDB and the installed addons.
 
 ## Good to know
 
-- **Which TVs work?** Nuvio Native is built for LG webOS TVs and verified on an LG 45UR7500PSC
-  (webOS 10.3.1 ponytail-papikonda). Other models and firmware may work — startup is checked
-  against a wide firmware matrix — but playback is only proven where it's actually been watched.
-  The full record is in [Compatibility](docs/nuvio/COMPATIBILITY.md), and a report from another set, either
-  way, genuinely helps.
+- **Which TVs work?** See the [compatibility record](docs/nuvio/COMPATIBILITY.md) for earlier
+  device results. The 0.4.6 test package still needs verification on a physical LG TV.
 - **Your data stays yours.** Everything — sign-in, addons, profiles, watch state — lives in one
   local store on the TV. There's no Nuvio Native account to create and no analytics; the app
   only talks to the addons and services signed into.
-- **Maintained by one person.** I build and maintain Nuvio Native openly, in my spare time.
-  Updates land when they're finished and tested, support replies may take a while, and I can't
-  promise dates I can't keep. Release notes say plainly what changed — and what still isn't
-  perfect.
 
 <details>
 <summary>Documentation</summary>

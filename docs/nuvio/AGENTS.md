@@ -5,6 +5,13 @@ Read this before changing anything in this checkout. The root `AGENTS.md` is ups
 file short: a rule a test or check can enforce belongs in `ci/check-python-steps.txt`, not in
 prose here.
 
+## Start here
+
+Read [HANDOFF.md](HANDOFF.md) for the active fork, module map and delivery channels.
+Check the [0.4 diagnostic](../diagnostico-native-0.4.md) before reporting work as done.
+The owner's repository is `gabrielsilvagabi07-bot/nuvio-Native`. Rofocale11 is a reference.
+The product branch is `nuvio-native`. Confirm the remote and read the module rules before edits.
+
 ## This is not a Plex client
 
 Nuvio Native browses and plays Stremio addon streams through an in-process PMS-dialect shim.
@@ -75,19 +82,23 @@ compaction, quarantine and legacy-migration details are in `AGENTS-REFERENCE.md`
 - The product branch is `nuvio-native`; no GitHub PRs for fork product work. `main` is a
   pristine reference only: never work on it, push product changes to it, or treat a stale local
   `main` as upstream truth.
-- **Commits are not standing.** Never commit without the owner's approval in that session, and
-  only make per-slice commits when the owner explicitly asked for them. A local commit is a
-  checkpoint, not published history.
-- Push only on the owner's explicit instruction in that session. Then: confirm a clean tree, run
-  `make check` once, report the `test result:` lines, fix any red and amend into the same
-  unpublished commit, and push only when green.
+- The owner requests that completed Native work be saved to their GitHub. Keep source,
+  handoff and known issues in sync. Review the diff and stage only intended files. Use a
+  normal push, verify the remote commit, and never overwrite someone else's changes.
+  A local commit or a download-only branch does not update the product branch.
+- Run `make check` once before pushing, report failures and distinguish pre-existing
+  checks from regressions. Fix new failures before publishing changes. When syncing
+  already published code, keep unresolved existing findings in the diagnostic. A source sync
+  does not authorize a stable release, device installation or feed promotion.
+- Preserve the source for each packaged version in `source/<version>`. Keep manual test
+  binaries in `test/nuvio-native-<version>-ipk`. Do not rewrite published snapshots.
 - Before a feature's first push with commit approval, fold its unpublished slices (by explicit
   range) into one thematic commit; split only at independently testable/revertible layers.
   Verify the folded tree equals the pre-fold tree. Never squash or amend pushed commits.
 - **Every upstream cherry-pick is recorded in `docs/nuvio/MERGE-AUDIT.md` in the same commit**:
   upstream sha, subject, local sha, and any adaptation or surrounding divergence, under
   `Cherry-picked upstream commits`. At each merge, check every row and update the note.
-- Red, explicit per action: any commit without approval, an unrequested per-slice commit, stable
+- Separate explicit approval required for an unrequested per-slice commit, stable
   install/deploy/release, `PLX_TV_IN_USE_OK=1`, real-account or Watchlist-live writes, force-push
   or rewriting pushed history.
 

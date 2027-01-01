@@ -1,5 +1,13 @@
 <!-- Fork Nuvio: this file is upstream PlxNative guidance. Before changing anything in this checkout read `docs/nuvio/AGENTS.md`, which overrides everything below where the two disagree. -->
 
+<!-- Fork Nuvio: route agents to this repository before inherited platform instructions. -->
+# Nuvio Native · comece aqui
+
+Leia [regras do fork](docs/nuvio/AGENTS.md), [guia de continuidade](docs/nuvio/HANDOFF.md)
+e [diagnóstico](docs/diagnostico-native-0.4.md) antes de alterar o projeto.
+A branch de desenvolvimento é `nuvio-native` em `gabrielsilvagabi07-bot/nuvio-Native`.
+O texto a seguir descreve a base técnica herdada.
+
 # Project instructions
 
 ## Project

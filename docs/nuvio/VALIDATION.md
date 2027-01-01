@@ -2,6 +2,11 @@
 
 ## Current status
 
+Consulte o [diagnóstico da 0.4.6](../diagnostico-native-0.4.md) e a [auditoria](release-audits/v0.4.6.md).
+A verificação do IPK passou. A verificação geral tem pendências. Ainda falta validar na LG física.
+
+## Historical validation of the upstream fork
+
 The dated sections below are historical snapshots; this section is maintained against the tree
 recorded in `MERGE-AUDIT.md`, not against a future commit. The product branch is `nuvio-native`.
 The current upstream merge point, its landing commit and its gate results live in `MERGE-AUDIT.md`.

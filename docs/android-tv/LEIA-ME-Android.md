@@ -1,6 +1,13 @@
-# Nuvio Native 0.3.9 para Android TV
+# Nuvio Native · passagem para Android TV
 
-Esta branch contém o código do projeto com as mudanças locais do seletor de fontes de ícones brancos. A revisão de base é 78611648cd262d68357964ffe4b76762bcac27a8.
+Use o [código da versão 0.4.6](https://github.com/gabrielsilvagabi07-bot/nuvio-Native/tree/source/0.4.6)
+e confira o [guia de continuidade](../nuvio/HANDOFF.md) e o [diagnóstico](../diagnostico-native-0.4.md).
+As capturas de 0.3.9 documentam o visual. O pacote webOS não é um APK.
+
+Na comparação de funcionalidades, inclua o [fundo dinâmico](../nuvio/liquid-home/README.md),
+o idioma por perfil, a busca progressiva de áudio externo, a retomada após avanço e as
+opções de legendas. Para Android, valide os codecs no aparelho e trate instalação,
+atualização e controles de áudio com as APIs da plataforma. A fonte opcional não acompanha o código.
 
 ## Onde começar
 

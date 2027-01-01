@@ -1,6 +1,15 @@
 # Releasing Nuvio Native
 
-The short version, written for this fork's actual workflow. You do **not** use upstream's
+For this repository, start with [HANDOFF.md](HANDOFF.md). Verify the app version in
+`pkg/appinfo.json`, `ipkroot/ctl/control`, `rust-modules/Cargo.toml` and the root package in
+`rust-modules/Cargo.lock`. Keep versioned notes and audits identical in `docs/nuvio/` and
+`docs/`. Run `python3 ci/test_nuvio_release_docs.py` to verify the mirrors.
+The 0.4.6 test package was published as a manual download. The inherited workflow below
+belongs to the reference project. Do not use it to promote a test build automatically.
+
+## Historical release workflow of the upstream fork
+
+The short version, written for this fork's original workflow. You do **not** use upstream's
 `release.yml`. Everything you need is `.github/workflows/build-ipk.yml`, already fork-owned.
 
 **CI** just means "GitHub runs a build for you on a cloud machine when something happens." For you,
